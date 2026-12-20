@@ -1,0 +1,132 @@
+import { randomBytes, createHash } from "node:crypto";
+import bcrypt from "bcryptjs";
+import { AcademicTerm, Program, Enrollment, StudentProfile } from "../models/Academic.js";
+import { User } from "../models/User.js";
+import { mutate } from "./registrar.js";
+import { today } from "./operations.js";
+import { fail } from "../utils/http.js";
+
+export async function addTerm(data) {
+  return mutate(async () => {
+    if (data.end < data.start) fail(400, "The end date must be on or after the start date.");
+    if (await AcademicTerm.exists({ start: { $lte: data.end }, end: { $gte: data.start } }))
+      fail(409, "Another academic session overlaps these dates.");
+    return { id: (await AcademicTerm.create(data)).id };
+  });
+}
+async function resolve(data, promote) {
+  const program = await Program.findOne({ code: data.code });
+  const term = await AcademicTerm.findById(data.term);
+  if (!program || !term) fail(400, "Choose a valid session and program code.");
+  if (term.end < today()) fail(409, "This session has ended.");
+  if (promote && term.start > today())
+    fail(409, "Promotions take effect immediately. Choose the current session.");
+  if (data.semester + Number(promote) > program.semesters)
+    fail(400, "Semester exceeds the program length.");
+  const cohort = {
+    program: program._id,
+    department: program.department,
+    batch: data.batch,
+    section: data.section,
+    semester: data.semester,
+  };
+  return { term, cohort, program: program.name };
+}
+const fingerprint = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export async function importStudents(data) {
+  const { rows, confirm } = data;
+  const emails = rows.map((r) => r.email),
+    rolls = rows.map((r) => r.rollNumber);
+  if (new Set(emails).size !== rows.length || new Set(rolls).size !== rows.length)
+    fail(400, "Each email and roll number must be unique.");
+  async function check() {
+    const details = await resolve(data, false);
+    if (
+      (await User.exists({ email: { $in: emails } })) ||
+      (await Enrollment.exists({ rollNumber: { $in: rolls } }))
+    )
+      fail(409, "An email or roll number already exists. No rows imported.");
+    const digest = fingerprint([details.cohort, details.term.id, rows]);
+    if (confirm && digest !== confirm) fail(409, "The import has changed. Preview again.");
+    return { ...details, digest };
+  }
+  const preview = await check();
+  if (!confirm) return { digest: preview.digest, program: preview.program, items: rows };
+  const credentials = emails.map((email) => ({
+    email,
+    password: randomBytes(15).toString("base64url"),
+  }));
+  const hashes = [];
+  for (const c of credentials) hashes.push(await bcrypt.hash(c.password, 12));
+  return mutate(async () => {
+    const { cohort, term } = await check();
+    const accounts = await User.insertMany(
+      rows.map((r, i) => ({
+        name: r.name,
+        email: r.email,
+        role: "student",
+        department: cohort.department,
+        passwordHash: hashes[i],
+        mustChangePassword: true,
+      })),
+    );
+    await StudentProfile.insertMany(accounts.map((a) => ({ user: a._id })));
+    await Enrollment.insertMany(
+      accounts.map((a, i) => ({
+        ...cohort,
+        student: a._id,
+        rollNumber: rows[i].rollNumber,
+        term: term._id,
+      })),
+    );
+    return { id: term.id, saved: accounts.length, credentials };
+  });
+}
+export async function advance(actor, data) {
+  async function check() {
+    const { cohort, term, program } = await resolve(data, true);
+    const rows = await Enrollment.find(cohort)
+      .sort({ rollNumber: 1 })
+      .populate("student", "name")
+      .populate("term", "start")
+      .limit(201);
+    if (!rows.length || rows.length > 200) fail(400, "Select a class with 1 to 200 students.");
+    if (rows.some((r) => r.term && r.term.start >= term.start))
+      fail(409, "Choose a later session than the current enrollment.");
+    const items = rows.map((r) => ({
+      id: r.id,
+      rollNumber: r.rollNumber,
+      name: r.student.name,
+      student: r.student.id,
+      updated: r.updatedAt,
+    }));
+    const digest = fingerprint([cohort, term.id, items]);
+    if (data.confirm && data.confirm !== digest) fail(409, "The class has changed. Preview again.");
+    return { digest, items, program, cohort, term };
+  }
+  if (!data.confirm) {
+    const { items, digest, program } = await check();
+    return { items, digest, program };
+  }
+  return mutate(async () => {
+    const { items, cohort, term } = await check();
+    const result = await Enrollment.updateMany(
+      { ...cohort, _id: { $in: items.map((r) => r.id) } },
+      {
+        $set: { term: term._id },
+        $inc: { semester: 1 },
+        $push: {
+          transitions: {
+            from: data.semester,
+            to: data.semester + 1,
+            actor: actor._id,
+            term: term._id,
+            date: new Date(),
+          },
+        },
+      },
+    );
+    if (result.modifiedCount !== items.length) fail(409, "Roster changed. Preview again.");
+    return { id: term.id, saved: items.length };
+  });
+}

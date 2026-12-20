@@ -1,0 +1,107 @@
+/* Academic Container */
+.academic-container {
+  min-height: 100vh;
+  background-color: #f9fafb;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 32px 16px;
+}
+
+/* Responsive Design */
+@media (max-width: 768px) {
+  .academic-container {
+    padding: 16px 8px;
+  }
+
+  .tiles-container {
+    margin-bottom: 32px;
+  }
+
+  .tiles-row {
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .academic-title {
+    font-size: 1.5rem;
+  }
+
+  .tile {
+    padding: 20px;
+    min-height: 100px;
+  }
+
+  .tile-title {
+    font-size: 1rem;
+  }
+
+  .tile-icon {
+    font-size: 1.5rem;
+  }
+
+  .timetable-header {
+    padding: 16px;
+  }
+
+  .timetable-title {
+    font-size: 1.125rem;
+  }
+
+  .time-header {
+    min-width: 100px;
+  }
+
+  .day-cell {
+    min-width: 80px;
+  }
+
+  .subject-cell {
+    min-width: 100px;
+  }
+
+  .info-content {
+    flex-direction: column;
+  }
+
+  .info-text {
+    margin-left: 0;
+    margin-top: 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .tiles-row {
+    gap: 12px;
+  }
+
+  .tile-content {
+    flex-direction: column;
+    text-align: center;
+    gap: 12px;
+  }
+
+  .subject-name {
+    font-size: 0.75rem;
+  }
+
+  .teacher-name,
+  .room-number {
+    font-size: 0.625rem;
+  }
+
+  .time-header {
+    min-width: 80px;
+    font-size: 0.75rem;
+  }
+
+  .day-cell {
+    font-size: 0.75rem;
+    padding: 12px 8px;
+    min-width: 60px;
+  }
+
+  .subject-cell {
+    padding: 12px 8px;
+    min-width: 80px;
+  }
+}

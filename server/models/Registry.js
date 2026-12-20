@@ -1,0 +1,53 @@
+import mongoose from "mongoose";
+const line = (maxlength) => ({ type: String, required: true, trim: true, maxlength });
+const ref = (ref) => ({ type: mongoose.Schema.Types.ObjectId, ref, required: true });
+function model(name, fields, index) {
+  const schema = new mongoose.Schema(fields, { timestamps: true, strict: "throw" });
+  schema.index(index);
+  return mongoose.model(name, schema, "erp_" + name.toLowerCase());
+}
+export const Admission = model(
+  "Admission",
+  {
+    name: line(100),
+    email: line(254),
+    program: ref("Program"),
+    subject: line(150),
+    statement: line(800),
+    digest: { ...line(64), select: false, unique: true },
+    status: {
+      type: String,
+      enum: ["Submitted", "Reviewing", "Offered", "Declined"],
+      default: "Submitted",
+    },
+    reply: String,
+    reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  },
+  { status: 1, createdAt: -1 },
+);
+export const Certificate = model(
+  "Certificate",
+  {
+    student: ref("User"),
+    issuer: ref("User"),
+    name: line(100),
+    subject: line(100),
+    description: line(500),
+    issued: line(10),
+    status: { type: String, enum: ["Valid", "Revoked"], default: "Valid" },
+    revoked: String,
+  },
+  { student: 1, issued: -1 },
+);
+export const Scheme = model(
+  "Scheme",
+  {
+    subject: { ...line(90), unique: true },
+    description: line(500),
+    amount: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    deadline: line(10),
+    issuer: ref("User"),
+    closed: { type: Boolean, default: false },
+  },
+  { closed: 1, deadline: 1 },
+);

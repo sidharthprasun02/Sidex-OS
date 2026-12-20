@@ -1,0 +1,331 @@
+import { Router } from "express";
+import mongoose from "mongoose";
+import { randomBytes, createHash } from "node:crypto";
+import { rateLimit } from "express-rate-limit";
+import { z } from "zod";
+import { User } from "../models/User.js";
+import { Enrollment, Course } from "../models/Academic.js";
+import { Slot } from "../models/Teaching.js";
+import { checkPermission, rowScope } from "../middleware/auth.js";
+import { can } from "../config/permissions.js";
+import { id } from "../config/academicValidation.js";
+import { fail, ok, validate } from "../utils/http.js";
+import { mutate, scope, target } from "../services/registrar.js";
+import { pageOf, writeRegister } from "../services/teaching.js";
+
+const ref = (name) => ({ type: mongoose.Schema.Types.ObjectId, ref: name, required: true });
+function model(name, fields, index, collection) {
+  const schema = new mongoose.Schema(fields, { timestamps: true, strict: "throw" });
+  schema.index(index);
+  return mongoose.model(name, schema, collection);
+}
+const Leave = model(
+  "Leave",
+  {
+    student: ref("User"),
+    department: ref("Department"),
+    start: { type: String, required: true },
+    end: { type: String, required: true },
+    reason: { type: String, required: true, maxlength: 300 },
+    status: { type: String, enum: ["Pending", "Approved", "Declined"], default: "Pending" },
+    reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    note: String,
+  },
+  { department: 1, status: 1, start: 1 },
+  "erp_leave",
+);
+const Limit = model(
+  "TeachingLimit",
+  {
+    faculty: { ...ref("User"), unique: true },
+    hours: { type: Number, required: true, min: 1, max: 60 },
+  },
+  { hours: 1 },
+  "erp_teaching_limit",
+);
+const Ticket = model(
+  "ScanTicket",
+  {
+    digest: { type: String, unique: true, required: true },
+    owner: ref("User"),
+    course: { type: mongoose.Schema.Types.ObjectId, ref: "Course" },
+    period: Number,
+    date: String,
+    expires: { type: Date, expires: 0 },
+  },
+  { owner: 1, course: 1 },
+  "campus_scan_tickets",
+);
+const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const permit = (action) => checkPermission("desk", action);
+const body = (fields) => validate(z.strictObject(fields));
+const query = z.strictObject({
+  report: z.literal("all").optional(),
+  size: z.coerce.number().int().min(1).max(50).default(10),
+  sort: z.enum(["name", "start", "minutes"]).optional(),
+  view: z.enum(["leave", "load", "courses"]),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  q: z.string().trim().max(80).default(""),
+  filter: z.enum(["", "Pending", "Approved", "Declined", "Over", "Within"]).default(""),
+  order: z.enum(["asc", "desc"]).default("asc"),
+});
+const own = (user) => (user.role === "student" ? { student: user._id } : rowScope(user, "desk"));
+const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+async function workload(user) {
+  const faculty = await User.find({
+    role: "faculty",
+    active: true,
+    ...(user.role === "faculty" ? { _id: user._id } : rowScope(user, "desk")),
+  })
+    .select("name")
+    .lean();
+  const ids = faculty.map((f) => f._id);
+  const courses = await Course.find({ ...(await scope(user, "courses")), faculty: { $in: ids } })
+    .select("code faculty section")
+    .lean();
+  const slots = await Slot.find({ course: { $in: courses.map((c) => c._id) } })
+    .select("course start end")
+    .lean();
+  const limits = await Limit.find({ faculty: { $in: ids } }).lean();
+  const map = new Map(
+    faculty.map((f) => [String(f._id), { ...f, classes: [], minutes: 0, periods: 0, hours: 18 }]),
+  );
+  for (const l of limits) map.get(String(l.faculty)).hours = l.hours;
+  const byCourse = new Map();
+  for (const c of courses) {
+    const row = map.get(String(c.faculty));
+    row.classes.push(c.code + " · " + c.section);
+    byCourse.set(String(c._id), row);
+  }
+  for (const s of slots) {
+    const row = byCourse.get(String(s.course));
+    row.periods++;
+    row.minutes += minutes(s.end) - minutes(s.start);
+  }
+  return [...map.values()].map((r) => ({
+    ...r,
+    status: r.minutes > r.hours * 60 ? "Over" : "Within",
+  }));
+}
+async function list(user, p) {
+  let rows, sort;
+  if (p.view === "leave") {
+    rows = (
+      await Leave.find(own(user))
+        .select(p.report ? "start end status student" : "")
+        .populate(p.report ? "student" : "student reviewer", "name")
+        .lean()
+    ).map((r) => ({
+      ...r,
+      name: r.student?.name || "Former student",
+    }));
+    sort = "start";
+  } else if (p.view === "load") {
+    rows = await workload(user);
+    sort = "minutes";
+  } else {
+    rows = (
+      await Course.find(await scope(user, "courses"))
+        .select("code name section batch semester")
+        .lean()
+    ).map((r) => ({
+      ...r,
+      name: [r.code, r.name, r.batch, "Sem " + r.semester, r.section].join(" · "),
+    }));
+    sort = "name";
+  }
+  rows = rows.filter(
+    (r) =>
+      (!p.filter || r.status === p.filter) &&
+      [r.name, r.start, r.end, ...(r.classes || [])]
+        .join(" ")
+        .toLowerCase()
+        .includes(p.q.toLowerCase()),
+  );
+  const counts = {};
+  if (p.report && rows.length > 5000) fail(400, "Narrow your filters to 5,000 records or fewer.");
+  for (const r of rows) if (r.status) counts[r.status] = (counts[r.status] || 0) + 1;
+  return {
+    ...pageOf(rows, { ...p, sort: p.sort || sort, ...(p.report ? { page: 1, size: 5000 } : {}) }),
+    counts,
+    minutes: rows.reduce((a, r) => a + (r.minutes || 0), 0),
+  };
+}
+async function enrollment(student) {
+  const e = await Enrollment.findOne({ student }).populate("program", "name");
+  if (!e) fail(404, "No current enrollment.");
+  return e;
+}
+async function card(user) {
+  const e = await enrollment(user._id);
+  return {
+    name: user.name,
+    roll: e.rollNumber,
+    program: e.program?.name,
+    batch: e.batch,
+    semester: e.semester,
+    section: e.section,
+  };
+}
+async function issue(user, data) {
+  const token = randomBytes(24).toString("base64url");
+  const expires = new Date(Date.now() + 120000);
+  await Ticket.create({ ...data, owner: user._id, digest: digest(token), expires, date: today() });
+  return { token, expires };
+}
+export function desk() {
+  const router = Router();
+  router.use(permit("read"));
+  router.get(
+    "/",
+    (req, res, next) => {
+      const p = query.safeParse(req.query);
+      if (!p.success) fail(400, "Invalid filters.");
+      if (p.data.report && (p.data.view === "courses" || !can(req.user.role, "desk", "review")))
+        fail(403, "Management reports only.");
+      req.filters = p.data;
+      return permit(
+        {
+          load: "report",
+          courses: "issue",
+          leave: req.user.role === "student" ? "apply" : "review",
+        }[p.data.view],
+      )(req, res, next);
+    },
+    async (req, res) => ok(res, await list(req.user, req.filters)),
+  );
+  router.post(
+    "/leave",
+    permit("apply"),
+    body({ start: z.iso.date(), end: z.iso.date(), reason: z.string().trim().min(5).max(300) }),
+    async (req, res) => {
+      const { start, end } = req.body;
+      if (start < today() || end < start || Date.parse(end) - Date.parse(start) > 30 * 86400000)
+        fail(400, "Choose up to 31 days starting today or later.");
+      ok(
+        res,
+        await mutate(async () => {
+          const student = req.user._id;
+          const e = await enrollment(student);
+          if (
+            await Leave.exists({
+              student,
+              status: { $ne: "Declined" },
+              start: { $lte: end },
+              end: { $gte: start },
+            })
+          )
+            fail(409, "These dates overlap another request.");
+          return Leave.create({ ...req.body, student, department: e.department });
+        }),
+        201,
+      );
+    },
+  );
+  router.patch(
+    "/leave/:id/review",
+    permit("review"),
+    body({ status: z.enum(["Approved", "Declined"]), note: z.string().trim().max(180) }),
+    async (req, res) => {
+      if (!id.safeParse(req.params.id).success) fail(400, "Invalid request.");
+      ok(
+        res,
+        await mutate(async () => {
+          const row = await Leave.findOneAndUpdate(
+            { _id: req.params.id, ...own(req.user), status: "Pending" },
+            { $set: { ...req.body, reviewer: req.user._id } },
+            { returnDocument: "after" },
+          );
+          if (!row) fail(409, "Request is unavailable or already reviewed.");
+          return row;
+        }),
+      );
+    },
+  );
+  router.post(
+    "/capacity",
+    permit("capacity"),
+    body({ faculty: id, hours: z.number().int().min(1).max(60) }),
+    async (req, res) => {
+      ok(
+        res,
+        await mutate(async () => {
+          const { faculty, hours } = req.body;
+          if (
+            !(await User.exists({
+              _id: faculty,
+              role: "faculty",
+              active: true,
+              ...rowScope(req.user, "desk"),
+            }))
+          )
+            fail(404, "Faculty member unavailable.");
+          return Limit.findOneAndUpdate(
+            { faculty },
+            { $set: { hours } },
+            { upsert: true, returnDocument: "after" },
+          );
+        }),
+      );
+    },
+  );
+  router.use(
+    rateLimit({
+      windowMs: 60000,
+      limit: 30,
+      keyGenerator: (req) => String(req.user._id),
+      message: { success: false, error: { message: "Try scanning again in one minute." } },
+    }),
+  );
+  router.post("/card", permit("card"), body({}), async (req, res) =>
+    ok(res, { ...(await card(req.user)), ...(await issue(req.user, {})) }),
+  );
+  router.post(
+    "/issue",
+    permit("issue"),
+    body({ course: id, period: z.number().int().min(1).max(16) }),
+    async (req, res) => {
+      await target("courses", req.body.course, req.user);
+      ok(res, await issue(req.user, req.body));
+    },
+  );
+  for (const action of ["verify", "checkin"])
+    router.post(
+      "/" + action,
+      permit(action),
+      body({ token: z.string().regex(/^[\w-]{32}$/) }),
+      async (req, res) => {
+        const t = await Ticket.findOne({
+          digest: digest(req.body.token),
+          expires: { $gt: new Date() },
+          date: today(),
+        });
+        if (!t || !!t.course !== (action === "checkin"))
+          fail(400, "Wrong or expired code. Request a new one.");
+        const actor = await User.findOne({ _id: t.owner, active: true, mustChangePassword: false });
+        if (!actor) fail(404, "Account unavailable.");
+        if (action === "verify") {
+          if (
+            actor.role !== "student" ||
+            (["hod", "faculty"].includes(req.user.role) &&
+              (!req.user.department || !req.user.department.equals(actor.department)))
+          )
+            fail(403, "Outside your department.");
+          return ok(res, await card(actor));
+        }
+        req.auditCourse = String(t.course);
+        if (!["faculty", "super_admin"].includes(actor.role)) fail(403, "Issuer unavailable.");
+        ok(
+          res,
+          await writeRegister(actor, "attendance", {
+            course: String(t.course),
+            date: t.date,
+            period: t.period,
+            rows: [{ student: req.user.id, status: "Present", version: null }],
+          }),
+        );
+      },
+    );
+  return router;
+}

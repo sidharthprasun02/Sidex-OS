@@ -1,0 +1,39 @@
+/* Navbar.css */
+
+.navbar {
+  font-size: large;
+  height: 5rem;
+}
+
+.navbar-nav .nav-link {
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+
+.navbar-nav .dropdown-menu {
+  display: none;
+  margin-top: 0;
+  border: 1px solid black;
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+}
+
+.navbar-nav .dropdown.show .dropdown-menu {
+  display: block;
+}
+
+.navbar-nav .dropdown-menu .dropdown-item:hover {
+  background-color: #f0f4ff;
+  color: #0d6efd;
+}
+
+/* Make dropdown visible on hover */
+.profile:hover .dropdown-menu {
+  display: block;
+}
+
+/* Optional: adjust positioning so it looks nice */
+.profile .dropdown-menu {
+  right: 0;
+  left: auto;
+}

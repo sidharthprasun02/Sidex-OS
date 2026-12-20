@@ -1,0 +1,33 @@
+name: Sidex OS checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        project: [client, server]
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ matrix.project }}/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - if: matrix.project == 'server'
+        run: npm test
+      - if: matrix.project == 'client'
+        run: node --test tests/*.test.js
+      - if: matrix.project == 'client'
+        run: npm run build
+        env:
+          VITE_API_URL: https://example.invalid/api

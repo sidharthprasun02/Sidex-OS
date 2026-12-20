@@ -1,0 +1,7 @@
+Campus-OS-Phase-*.zip
+.vercel/
+*.campusbak
+*.campusbak.partial
+backups/
+.env*
+!.env.example

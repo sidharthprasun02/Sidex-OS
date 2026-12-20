@@ -1,0 +1,147 @@
+import { createHash } from "node:crypto";
+import { Assignment, Submission, Invoice, Notice, InboxRead } from "../models/Operations.js";
+import { Exam } from "../models/Teaching.js";
+import { Application } from "../models/Careers.js";
+import { readyBooks } from "./campus.js";
+import { Allocation } from "../models/Campus.js";
+import { Event } from "../models/Institution.js";
+import { courseIds, noticesFor, today } from "./operations.js";
+
+export async function inboxItems(user, remindersOnly = false) {
+  const rows = [],
+    day = today(),
+    student = user._id;
+  const offset = (n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
+  const upcoming = { $gte: day, $lte: offset(3) },
+    due = { ...upcoming, $gte: offset(-7) };
+  function add(row, kind, path, title, date, detail, important = date <= day) {
+    const _id = createHash("sha256")
+      .update([student, kind, row._id, date, row.start].join("|"))
+      .digest("hex");
+    rows.push({ _id, kind, path, title, date, detail, important });
+  }
+  if (!remindersOnly) {
+    const notices = await Notice.find({
+      ...(await noticesFor(user)),
+      author: { $ne: student },
+      createdAt: { $gte: new Date(Date.now() - 30 * 86400000) },
+    })
+      .select("title body important createdAt")
+      .lean();
+    for (const n of notices)
+      add(
+        n,
+        "Notice",
+        "/notices",
+        n.title,
+        new Date(+n.createdAt + 19800000).toISOString().slice(0, 10),
+        n.body,
+        !!n.important,
+      );
+  }
+  function scheduled(r, kind, path) {
+    if (Date.parse(r.date + "T" + r.start + ":00+05:30") > Date.now())
+      add(r, kind, path, r.title || r.name, r.date, "Starts at " + r.start + " IST");
+  }
+  if (user.role === "student") {
+    for (const book of await readyBooks(student))
+      add(
+        book,
+        "Campus",
+        "/campus?view=loans",
+        book.snapshot.name,
+        new Date(+book.createdAt + 19800000).toISOString().slice(0, 10),
+        "A copy is available. Visit the library to confirm issue.",
+        true,
+      );
+    for (const a of await Application.find({ student, status: { $in: ["Interview", "Offered"] } })
+      .select("status history opening")
+      .populate("opening", "title")
+      .lean()) {
+      const last = a.history.at(-1);
+      const title = a.opening.title;
+      if (a.status === "Offered")
+        add(
+          a,
+          "Offer",
+          "/careers?view=applications",
+          title,
+          new Date(+last.at + 19800000).toISOString().slice(0, 10),
+          "Review your offer in Applications",
+          true,
+        );
+      else if (last.date >= day && last.date <= upcoming.$lte) {
+        const slot = { _id: a._id, title, date: last.date, start: last.start };
+        if (last.start) scheduled(slot, "Interview", "/careers?view=applications");
+        else
+          add(
+            slot,
+            "Interview",
+            "/careers?view=applications",
+            title,
+            last.date,
+            "See Applications for interview details",
+          );
+      }
+    }
+    const work = await Assignment.find({ course: { $in: await courseIds(user) }, due: upcoming })
+      .select("title due")
+      .lean();
+    const done = new Set(
+      (
+        await Submission.distinct("assignment", {
+          student,
+          assignment: { $in: work.map((w) => w._id) },
+        })
+      ).map(String),
+    );
+    for (const w of work)
+      if (!done.has(String(w._id)))
+        add(w, "Assignment", "/assignments", w.title, w.due, "Submission due");
+    for (const f of await Invoice.find({ student, due }).select("amount aid paid title due").lean())
+      if (f.amount > f.paid + (f.aid || 0))
+        add(f, "Fees", "/fees", f.title, f.due, f.due < day ? "Payment overdue" : "Payment due");
+    for (const a of await Allocation.find({ student, status: "Active", due })
+      .select("snapshot.name kind due")
+      .lean())
+      add(
+        a,
+        "Campus",
+        a.kind === "Library" ? "/campus?view=loans" : "/campus?view=activity&kind=" + a.kind,
+        a.snapshot.name,
+        a.due,
+        a.kind + (a.due < day ? " overdue" : " due"),
+      );
+    for (const e of await Exam.find({
+      "candidates.student": student,
+      phase: "Scheduled",
+      date: upcoming,
+    })
+      .select("title date start")
+      .lean())
+      scheduled(e, "Exam", "/exams");
+  }
+  if (user.role === "faculty")
+    for (const e of await Exam.find({ invigilator: student, phase: "Scheduled", date: upcoming })
+      .select("title date start room")
+      .lean()) {
+      scheduled(
+        { ...e, title: "Invigilation · " + e.title + " · " + e.room },
+        "Exam",
+        "/exams?view=duties",
+      );
+    }
+  if (user.role !== "parent")
+    for (const e of await Event.find({ attendees: student, status: "Scheduled", date: upcoming })
+      .select("name date start")
+      .lean())
+      scheduled(e, "Event", "/institution");
+  const read = new Set(
+    await InboxRead.distinct("key", {
+      user: student,
+      key: { $in: rows.map((r) => r._id) },
+      expires: { $gt: new Date() },
+    }),
+  );
+  return rows.map((r) => ({ ...r, read: read.has(r._id) }));
+}

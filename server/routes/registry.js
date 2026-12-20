@@ -1,0 +1,257 @@
+import { Router } from "express";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { Admission, Certificate, Scheme } from "../models/Registry.js";
+import { Allocation } from "../models/Campus.js";
+import { User } from "../models/User.js";
+import { Program } from "../models/Academic.js";
+import { mutate } from "../services/registrar.js";
+import { today } from "../services/operations.js";
+import { id } from "../config/academicValidation.js";
+import { checkPermission } from "../middleware/auth.js";
+import { validate, ok, fail } from "../utils/http.js";
+const line = (min, max) => z.string().trim().min(min).max(max);
+const body = (fields) => validate(z.strictObject(fields));
+const permit = (action) => checkPermission("registry", action);
+const digest = (code) => createHash("sha256").update(code).digest("hex");
+const signature = (config, prefix, key) =>
+  createHmac("sha256", config.JWT_SECRET)
+    .update("campus-document-v1/" + prefix + "/" + key)
+    .digest("base64url");
+const code = (config, prefix, key) => prefix + "." + key + "." + signature(config, prefix, key);
+const email = z.email().max(254).toLowerCase();
+export function publicRegistry(router, config, limit) {
+  router.get("/public/programs", limit(120), async (req, res) =>
+    ok(res, await Program.find().select("code name").sort({ name: 1 }).lean()),
+  );
+  router.post(
+    "/public/apply",
+    limit(8),
+    body({ name: line(2, 100), email, program: id, statement: line(10, 800) }),
+    async (req, res) => {
+      const program = await Program.findById(req.body.program);
+      if (!program) fail(400, "Select an available program.");
+      const tracking = randomBytes(24).toString("base64url");
+      await Admission.create({ ...req.body, subject: program.name, digest: digest(tracking) });
+      ok(res, { tracking }, 201);
+    },
+  );
+  router.post(
+    "/public/track",
+    limit(60),
+    body({ email, tracking: z.string().regex(/^[\w-]{32}$/) }),
+    async (req, res) => {
+      const row = await Admission.findOne({
+        email: req.body.email,
+        digest: digest(req.body.tracking),
+      })
+        .select("subject status reply createdAt -_id")
+        .lean();
+      if (!row) fail(404, "Check the email and tracking code.");
+      ok(res, row);
+    },
+  );
+  router.post(
+    "/public/verify",
+    limit(120),
+    body({ code: z.string().regex(/^[ca]\.[a-f0-9]{24}\.[\w-]{43}$/) }),
+    async (req, res) => {
+      const [prefix, key, sig] = req.body.code.split(".");
+      if (!timingSafeEqual(Buffer.from(sig), Buffer.from(signature(config, prefix, key))))
+        fail(404, "Document unavailable.");
+      if (prefix === "c") {
+        const row = await Certificate.findById(key)
+          .select("name subject issued status revoked -_id")
+          .lean();
+        if (!row) fail(404, "Document unavailable.");
+        ok(res, row);
+        return;
+      }
+      const row = await Allocation.findById(key).populate("student", "name active");
+      if (!row?.issued) fail(404, "Pass unavailable.");
+      const valid = row.student?.active && row.status === "Active" && row.due >= today();
+      ok(res, {
+        subject: row.kind + " · " + row.snapshot.code,
+        name:
+          row.student?.name
+            ?.split(/\s+/)
+            .map((x) => x[0])
+            .join(".") || "—",
+        issued: row.issued,
+        due: row.due,
+        status: valid ? "Valid" : "Inactive",
+      });
+    },
+  );
+}
+const query = z.strictObject({
+  view: z.enum(["admissions", "certificates", "schemes"]),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  size: z.coerce.number().int().min(1).max(50).default(10),
+  sort: z.enum(["createdAt", "name", "subject", "deadline", "amount"]).default("createdAt"),
+  order: z.enum(["asc", "desc"]).default("desc"),
+  filter: z
+    .enum([
+      "",
+      "Submitted",
+      "Reviewing",
+      "Offered",
+      "Declined",
+      "Valid",
+      "Revoked",
+      "Open",
+      "Closed",
+    ])
+    .optional(),
+  q: z.string().trim().max(80).default(""),
+});
+export function registry(config) {
+  const router = Router();
+  router.use(permit("read"));
+  router.get(
+    "/",
+    (req, res, next) => {
+      const result = query.safeParse(req.query);
+      if (!result.success) fail(400, "Invalid filter.");
+      req.options = result.data;
+      return permit(
+        { admissions: "review", certificates: "documents", schemes: "read" }[result.data.view],
+      )(req, res, next);
+    },
+    async (req, res) => {
+      const { view, page, size, q, filter, sort, order } = req.options;
+      const Model = { admissions: Admission, certificates: Certificate, schemes: Scheme }[view];
+      const student = req.user.role === "student";
+      const where = {};
+      if (Model === Certificate && student) where.student = req.user._id;
+      if (Model === Scheme) {
+        if (filter === "Open") Object.assign(where, { closed: false, deadline: { $gte: today() } });
+        if (filter === "Closed") where.$or = [{ closed: true }, { deadline: { $lt: today() } }];
+      } else if (filter) where.status = filter;
+      if (q) {
+        const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+        const fields =
+          Model === Admission
+            ? ["name", "subject", "email"]
+            : Model === Scheme
+              ? ["subject", "description"]
+              : ["name", "subject"];
+        where.$and = [{ $or: fields.map((k) => ({ [k]: regex })) }];
+      }
+      const items = await Model.find(where)
+        .sort({ [sort]: order === "asc" ? 1 : -1, _id: 1 })
+        .skip((page - 1) * size)
+        .limit(size)
+        .lean();
+      for (const row of items) {
+        if (Model === Certificate) row.code = code(config, "c", row._id);
+        if (Model === Scheme) row.status = row.closed || row.deadline < today() ? "Closed" : "Open";
+      }
+      ok(res, { items, total: await Model.countDocuments(where), page, size });
+    },
+  );
+  router.post("/pass", permit("documents"), body({ allocation: id }), async (req, res) => {
+    const row = await Allocation.findOne({
+      _id: req.body.allocation,
+      status: "Active",
+      due: { $gte: today() },
+      ...(req.user.role === "student" ? { student: req.user._id } : {}),
+    });
+    if (!row) fail(404, "No active allocation.");
+    ok(res, { code: code(config, "a", row.id) });
+  });
+  router.patch(
+    "/admissions/:id/review",
+    permit("review"),
+    body({
+      version: z.number().int().nonnegative(),
+      status: z.enum(["Reviewing", "Offered", "Declined"]),
+      reply: line(5, 400),
+    }),
+    async (req, res) => {
+      if (!id.safeParse(req.params.id).success) fail(400, "Invalid application.");
+      const { status, version, reply } = req.body;
+      ok(
+        res,
+        await mutate(async () => {
+          const row = await Admission.findOneAndUpdate(
+            {
+              _id: req.params.id,
+              __v: version,
+              status: status === "Reviewing" ? "Submitted" : "Reviewing",
+            },
+            { $set: { reply, status, reviewer: req.user._id }, $inc: { __v: 1 } },
+            { returnDocument: "after" },
+          );
+          if (!row) fail(409, "Application changed. Reload the list.");
+          return { id: row.id };
+        }),
+      );
+    },
+  );
+  router.post(
+    "/certificates",
+    permit("issue"),
+    body({ email, subject: line(3, 100), description: line(5, 500) }),
+    async (req, res) => {
+      ok(
+        res,
+        await mutate(async () => {
+          const user = await User.findOne({ email: req.body.email, role: "student", active: true });
+          if (!user) fail(404, "Active student unavailable.");
+          const row = await Certificate.create({
+            student: user._id,
+            name: user.name,
+            issuer: req.user._id,
+            subject: req.body.subject,
+            description: req.body.description,
+            issued: today(),
+          });
+          return { id: row.id };
+        }),
+        201,
+      );
+    },
+  );
+  router.post(
+    "/schemes",
+    permit("fund"),
+    body({
+      subject: line(3, 90),
+      description: line(10, 500),
+      deadline: z.iso.date().refine((d) => d >= today(), "Deadline has passed."),
+      amount: z.number().int().positive().max(1000000000),
+    }),
+    async (req, res) => {
+      ok(res, await mutate(() => Scheme.create({ ...req.body, issuer: req.user._id })), 201);
+    },
+  );
+  for (const type of ["certificates", "schemes"]) {
+    const cert = type === "certificates";
+    router.patch(
+      "/" + type + "/:id/close",
+      permit(cert ? "issue" : "fund"),
+      body({}),
+      async (req, res) => {
+        if (!id.safeParse(req.params.id).success) fail(400, "Invalid record.");
+        ok(
+          res,
+          await mutate(async () => {
+            const row = cert
+              ? await Certificate.findOneAndUpdate(
+                  { _id: req.params.id, status: "Valid" },
+                  { $set: { status: "Revoked", revoked: today() } },
+                )
+              : await Scheme.findOneAndUpdate(
+                  { _id: req.params.id, closed: false },
+                  { $set: { closed: true } },
+                );
+            if (!row) fail(409, "Record already closed.");
+            return { id: row.id };
+          }),
+        );
+      },
+    );
+  }
+  return router;
+}

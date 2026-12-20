@@ -1,0 +1,248 @@
+/* Global */
+.fees-page {
+  width: 100%;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+  background: #f9fbfd;
+  color: #222;
+  overflow-x: hidden;
+  line-height: 1.6;
+}
+
+/* Section Styling */
+.fees-section {
+  min-height: 100vh;
+  padding: 80px 20px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  opacity: 0;
+  transform: translateY(80px);
+  transition: all 0.9s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.fees-section.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.fees-section.dashboard {
+  background: linear-gradient(135deg, #eef3ff, #d4e3ff);
+}
+
+.fees-section.demand {
+  background: linear-gradient(135deg, #fff2f2, #ffdada);
+}
+
+.fees-section.history {
+  background: linear-gradient(135deg, #f2fff5, #dcffe9);
+}
+
+/* Container */
+.fees-container {
+  width: 100%;
+  max-width: 1200px;
+  animation: fadeIn 1s ease-in-out;
+}
+
+/* Headings */
+.fees-container h1 {
+  font-size: 2.2rem;
+  font-weight: 700;
+  text-align: center;
+  margin-bottom: 50px;
+  color: #003366;
+  position: relative;
+}
+
+.fees-container h1::after {
+  content: "";
+  width: 80px;
+  height: 4px;
+  background: #0056b3;
+  display: block;
+  margin: 14px auto 0;
+  border-radius: 3px;
+}
+
+/* Card Layout */
+.fees-cards-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  justify-content: center;
+}
+
+.fees-card {
+  flex: 1;
+  min-width: 320px;
+  background: #fff;
+  padding: 32px;
+  border-radius: 16px;
+  box-shadow: 0 8px 20px rgba(0,0,0,0.08);
+  transition: all 0.35s ease;
+  position: relative;
+  overflow: hidden;
+}
+
+.fees-card:hover {
+  transform: translateY(-8px);
+  box-shadow: 0 12px 28px rgba(0,0,0,0.12);
+}
+
+.fees-card.wide {
+  max-width: 850px;
+  margin: 0 auto;
+}
+
+.fees-card h2 {
+  font-size: 1.4rem;
+  margin-bottom: 20px;
+  color: #0056b3;
+  font-weight: 600;
+  border-left: 4px solid #0056b3;
+  padding-left: 10px;
+}
+
+/* Table Styling */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+table th, table td {
+  padding: 14px 16px;
+  border-bottom: 1px solid #e6e6e6;
+  text-align: left;
+  font-size: 0.95rem;
+}
+
+table th {
+  background: #f0f4fa;
+  font-weight: 600;
+  color: #003366;
+}
+
+table tr:nth-child(even) {
+  background: #f9fbff;
+}
+
+table tr:hover {
+  background: #eef3fc;
+  transition: background 0.3s ease;
+}
+
+/* Buttons */
+.fees-card button {
+  margin-top: 20px;
+  padding: 12px 22px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #0066cc, #004d99);
+  color: white;
+  font-weight: 500;
+  cursor: pointer;
+  font-size: 0.95rem;
+  transition: all 0.3s ease;
+  box-shadow: 0 4px 12px rgba(0, 86, 179, 0.3);
+}
+
+.fees-card button:hover {
+  background: linear-gradient(135deg, #004d99, #003366);
+  transform: translateY(-3px);
+}
+
+.fees-card button:active {
+  transform: scale(0.97);
+}
+
+/* Status */
+.status {
+  margin-top: 18px;
+  font-weight: 500;
+  font-size: 0.95rem;
+}
+
+.status.pending {
+  color: #ff9800;
+}
+
+.status.no-request {
+  color: #777;
+}
+
+/* Forms */
+.demand-form label {
+  display: block;
+  margin-bottom: 14px;
+  font-weight: 500;
+  color: #222;
+}
+
+.demand-form input {
+  width: 100%;
+  padding: 11px;
+  margin-top: 6px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  transition: 0.3s;
+  font-size: 0.95rem;
+}
+
+.demand-form input:focus {
+  border-color: #0056b3;
+  outline: none;
+  box-shadow: 0 0 8px rgba(0, 86, 179, 0.3);
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(40px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Responsive */
+@media (max-width: 992px) {
+  .fees-cards-row {
+    gap: 20px;
+  }
+}
+
+@media (max-width: 768px) {
+  .fees-cards-row {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .fees-card {
+    min-width: 100%;
+  }
+
+  .fees-container h1 {
+    font-size: 1.7rem;
+  }
+}
+.demand-form select {
+  width: 100%;
+  padding: 11px;
+  margin-top: 6px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  font-size: 0.95rem;
+  background: #fff;
+  transition: 0.3s;
+  cursor: pointer;
+}
+
+.demand-form select:focus {
+  border-color: #0056b3;
+  outline: none;
+  box-shadow: 0 0 8px rgba(0, 86, 179, 0.3);
+}
+
+.demand-form input[readOnly] {
+  background: #f5f7fa;
+  cursor: not-allowed;
+  color: #555;
+}

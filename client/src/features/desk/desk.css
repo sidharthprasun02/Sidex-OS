@@ -1,0 +1,72 @@
+.academic-desk {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.desk-tabs,
+.academic-desk form {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+  flex-wrap: wrap;
+}
+.desk-tabs {
+  padding: 5px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  width: fit-content;
+}
+.desk-tabs button {
+  border-radius: 18px;
+  padding: 9px 16px;
+  transition: background 0.2s;
+}
+.desk-tabs button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.academic-desk form {
+  margin: 12px 0;
+}
+.academic-desk label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.academic-desk input[type="number"] {
+  width: 6rem;
+}
+.academic-desk input {
+  max-width: 100%;
+}
+.academic-desk p {
+  margin: 0.8rem 0;
+  overflow-wrap: anywhere;
+}
+.academic-desk h2 {
+  margin-top: 1rem;
+}
+.desk-code {
+  text-align: center;
+  padding: 18px;
+  background: var(--soft);
+  border-radius: 16px;
+  margin: 1rem 0;
+}
+.desk-code svg {
+  margin: auto;
+  max-width: 100%;
+  height: auto;
+}
+.desk-code input {
+  width: min(100%, 26rem);
+}
+@media (max-width: 600px) {
+  .academic-desk form label {
+    width: 100%;
+  }
+  .desk-tabs button {
+    padding: 9px 11px;
+  }
+}

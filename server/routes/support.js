@@ -1,0 +1,205 @@
+import { Router } from "express";
+import { z } from "zod";
+import { Feedback, Grievance } from "../models/Support.js";
+import { checkPermission } from "../middleware/auth.js";
+import { id } from "../config/academicValidation.js";
+import { fail, ok, validate } from "../utils/http.js";
+import { mutate, target } from "../services/registrar.js";
+import { pageOf } from "../services/teaching.js";
+import { plan } from "../services/planner.js";
+import { attendanceReport, evaluations } from "../services/support.js";
+const permit = (a) => checkPermission("support", a);
+const body = (fields) => validate(z.strictObject(fields));
+const rating = z.number().int().min(1).max(5);
+export const support = Router();
+support.use(permit("read"));
+support.get("/summary", permit("summary"), async (req, res) => {
+  const { stats } = await attendanceReport(req.user);
+  const rows = await evaluations(req.user);
+  const available = rows.filter((r) => r.stage === "Available");
+  const result = { ...stats, evaluated: available.length, waiting: rows.length - available.length };
+  if (["admin", "super_admin"].includes(req.user.role)) {
+    const cases = await Grievance.aggregate([{ $group: { _id: "$stage", count: { $sum: 1 } } }]);
+    result.cases = Object.fromEntries(cases.map((c) => [c._id, c.count]));
+  }
+  ok(res, result);
+});
+const filters = z.strictObject({
+  view: z.enum(["attendance", "feedback", "cases"]),
+  q: z.string().trim().max(80).default(""),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  size: z.coerce.number().int().min(1).max(50).default(10),
+  sort: z
+    .enum([
+      "name",
+      "subject",
+      "code",
+      "percent",
+      "needed",
+      "createdAt",
+      "stage",
+      "clarity",
+      "support",
+    ])
+    .default("name"),
+  order: z.enum(["asc", "desc"]).default("asc"),
+  filter: z
+    .enum([
+      "",
+      "Open",
+      "Reviewing",
+      "Resolved",
+      "Submitted",
+      "Pending",
+      "Waiting",
+      "Available",
+      "Below 50%",
+      "50% and above",
+    ])
+    .optional(),
+  report: z.literal("all").optional(),
+});
+support.get(
+  "/",
+  (req, res, next) => {
+    const p = filters.safeParse(req.query);
+    if (!p.success) fail(400, "Invalid search options.");
+    req.filters = p.data;
+    if (p.data.report && p.data.view !== "attendance")
+      fail(400, "Only attendance can be exported.");
+    return permit(
+      p.data.view === "attendance"
+        ? "report"
+        : req.user.role === "student"
+          ? "submit"
+          : p.data.view === "cases"
+            ? "resolve"
+            : "report",
+    )(req, res, next);
+  },
+  async (req, res) => {
+    const p = req.filters,
+      u = req.user;
+    let items,
+      stats = {};
+    if (p.view === "feedback") items = await evaluations(u);
+    else if (p.view === "attendance") ({ items, stats } = await attendanceReport(u));
+    else {
+      const where = u.role === "student" ? { student: u._id } : {};
+      items = (await Grievance.find(where).populate("student", "name").lean()).map((r) => ({
+        ...r,
+        name: r.student?.name || "Former student",
+        createdAt: r.createdAt.toISOString(),
+      }));
+    }
+    for (const row of items) if (row.stage) stats[row.stage] = (stats[row.stage] || 0) + 1;
+    items = items.filter(
+      (r) =>
+        (!p.filter ||
+          p.filter === r.stage ||
+          (p.filter === "Below 50%" && r.percent < 50) ||
+          (p.filter === "50% and above" && r.percent >= 50)) &&
+        [r.name, r.subject, r.code, r.section, r.roll, r.category]
+          .join(" ")
+          .toLowerCase()
+          .includes(p.q.toLowerCase()),
+    );
+    if (p.report && items.length > 5000) fail(400, "Narrow your search to 5,000 rows or fewer.");
+    ok(res, { ...pageOf(items, p.report ? { ...p, page: 1, size: 5000 } : p), stats });
+  },
+);
+support.post(
+  "/plan",
+  permit("plan"),
+  body({
+    rooms: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(48)
+          .transform((s) => s.toUpperCase().replace(/\s+/g, " ")),
+      )
+      .min(1)
+      .max(12),
+    periods: z.number().int().min(1).max(5),
+    confirm: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  }),
+  async (req, res) => ok(res, await plan(req.user, req.body)),
+);
+support.post(
+  "/feedback",
+  permit("submit"),
+  body({ course: id, faculty: id, clarity: rating, support: rating }),
+  async (req, res) => {
+    ok(
+      res,
+      await mutate(async () => {
+        const c = await target("courses", req.body.course, req.user);
+        if (String(c.faculty) !== req.body.faculty)
+          fail(409, "Teacher changed. Refresh this page.");
+        const keys = { student: req.user._id, course: c._id, faculty: c.faculty };
+        if (await Feedback.exists(keys)) fail(409, "Feedback already submitted.");
+        const saved = await Feedback.create({
+          ...keys,
+          clarity: req.body.clarity,
+          support: req.body.support,
+        });
+        return { id: saved.id };
+      }),
+      201,
+    );
+  },
+);
+support.post(
+  "/cases",
+  permit("submit"),
+  body({
+    category: z.enum(["Academic", "Facilities", "Fees", "Other"]),
+    subject: z.string().trim().min(4).max(100),
+    detail: z.string().trim().min(10).max(1200),
+  }),
+  async (req, res) => {
+    ok(
+      res,
+      await mutate(async () => {
+        if (
+          (await Grievance.countDocuments({ student: req.user._id, stage: { $ne: "Resolved" } })) >=
+          10
+        )
+          fail(409, "You already have ten active requests.");
+        return Grievance.create({ ...req.body, student: req.user._id });
+      }),
+      201,
+    );
+  },
+);
+support.patch(
+  "/cases/:id/review",
+  permit("resolve"),
+  body({
+    stage: z.enum(["Reviewing", "Resolved"]),
+    reply: z.string().trim().min(5).max(600),
+    version: z.number().int().min(0),
+  }),
+  async (req, res) => {
+    if (!id.safeParse(req.params.id).success) fail(400, "Invalid reference.");
+    ok(
+      res,
+      await mutate(async () => {
+        const { stage, reply, version } = req.body;
+        const row = await Grievance.findOneAndUpdate(
+          { _id: req.params.id, __v: version, stage: stage === "Reviewing" ? "Open" : "Reviewing" },
+          { $set: { stage, reply, reviewer: req.user._id }, $inc: { __v: 1 } },
+          { returnDocument: "after" },
+        );
+        if (!row) fail(409, "Request changed. Refresh before replying.");
+        return row;
+      }),
+    );
+  },
+);

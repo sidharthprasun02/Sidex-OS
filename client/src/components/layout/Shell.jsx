@@ -1,0 +1,200 @@
+import { createElement, useEffect, useState } from "react";
+import { QrCode } from "lucide-react";
+import { Menu, Search, Bell } from "lucide-react";
+import FindPage from "./FindPage";
+import { navigation } from "./navigation";
+import { ScrollText } from "lucide-react";
+import { Landmark } from "lucide-react";
+import { HeartHandshake } from "lucide-react";
+import { IdCard, FileCheck2, Building2, UsersRound, BriefcaseBusiness } from "lucide-react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { PanelLeft, LogOut, Settings, UserRound, LayoutDashboard, ShieldCheck } from "lucide-react";
+import { useAuth } from "../../hooks/useAuth";
+import { message } from "../../api/http";
+import { roles } from "../../utils/roles";
+import { menu } from "../../features/registrar/resources";
+import { academicMenu } from "../../features/academics/menu";
+import { teachingMenu } from "../../features/teaching/data";
+import { opsMenu } from "../../features/operations/menu";
+import { Brand, Modal, Button } from "../ui";
+const links = [
+  ["/inbox", "Inbox", Bell, "notices"],
+  ["/", "Overview", LayoutDashboard, "dashboard"],
+  ["/desk", "Academic desk", QrCode, "desk"],
+  ["/support", "Student support", HeartHandshake, "support"],
+  ["/registry", "College records", ScrollText, "registry"],
+  ["/institution", "Institution", Landmark, "institution"],
+  ["/exams", "Examinations", FileCheck2, "exams"],
+  ["/campus", "Campus services", Building2, "campus"],
+  ["/family", "Family portal", UsersRound, "family"],
+  ["/careers", "Careers", BriefcaseBusiness, "careers"],
+  ...academicMenu,
+  ...teachingMenu,
+  ...opsMenu,
+  ...menu,
+  ["/profile", "My profile", UserRound, "profile"],
+  ["/documents", "My documents", IdCard, "documents"],
+  ["/access", "Permissions", ShieldCheck, "profile"],
+  ["/settings", "System settings", Settings, "settings"],
+];
+export default function Shell() {
+  const { user, can, signOut, announce } = useAuth();
+  const [collapsed, toggle] = useState(false);
+  const [mobile, drawer] = useState(false);
+  const [leaving, confirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const { pathname } = useLocation();
+  async function logout() {
+    setBusy(true);
+    try {
+      await signOut();
+    } catch (e) {
+      announce(message(e));
+      setBusy(false);
+    }
+  }
+  const [search, find] = useState(false);
+  const { allowed, grouped, quick } = navigation(links, user.role, can);
+  const current = allowed.find(([url]) => url === pathname)?.[1];
+  useEffect(() => {
+    document.title = (current || "Workspace") + " · Sidex OS";
+    window.scrollTo(0, 0);
+    return () => {
+      document.title = "Sidex OS · College portal";
+    };
+  }, [pathname, current]);
+  useEffect(() => {
+    function shortcut(event) {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === "k" &&
+        !document.querySelector("dialog[open]")
+      ) {
+        event.preventDefault();
+        find(true);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  const nav = (
+    <nav aria-label="Workspace" className="workspace-nav">
+      {grouped.map(([group, items]) => (
+        <div key={group}>
+          <h2>{group}</h2>
+          {items.map(([url, text, Icon]) => (
+            <NavLink
+              key={url}
+              to={url}
+              end
+              onClick={() => drawer(false)}
+              title={text}
+              aria-label={text}
+            >
+              {createElement(Icon, { size: 18, "aria-hidden": true })}
+              <span>{text}</span>
+            </NavLink>
+          ))}
+        </div>
+      ))}
+      <button
+        title="Sign out"
+        aria-label="Sign out"
+        onClick={() => {
+          drawer(false);
+          confirm(true);
+        }}
+      >
+        <LogOut size={18} />
+        <span>Sign out</span>
+      </button>
+    </nav>
+  );
+  return (
+    <div className={"shell " + (collapsed ? "collapsed" : "")}>
+      <a className="skip" href="#workspace-content">
+        Skip to content
+      </a>
+      <header className="sticky top-0 z-20 backdrop-blur-xl">
+        <div>
+          <button
+            aria-label="Toggle sidebar"
+            aria-expanded={!collapsed}
+            className="hidden md:block"
+            onClick={() => toggle(!collapsed)}
+          >
+            <PanelLeft size={21} />
+          </button>
+          <NavLink to="/" aria-label="Sidex OS home">
+            <Brand />
+          </NavLink>
+          <button
+            className="find-trigger"
+            aria-label="Find a page"
+            aria-keyshortcuts="Control+k Meta+k"
+            onClick={() => find(true)}
+          >
+            <Search size={17} />
+            <span>Find a page</span>
+            <kbd>{navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K"}</kbd>
+          </button>
+          {can("read", "notices") && (
+            <NavLink to="/inbox" aria-label="Inbox" className="hidden sm:inline-flex p-2">
+              <Bell size={19} />
+            </NavLink>
+          )}
+          <span className="role-label hidden md:inline text-sm">{roles[user.role][0]}</span>
+          <NavLink className="avatar" aria-label="My account" to="/profile">
+            {user.name.slice(0, 1)}
+          </NavLink>
+        </div>
+      </header>
+      <div className="workspace">
+        <aside className="hidden md:block">{nav}</aside>
+        <main id="workspace-content" tabIndex={-1} key={pathname}>
+          <Outlet />
+        </main>
+      </div>
+      <nav className="dock" aria-label="Quick links">
+        {quick.map(([path, label, Icon]) => (
+          <NavLink key={path} to={path} end aria-label={label}>
+            {createElement(Icon, { size: 20 })}
+            <span>
+              {{
+                "/": "Home",
+                "/registry": "Records",
+                "/institution": "Office",
+                "/timetable": "Schedule",
+                "/assignments": "Tasks",
+                "/performance": "Results",
+                "/family": "Family",
+                "/profile": "Profile",
+                "/support": "Support",
+              }[path] || label}
+            </span>
+          </NavLink>
+        ))}
+        <button aria-expanded={mobile} onClick={() => drawer(true)}>
+          <Menu size={20} />
+          Menu
+        </button>
+      </nav>
+      {mobile && (
+        <Modal title="Navigation" onClose={() => drawer(false)}>
+          {nav}
+        </Modal>
+      )}
+      {search && <FindPage links={allowed} close={() => find(false)} />}
+      {leaving && (
+        <Modal title="Sign out of Sidex OS?" onClose={() => confirm(false)}>
+          <div className="flex justify-end items-center gap-6">
+            <button onClick={() => confirm(false)}>Cancel</button>
+            <Button busy={busy} onClick={logout}>
+              Sign out
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

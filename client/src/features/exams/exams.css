@@ -1,0 +1,51 @@
+.exam-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.exams .exam-actions button:not(.primary) {
+  color: var(--link);
+  font-weight: 500;
+  text-align: left;
+}
+.exam-actions button:hover {
+  text-decoration: underline;
+}
+.exams .exam-actions button.primary {
+  margin-left: auto;
+}
+.exam-summary,
+.exam-form {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  margin-top: 20px;
+}
+.exam-form > * {
+  width: 100%;
+  min-width: 0;
+}
+.exam-form .field {
+  min-width: 0;
+  flex: 1;
+}
+.exams td p,
+.exam-summary p {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 36ch;
+  margin: 4px 0;
+}
+.exams .exam-actions {
+  white-space: normal;
+}
+.exams td .exam-actions {
+  min-width: 110px;
+}
+.exams td {
+  vertical-align: top;
+}
+.exams .exam-summary p {
+  max-width: none;
+}

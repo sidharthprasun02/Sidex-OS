@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Saved exams · Sidex OS</title>
+    <style>
+      body {
+        font: 17px/1.6 system-ui;
+        color-scheme: light dark;
+        margin: 8vh auto;
+        padding: 0 6vw;
+        max-width: 32rem;
+      }
+      img {
+        border-radius: 16px;
+      }
+      h1 {
+        letter-spacing: -0.04em;
+        line-height: 1.1;
+      }
+      article {
+        border-bottom: 1px solid #8886;
+        padding: 1rem 0;
+      }
+      button,
+      a {
+        display: inline-block;
+        font: inherit;
+        color: white;
+        background: #0071e3;
+        border: 0;
+        border-radius: 2rem;
+        padding: 0.55rem 1rem;
+        text-decoration: none;
+        cursor: pointer;
+        margin: 1rem 0.5rem 0 0;
+      }
+      button {
+        background: transparent;
+        color: inherit;
+        border: 1px solid #888;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img alt="Sidex OS" width="64" height="64" src="/sidex-192.png" />
+      <h1>Saved exams</h1>
+      <p>Times are in IST. Reconnect to check for changes before travelling.</p>
+      <section aria-live="polite"></section>
+      <a href="/">Open portal</a><button hidden>Clear saved exams</button>
+    </main>
+    <script src="/saved.js"></script>
+  </body>
+</html>

@@ -1,0 +1,169 @@
+.workspace aside {
+  max-height: calc(100dvh - 68px);
+  overflow-y: auto;
+}
+.workspace main {
+  overflow-wrap: anywhere;
+}
+.directory-title,
+.directory-tools,
+.directory-pages,
+.lookup-tools,
+.row-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.directory-title {
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.directory-title h1 {
+  margin: 0;
+}
+.directory-tools {
+  margin: 28px 0 16px;
+}
+.directory-tools label {
+  position: relative;
+  flex: 1 1 165px;
+}
+.directory-tools label svg {
+  position: absolute;
+  left: 13px;
+  top: 13px;
+  color: var(--muted);
+}
+.directory-tools label input {
+  width: 100%;
+  padding-left: 38px;
+}
+.directory-tools :is(input, select, button),
+.directory-pages select,
+.lookup-tools input {
+  min-width: 0;
+  font-size: 14px;
+  height: 42px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  padding: 0 12px;
+  border-radius: 12px;
+  color: var(--ink);
+}
+.directory .card {
+  padding: 20px;
+  min-height: 150px;
+}
+.directory td,
+.directory th {
+  white-space: nowrap;
+  padding: 16px 12px;
+  font-size: 14px;
+}
+.directory tbody tr:hover {
+  background: var(--soft);
+}
+.directory-pages {
+  justify-content: flex-end;
+  font-size: 14px;
+  padding-top: 18px;
+}
+.directory-pages select {
+  margin-right: auto;
+}
+.directory-pages button,
+.row-tools button,
+.lookup-tools button {
+  color: var(--link);
+  padding: 6px;
+}
+.directory button:disabled,
+.lookup-tools button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.row-tools {
+  flex-wrap: nowrap;
+}
+.row-tools button:last-child {
+  color: var(--muted);
+}
+.directory dialog {
+  width: min(94%, 540px);
+  max-height: 90dvh;
+  overscroll-behavior: contain;
+}
+.record-form,
+.credentials {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.record-form p,
+.credentials p,
+.picker span {
+  font-size: 14px;
+}
+.record-form .field {
+  min-width: 0;
+}
+.record-form select {
+  width: 100%;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.record-form :is(input, select) {
+  height: 43px;
+}
+.lookup-tools {
+  font-size: 13px;
+  margin-top: 6px;
+}
+.lookup-tools input {
+  flex: 1;
+  width: 100px;
+}
+.credentials code {
+  padding: 14px;
+  user-select: all;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.loading-rows {
+  padding: 28px;
+  background: var(--soft);
+  border-radius: 16px;
+}
+@media (max-width: 640px) {
+  .directory-tools label {
+    flex-basis: 100%;
+  }
+  .directory .card {
+    padding: 13px;
+  }
+  .directory .directory-pages {
+    gap: 5px;
+  }
+  .directory-pages select {
+    padding: 0 5px;
+  }
+  .directory-tools select {
+    max-width: 49%;
+  }
+  .field select {
+    min-width: 0;
+  }
+}
+.directory-tools .batch-filter {
+  width: 110px;
+}
+@media (max-height: 800px) {
+  .workspace aside nav :is(button, a) {
+    padding-block: 10px;
+    margin-bottom: 4px;
+  }
+  .workspace aside nav button {
+    margin-top: 14px;
+  }
+}

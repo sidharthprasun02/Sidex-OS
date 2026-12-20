@@ -1,0 +1,193 @@
+import { useState } from "react";
+import { useForm, Controller } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Plus } from "lucide-react";
+import { Card, Button, Modal, Input } from "../../components/ui";
+import { useAuth } from "../../hooks/useAuth";
+import { api, message } from "../../api/http";
+import { days, useList } from "./data";
+import { CoursePicker, Records, Tools } from "./Controls";
+
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time.");
+const schema = z
+  .object({
+    course: z.string().min(1, "Select a course."),
+    day: z.coerce.number().int().min(1).max(7),
+    room: z.string().trim().min(1).max(48),
+    start: time,
+    end: time,
+  })
+  .refine((d) => d.start < d.end, {
+    message: "Choose an end time after the start.",
+    path: ["end"],
+  });
+function SlotForm({ slot, finish }) {
+  const {
+    register,
+    control,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+    setError,
+  } = useForm({
+    resolver: zodResolver(schema),
+    defaultValues: slot || { day: 1, start: "09:00", end: "10:00", course: "", room: "" },
+  });
+  async function submit(values) {
+    try {
+      if (slot) await api.patch("/timetable/" + slot._id, { ...values, version: slot.version });
+      else await api.post("/timetable", values);
+      finish("Class saved.");
+    } catch (e) {
+      setError("root", { message: message(e) });
+    }
+  }
+  return (
+    <form className="record-form" noValidate onSubmit={handleSubmit(submit)}>
+      <Controller
+        name="course"
+        control={control}
+        render={({ field }) => (
+          <CoursePicker value={field.value} onChange={field.onChange} existing={slot} />
+        )}
+      />
+      {errors.course && <span role="alert">{errors.course.message}</span>}
+      <label className="field">
+        Weekday
+        <select {...register("day")}>
+          {days.map((day, i) => (
+            <option key={day} value={i + 1}>
+              {day}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="grid grid-cols-2 gap-3">
+        <Input label="Start (IST)" type="time" field={register("start")} error={errors.start} />
+        <Input label="End (IST)" type="time" field={register("end")} error={errors.end} />
+      </div>
+      <Input label="Room" field={register("room")} error={errors.room} />
+      {errors.root && <p role="alert">{errors.root.message}</p>}
+      <Button busy={isSubmitting}>Save class</Button>
+    </form>
+  );
+}
+export default function Timetable() {
+  const list = useList("/timetable", { sort: "week" });
+  const { can, announce } = useAuth();
+  const edit = can("update", "timetable");
+  const [dialog, show] = useState(null);
+  const [error, fail] = useState("");
+  const [busy, wait] = useState(false);
+  function finish(text) {
+    announce(text);
+    show(null);
+    list.reload();
+  }
+  async function remove() {
+    wait(true);
+    try {
+      await api.delete("/timetable/" + dialog.slot._id, { data: { version: dialog.slot.version } });
+      finish("Class removed.");
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      wait(false);
+    }
+  }
+  const columns = {
+    "Day and time": (r) => (
+      <div className="slot-time">
+        {days[r.day - 1]}
+        <small>
+          {r.start} – {r.end}
+        </small>
+      </div>
+    ),
+    "Course and class": (r) => (
+      <div className="slot-course">
+        {r.code} · {r.name}
+        <small>{r.group}</small>
+      </div>
+    ),
+    Faculty: (r) => r.faculty,
+    Room: (r) => r.room,
+    ...(edit
+      ? {
+          Actions: (r) => (
+            <div className="row-tools">
+              <button onClick={() => show({ title: "Edit class", slot: r })}>Edit</button>
+              <button
+                onClick={() => {
+                  fail("");
+                  show({ title: "Remove class", remove: true, slot: r });
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          ),
+        }
+      : {}),
+  };
+  return (
+    <>
+      <div className="directory-title">
+        <p>Weekly classes · India Standard Time</p>
+        {edit && (
+          <Button onClick={() => show({ title: "New class" })}>
+            <Plus size={17} /> New class
+          </Button>
+        )}
+      </div>
+      <Tools
+        list={list}
+        sorts={{ week: "Weekday and time", name: "Course", faculty: "Faculty", room: "Room" }}
+        placeholder="Course, teacher, class or room"
+      >
+        <select
+          aria-label="Weekday"
+          value={list.params.day || ""}
+          onChange={(e) => list.change({ day: e.target.value || undefined })}
+        >
+          <option value="">All days</option>
+          {days.map((day, i) => (
+            <option key={day} value={i + 1}>
+              {day}
+            </option>
+          ))}
+        </select>
+      </Tools>
+      <Card>
+        <Records
+          list={list}
+          columns={columns}
+          caption="Weekly schedule"
+          empty="No classes match this schedule."
+        />
+      </Card>
+      {dialog && (
+        <Modal
+          title={dialog.title}
+          onClose={() => {
+            if (!busy) show(null);
+          }}
+        >
+          {dialog.remove ? (
+            <div className="record-form">
+              <p>
+                Remove {dialog.slot.code} every {days[dialog.slot.day - 1]} at {dialog.slot.start}?
+              </p>
+              {error && <span role="alert">{error}</span>}
+              <Button busy={busy} onClick={remove}>
+                Remove class
+              </Button>
+            </div>
+          ) : (
+            <SlotForm slot={dialog.slot} finish={finish} />
+          )}
+        </Modal>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,98 @@
+.office-public {
+  width: min(100% - 32px, 540px);
+  margin: 6vh auto;
+  padding-bottom: 48px;
+}
+.office-public h1 {
+  margin: 28px 0 20px;
+}
+.office-public form,
+.office-public label,
+.registry-editor label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.office-public form {
+  gap: 18px;
+}
+.office-public p,
+.registry-editor p,
+.office-document p {
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+.office-public input,
+.office-public select,
+.registry-editor input {
+  width: 100%;
+  min-width: 0;
+}
+.office-public textarea,
+.registry-editor textarea {
+  width: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  min-height: 110px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  resize: vertical;
+}
+.office-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0;
+}
+.office-tabs button {
+  border-radius: 24px;
+  padding: 10px 18px;
+}
+.office-tabs button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.office-document {
+  text-align: center;
+  white-space: normal;
+  max-width: 34rem;
+  padding: 12px;
+}
+.office-document svg {
+  margin: auto;
+  display: block;
+}
+.registry-editor {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  max-width: 36rem;
+}
+@media print {
+  body:has(.office-document) #root > *:not(:has(.office-document)) {
+    display: none;
+  }
+  body:has(.office-document) * {
+    visibility: hidden;
+  }
+  body .office-document,
+  body .office-document * {
+    visibility: visible;
+    color: black;
+    background: white;
+  }
+  dialog:has(.office-document) {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    box-shadow: none;
+    max-height: none;
+    border: 0;
+  }
+  dialog:has(.office-document)::backdrop {
+    background: white;
+  }
+  .office-document button {
+    display: none;
+  }
+}

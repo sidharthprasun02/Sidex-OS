@@ -1,0 +1,295 @@
+import { Course, Enrollment } from "../models/Academic.js";
+import { Types } from "mongoose";
+import { protectCover } from "./lectures.js";
+import { Attendance, Mark, Slot, Exam } from "../models/Teaching.js";
+import { User } from "../models/User.js";
+import { scope, target, mutate } from "./registrar.js";
+import { grade, attendanceSummary, average, policy } from "../config/grading.js";
+import { fail } from "../utils/http.js";
+
+export const cohort = ({ program, batch, semester, section }) => ({
+  program,
+  batch,
+  semester,
+  section,
+});
+const literal = (q) => new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+export function pageOf(items, { page, size, sort, order }) {
+  const direction = order === "desc" ? -1 : 1;
+  items.sort(
+    (a, b) =>
+      direction *
+        String(a[sort] ?? "").localeCompare(String(b[sort] ?? ""), "en", { numeric: true }) ||
+      String(a._id).localeCompare(String(b._id)),
+  );
+  return { items: items.slice((page - 1) * size, page * size), total: items.length, page, size };
+}
+export async function summaries(filter, key) {
+  const rows = await Attendance.aggregate([
+    { $match: filter },
+    { $group: { _id: { id: "$" + key, status: "$status" }, count: { $sum: 1 } } },
+  ]);
+  const map = new Map();
+  for (const { _id, count } of rows) {
+    const id = String(_id.id);
+    if (!map.has(id)) map.set(id, {});
+    map.get(id)[_id.status] = count;
+  }
+  return (id) => attendanceSummary(map.get(String(id)));
+}
+export async function register(actor, kind, query) {
+  const course = await target("courses", query.course, actor);
+  const attendance = kind === "attendance";
+  const filter = cohort(course);
+  if (query.q) {
+    const regex = literal(query.q);
+    const ids = await User.distinct("_id", {
+      role: "student",
+      department: course.department,
+      name: regex,
+    });
+    filter.$or = [{ rollNumber: regex }, { student: { $in: ids } }];
+  }
+  const enrolled = await Enrollment.find(filter)
+    .select("student rollNumber")
+    .populate("student", "name")
+    .lean();
+  const where = { course: course._id, student: { $in: enrolled.map((e) => e.student._id) } };
+  const Model = attendance ? Attendance : Mark;
+  const records = await Model.find(
+    attendance ? { ...where, date: query.date, period: query.period } : where,
+  ).lean();
+  const indexed = new Map(records.map((r) => [String(r.student), r]));
+  const summary = attendance ? await summaries(where, "student") : null;
+  const rows = enrolled.map(({ student, rollNumber }) => {
+    const record = indexed.get(String(student._id));
+    return {
+      _id: student._id,
+      name: student.name,
+      rollNumber,
+      version: record?.__v ?? null,
+      ...(attendance
+        ? { status: record?.status ?? "Unmarked", ...summary(student._id) }
+        : grade(record)),
+    };
+  });
+  const matches = rows.filter(
+    (row) =>
+      !query.filter ||
+      (attendance
+        ? query.filter === "Low"
+          ? row.low
+          : row.status === query.filter
+        : query.filter === "Passed"
+          ? row.points > 0
+          : row.letter === query.filter),
+  );
+  const exam = attendance
+    ? null
+    : await Exam.findOne({ course: course._id }).select("title phase").lean();
+  return { ...pageOf(matches, query), policy, roster: enrolled.length, exam };
+}
+export async function writeRegister(actor, kind, input) {
+  const attendance = kind === "attendance",
+    Model = attendance ? Attendance : Mark;
+  return mutate(async () => {
+    const course = await target("courses", input.course, actor);
+    if (!attendance && (await Exam.exists({ course: course._id })))
+      fail(409, "Use Examinations to manage this course’s marks.");
+    const students = input.rows.map((r) => r.student);
+    if (
+      new Set(students).size !== students.length ||
+      (await Enrollment.countDocuments({ ...cohort(course), student: { $in: students } })) !==
+        students.length
+    )
+      fail(400, "Each student must be enrolled in this class and appear once.");
+    const key = {
+      course: course._id,
+      ...(attendance ? { date: input.date, period: input.period } : {}),
+    };
+    const existing = await Model.find({ ...key, student: { $in: students } }).lean();
+    const versions = new Map(existing.map((r) => [String(r.student), r.__v]));
+    const operations = input.rows.map(({ student, version, ...data }) => {
+      if ((versions.get(student) ?? null) !== version)
+        fail(409, "Someone changed this register. Reload it before saving.");
+      const values = { ...data, updatedBy: actor._id };
+      return version === null
+        ? { insertOne: { document: { ...key, student, ...values, __v: 0 } } }
+        : {
+            updateOne: {
+              filter: { ...key, student, __v: version },
+              update: { $set: values, $inc: { __v: 1 } },
+            },
+          };
+    });
+    await Model.bulkWrite(operations);
+    return { saved: students.length };
+  });
+}
+export async function transcript(actor, kind, query) {
+  const student = actor._id;
+  const attendance = kind === "attendance";
+  const Model = attendance ? Attendance : Mark;
+  const historical = await Model.distinct("course", { student });
+  const current = await scope(actor, "courses");
+  const courses = await Course.find({ $or: [current, { _id: { $in: historical } }] })
+    .populate("program", "name code")
+    .lean();
+  const summary = attendance ? await summaries({ student }, "course") : null;
+  const marks = attendance ? [] : await Mark.find({ student, withheld: { $ne: true } }).lean();
+  const index = new Map(marks.map((m) => [String(m.course), m]));
+  const all = courses.map((c) => ({
+    _id: c._id,
+    code: c.code,
+    name: c.name,
+    semester: c.semester,
+    program: c.program.code,
+    credits: c.credits,
+    ...(attendance ? summary(c._id) : grade(index.get(String(c._id)))),
+  }));
+  const search = literal(query.q);
+  const selected = all.filter(
+    (r) =>
+      (!query.semester || query.semester === r.semester) &&
+      (!query.program || r.program === query.program),
+  );
+  const rows = selected.filter(
+    (r) =>
+      search.test(r.name + " " + r.code) &&
+      (!query.filter ||
+        (attendance
+          ? query.filter === "Low"
+            ? r.low
+            : !r.low
+          : query.filter === "Passed"
+            ? r.points > 0
+            : r.letter === query.filter)),
+  );
+  const programs = [...new Set(all.map((r) => r.program))];
+  const totals = programs.map((program) => {
+    const records = all.filter((r) => r.program === program);
+    const terms = [...new Set(records.map((r) => r.semester))].sort((a, b) => a - b);
+    return {
+      program,
+      ...average(records),
+      terms: terms.map((semester) => ({
+        semester,
+        ...average(records.filter((r) => r.semester === semester)),
+      })),
+    };
+  });
+  return {
+    ...pageOf(rows, query),
+    policy,
+    programs,
+    totals: attendance ? [] : totals,
+    low: all.filter((r) => r.low).length,
+  };
+}
+export async function history(actor, query) {
+  const filter = { course: query.course };
+  if (actor.role === "student") filter.student = actor._id;
+  else await target("courses", query.course, actor);
+  if (query.q) filter.date = literal(query.q);
+  if (query.filter) filter.status = query.filter;
+  const rows = await Attendance.aggregate([
+    { $match: { ...filter, course: new Types.ObjectId(query.course) } },
+    {
+      $group: {
+        _id: { date: "$date", period: "$period" },
+        present: { $sum: { $cond: [{ $eq: ["$status", "Present"] }, 1, 0] } },
+        absent: { $sum: { $cond: [{ $eq: ["$status", "Absent"] }, 1, 0] } },
+        excused: { $sum: { $cond: [{ $eq: ["$status", "Excused"] }, 1, 0] } },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        date: "$_id.date",
+        period: "$_id.period",
+        present: 1,
+        absent: 1,
+        excused: 1,
+      },
+    },
+  ]);
+  return pageOf(
+    rows.map((r) => ({ ...r, _id: r.date + "-" + r.period })),
+    query,
+  );
+}
+export async function weekly(actor, query) {
+  const allowed = await Course.find(await scope(actor, "courses"))
+    .populate("faculty", "name")
+    .populate("program", "code")
+    .lean();
+  const courses = new Map(allowed.map((c) => [String(c._id), c]));
+  const filter = { course: { $in: allowed.map((c) => c._id) } };
+  if (query.day) filter.day = query.day;
+  if (query.course)
+    filter.course = {
+      $in: allowed.filter((c) => String(c._id) === query.course).map((c) => c._id),
+    };
+  const slots = await Slot.find(filter).lean();
+  const search = literal(query.q);
+  const rows = slots
+    .map((s) => {
+      const c = courses.get(String(s.course));
+      return {
+        _id: s._id,
+        version: s.__v,
+        course: s.course,
+        name: c.name,
+        code: c.code,
+        faculty: c.faculty.name,
+        group: [c.program.code, c.batch, "S" + c.semester, c.section].join(" · "),
+        day: s.day,
+        start: s.start,
+        end: s.end,
+        room: s.room,
+        week: s.day + " " + s.start,
+      };
+    })
+    .filter((r) => search.test([r.name, r.code, r.room, r.faculty, r.group].join(" ")));
+  return pageOf(rows, query);
+}
+export async function schedule(actor, data, id, remove = false) {
+  return mutate(async () => {
+    const slot = id ? await Slot.findById(id) : null;
+    if (id && !slot) fail(404, "Class unavailable.");
+    if (slot) {
+      await target("courses", slot.course, actor);
+      if (slot.__v !== data.version) fail(409, "This class changed. Refresh and try again.");
+      await protectCover(slot._id);
+      if (remove) {
+        await slot.deleteOne();
+        return { id };
+      }
+    }
+    const { course, day, start, end, room } = data;
+    const c = await target("courses", course, actor);
+    await protectCover(null, c.faculty, day, start, end);
+    const conflicts = await Slot.find({
+      day,
+      start: { $lt: end },
+      end: { $gt: start },
+      ...(id ? { _id: { $ne: id } } : {}),
+    }).populate("course", "faculty program batch semester section");
+    for (const other of conflicts) {
+      if (other.room === room) fail(409, "This room is already booked at that time.");
+      if (other.course.faculty.equals(c.faculty))
+        fail(409, "This teacher has another class at that time.");
+      if (
+        other.course.program.equals(c.program) &&
+        other.course.batch === c.batch &&
+        other.course.semester === c.semester &&
+        other.course.section === c.section
+      )
+        fail(409, "This section already has a class at that time.");
+    }
+    const saved = await (slot || new Slot())
+      .set({ course, day, start, end, room, updatedBy: actor._id })
+      .save();
+    return { id: saved.id };
+  });
+}

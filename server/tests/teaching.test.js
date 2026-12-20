@@ -1,0 +1,1360 @@
+import { beforeAll, afterAll, test, expect } from "@jest/globals";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
+import mongoose from "mongoose";
+import request from "supertest";
+import { createApp } from "../app.js";
+import { User } from "../models/User.js";
+import { Slot } from "../models/Teaching.js";
+import { Allocation } from "../models/Campus.js";
+import { Course, Enrollment, Department, Program, initAcademic } from "../models/Academic.js";
+import { issue, randomToken } from "../services/session.js";
+import { grade, average, attendanceSummary } from "../config/grading.js";
+import { dispatch, dispatchReminders } from "../services/notifications.js";
+import { today } from "../services/operations.js";
+import { forecast } from "../services/analytics.js";
+import { fitScores } from "../services/analytics.js";
+import { Subscription, Notice } from "../models/Operations.js";
+const config = {
+  CLIENT_ORIGIN: "http://127.0.0.1:5174",
+  JWT_SECRET: randomToken(),
+  production: false,
+};
+const app = createApp(config);
+const tokens = {},
+  users = {};
+let db, c1, c2, c3, c4, c5;
+function call(role, method, path, body) {
+  const agent = request(app);
+  const r = agent[method]("/api/" + path)
+    .auth(tokens[role], { type: "bearer" })
+    .set("Origin", config.CLIENT_ORIGIN);
+  return body ? r.send(body) : r;
+}
+const get = async (role, path) => (await call(role, "get", path).expect(200)).body.data;
+beforeAll(async () => {
+  db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+  await mongoose.connect(db.getUri());
+  await initAcademic();
+  const dep = await Department.create({ code: "CS", name: "Computing" });
+  const program = await Program.create({
+    name: "B.Tech",
+    code: "BT",
+    semesters: 8,
+    department: dep.id,
+  });
+  for (const key of [
+    "hod",
+    "faculty",
+    "faculty2",
+    "student",
+    "student2",
+    "admin",
+    "super_admin",
+    "accountant",
+    "parent",
+    "parent2",
+  ]) {
+    const role = key.replace("2", "");
+    const user = await User.create({
+      role,
+      name: key,
+      email: key + "@college.test",
+      department: dep.id,
+      passwordHash: "unusable",
+      mustChangePassword: false,
+    });
+    users[key] = user.id;
+    tokens[key] = (await issue({ cookie: () => {} }, user, config)).accessToken;
+  }
+  const cohort = {
+    department: dep.id,
+    program: program.id,
+    batch: 2026,
+    semester: 1,
+    section: "A",
+  };
+  for (const name of ["student", "student2"])
+    await Enrollment.create({ ...cohort, student: users[name], rollNumber: name.toUpperCase() });
+  const course = async (code, extra = {}) =>
+    (
+      await Course.create({
+        ...cohort,
+        name: code,
+        code,
+        credits: 4,
+        faculty: users.faculty,
+        ...extra,
+      })
+    ).id;
+  c1 = await course("CS101");
+  c2 = await course("CS102", { credits: 2, faculty: users.faculty2 });
+  c3 = await course("CS103", { section: "B" });
+  c4 = await course("CS104", { section: "C", faculty: users.faculty2 });
+  c5 = await course("CS201", { semester: 2, credits: 3 });
+});
+afterAll(async () => {
+  await mongoose.disconnect();
+  await db?.stop();
+});
+test("grade boundaries and attendance threshold", () => {
+  expect(grade({ internal: 30, external: null }).points).toBeNull();
+  expect(grade({ internal: 10, external: 30 }).points).toBe(4);
+  expect(grade({ internal: 9, external: 30 }).points).toBe(0);
+  expect(
+    average([
+      { credits: 2, points: 10 },
+      { credits: 4, points: 0 },
+      { credits: 3, points: null },
+    ]),
+  ).toEqual({ credits: 6, gpa: 3.33, pending: 1 });
+  expect(attendanceSummary({ Present: 3, Absent: 1, Excused: 4 }).low).toBe(false);
+  expect(attendanceSummary({ Excused: 1 }).percent).toBeNull();
+});
+test("attendance isolates students, rejects stale writes and handles corrections", async () => {
+  const base = { course: c1, date: "2026-01-01", period: 1 };
+  const rows = [
+    { student: users.student, status: "Absent", version: null },
+    { student: users.student2, status: "Present", version: null },
+  ];
+  const save = (role, data) => call(role, "post", "attendance", { ...base, rows, ...data });
+  await save("faculty2", {}).expect(404);
+  await save("student", {}).expect(403);
+  await save("faculty", { date: "2099-01-01" }).expect(400);
+  await save("faculty", { rows: [rows[0], rows[0]] }).expect(400);
+  await save("faculty", {}).expect(200);
+  await save("faculty", {}).expect(409);
+  expect((await get("student", "attendance/mine?filter=Low")).total).toBe(1);
+  expect((await get("student2", "attendance/mine?filter=Low")).total).toBe(0);
+  const path = "attendance?course=" + c1 + "&date=" + base.date + "&period=1";
+  const roster = await get("faculty", path + "&size=1&sort=name");
+  expect(roster.items[0].version).toBe(0);
+  expect(roster.total).toBe(2);
+  await save("faculty", { rows: [{ ...rows[0], version: 0, status: "Excused" }] }).expect(200);
+  const history = await get("student", "attendance/history?course=" + c1);
+  expect(history.items[0]).toMatchObject({ present: 0, absent: 0, excused: 1 });
+  await call("student", "get", path).expect(403);
+  await call("accountant", "get", path).expect(403);
+  await call("admin", "delete", "courses/" + c1, {}).expect(409);
+});
+test("marks are validated, private, weighted and retained across terms", async () => {
+  const row = { student: users.student, version: null, internal: 25, external: 65 };
+  const write = (role, course, data) => call(role, "post", "marks", { course, rows: [data] });
+  await write("hod", c1, row).expect(403);
+  await write("faculty", c1, { ...row, internal: 31 }).expect(400);
+  await write("faculty", c1, { ...row, student: users.admin }).expect(400);
+  await write("faculty", c1, row).expect(200);
+  await write("faculty2", c2, { ...row, internal: 20, external: 32 }).expect(200);
+  // (4 × 10 + 2 × 6) / 6
+  expect((await get("student", "marks/mine")).totals[0].gpa).toBe(8.67);
+  expect((await get("student2", "marks/mine")).totals[0].gpa).toBeNull();
+  await Enrollment.updateOne({ student: users.student }, { semester: 2 });
+  await write("faculty", c5, { ...row, internal: 12, external: 30 }).expect(200);
+  const cumulative = (await get("student", "marks/mine")).totals[0];
+  expect(cumulative.gpa).toBe(7.11);
+  expect(cumulative.terms[1].gpa).toBe(4);
+  expect((await get("student", "marks/mine")).totals[0].terms[0].gpa).toBe(8.67);
+  await Enrollment.updateOne({ student: users.student }, { semester: 1 });
+});
+test("weekly timetable rejects room, cohort and faculty overlaps but allows adjacent slots", async () => {
+  const data = { course: c1, day: 1, start: "09:00", end: "10:00", room: "Lab 1" };
+  const add = (extra, role = "hod") => call(role, "post", "timetable", { ...data, ...extra });
+  await add({}, "faculty").expect(403);
+  const first = (await add({}).expect(201)).body.data;
+  await add({ course: c4, room: "lab   1" }).expect(409);
+  await add({ course: c3, start: "09:30", room: "Lab 2" }).expect(409);
+  await add({ course: c2, room: "Lab 2" }).expect(409);
+  await add({ course: c4, start: "10:00", end: "11:00" }).expect(201);
+  expect((await get("student", "timetable")).total).toBe(1);
+  expect((await get("faculty", "timetable")).total).toBe(1);
+  await call("hod", "patch", "timetable/" + first.id, { ...data, day: 2, version: 0 }).expect(200);
+  await call("hod", "delete", "timetable/" + first.id, { version: 0 }).expect(409);
+  await call("hod", "delete", "timetable/" + first.id, { version: 1 }).expect(200);
+});
+test("submission privacy, course ownership, bounded grades and optimistic review", async () => {
+  const task = {
+    course: c1,
+    title: "Loops",
+    body: "Explain a loop.",
+    due: "2099-01-01",
+    maximum: 10,
+  };
+  await call("faculty2", "post", "assignments", task).expect(404);
+  const { id } = (await call("faculty", "post", "assignments", task).expect(201)).body.data;
+  const path = "assignments/" + id + "/submit";
+  const answer = { body: "Repeat until done." };
+  const result = (await call("student", "post", path, answer).expect(201)).body.data;
+  await call("student", "post", path, answer).expect(409);
+  const view = "submissions?assignment=" + id;
+  expect((await get("student2", view)).total).toBe(0);
+  const review = (role, score) =>
+    call(role, "patch", "submissions/" + result.id + "/review", {
+      score,
+      feedback: "Good",
+      version: 0,
+    });
+  await review("faculty2", 8).expect(404);
+  await review("faculty", 11).expect(400);
+  await review("faculty", 0).expect(200);
+  await review("faculty", 9).expect(409);
+  expect((await get("student", view)).items[0].score).toBe(0);
+  await call("faculty", "delete", "assignments/" + id, {}).expect(409);
+});
+test("receipts, overpayment, duplicate protection and private fee balances", async () => {
+  const invoice = {
+    email: "student@college.test",
+    title: "Lab fee",
+    amount: 10000,
+    due: "2020-01-01",
+  };
+  await call("admin", "post", "fees", {
+    ...invoice,
+    lines: [{ label: "Tuition", amount: 1 }],
+  }).expect(400);
+  invoice.lines = [{ label: "Lab", amount: 10000 }];
+  const { id } = (await call("accountant", "post", "fees", invoice).expect(201)).body.data;
+  const pay = (amount, reference) =>
+    call("accountant", "post", "fees/" + id + "/payments", { amount, reference });
+  await pay(4000, "ABC").expect(201);
+  const other = (
+    await call("admin", "post", "fees", { ...invoice, email: "student2@college.test" }).expect(201)
+  ).body.data;
+  await call("accountant", "post", "fees/" + other.id + "/payments", {
+    amount: 100,
+    reference: "abc",
+  }).expect(409);
+  await call("admin", "delete", "fees/" + other.id, {}).expect(200);
+  await pay(4000, "ABC").expect(409);
+  await pay(7000, "XYZ").expect(409);
+  expect((await get("student", "fees?filter=Overdue")).items[0].paid).toBe(4000);
+  expect((await get("student2", "fees")).total).toBe(0);
+  await pay(6000, "DEF").expect(201);
+  expect((await get("student", "fees?filter=Paid")).total).toBe(1);
+  await call("admin", "delete", "fees/" + id, {}).expect(409);
+  await call("faculty", "get", "fees").expect(403);
+  expect((await get("accountant", "dashboard")).charts[0].points[0].value).toBe(100);
+});
+test("finance separates verified transfers from scholarships and restricts decisions", async () => {
+  const { id } = (
+    await call("admin", "post", "fees", {
+      email: "student@college.test",
+      amount: 25000,
+      title: "Hostel deposit",
+      due: "2024-08-20",
+    }).expect(201)
+  ).body.data;
+  const path = "fees/" + id + "/";
+  const apply = (role, kind, amount, detail) =>
+    call(role, "post", path + "request", { kind, amount, detail });
+  await apply("student2", "Transfer", 10000, "UTR0001").expect(404);
+  await apply("student", "Transfer", 10000, "utr0001").expect(201);
+  await apply("student", "Transfer", 10000, "UTR0001").expect(409);
+  await apply("student", "Scholarship", 15000, "Merit scheme").expect(201);
+  const row = (await get("accountant", "fees?filter=Scholarships")).items[0];
+  expect(row.paid).toBe(0);
+  const review = (role, n) =>
+    call(role, "post", path + "review", {
+      request: row.requests[n]._id,
+      approve: true,
+      decision: "Verified by office",
+    });
+  await review("student", 0).expect(403);
+  await review("accountant", 0).expect(201);
+  await review("admin", 0).expect(409);
+  await review("admin", 1).expect(201);
+  await call("student", "get", "fees/report").expect(403);
+  const totals = (await get("accountant", "fees/report")).invoices.find((m) => m._id === "2024-08");
+  expect(totals).toMatchObject({ paid: 10000, scholarships: 15000, outstanding: 0, overdue: 0 });
+  expect((await get("student", "fees?filter=Paid&q=Hostel")).items[0].payments[0].reference).toBe(
+    "UTR0001",
+  );
+  await call("admin", "post", path + "payments", { amount: 1, reference: "EXTRA" }).expect(409);
+});
+test("simulated checkout is disabled normally and restricted to disposable demo invoices", async () => {
+  const { id } = (
+    await call("admin", "post", "fees", {
+      email: "student@college.test",
+      title: "Demo checkout",
+      amount: 2000,
+      due: "2025-09-01",
+    }).expect(201)
+  ).body.data;
+  const path = "fees/" + id + "/demo-checkout";
+  const payload = {
+    amount: 500,
+    outcome: "Success",
+    attempt: "14973a43-6746-423f-b0b6-62ce21819a3d",
+  };
+  await call("student", "post", path, payload).expect(404);
+  const demo = createApp({ ...config, disposableDemo: true });
+  const pay = (role, outcome) =>
+    request(demo)
+      .post("/api/" + path)
+      .auth(tokens[role], { type: "bearer" })
+      .set("Origin", config.CLIENT_ORIGIN)
+      .send({ ...payload, outcome });
+  await pay("student2", "Success").expect(404);
+  await pay("student", "Declined").expect(409);
+  await pay("student", "Success").expect(201);
+  await pay("student", "Success").expect(409);
+  expect((await get("student", "fees?q=Demo")).items[0].paid).toBe(500);
+});
+test("targeted notices and transaction audit", async () => {
+  const data = { title: "Class update", body: "See you on Monday" };
+  await call("faculty", "post", "notices", data).expect(403);
+  await call("faculty", "post", "notices", { ...data, course: c3 }).expect(201);
+  expect((await get("student", "notices")).total).toBe(0);
+  await call("admin", "post", "notices", { ...data, batch: 2026, role: "student" }).expect(201);
+  expect((await get("student", "notices?q=Class")).total).toBe(1);
+  expect((await get("accountant", "notices")).total).toBe(0);
+  await call("faculty", "get", "audit").expect(403);
+  expect((await get("admin", "audit?filter=notices")).total).toBe(2);
+  expect((await get("student", "dashboard")).metrics.Notices).toBe(1);
+});
+test("class-wide attendance fills only missing records and performance stays course scoped", async () => {
+  const data = { course: c1, date: "2020-02-03", period: 14 };
+  await call("faculty", "post", "attendance", {
+    ...data,
+    rows: [{ student: users.student, version: null, status: "Excused" }],
+  }).expect(200);
+  const fill = (role) => call(role, "post", "attendance/fill", { ...data, status: "Present" });
+  await fill("student").expect(403);
+  await fill("faculty2").expect(404);
+  expect((await fill("faculty").expect(200)).body.data.saved).toBe(1);
+  await fill("faculty").expect(409);
+  const rows = await get(
+    "faculty",
+    "attendance?course=" + c1 + "&date=" + data.date + "&period=14",
+  );
+  expect(rows.items.find((x) => String(x._id) === users.student).status).toBe("Excused");
+  await call("faculty2", "get", "performance?course=" + c1).expect(404);
+  await call("student", "get", "performance?course=" + c1).expect(403);
+  expect((await get("faculty", "performance?course=" + c1)).stats.students).toBe(2);
+});
+test("only the assigned teacher can extend a deadline, and stale edits fail", async () => {
+  const id = (
+    await call("faculty", "post", "assignments", {
+      course: c1,
+      title: "Deadline test",
+      body: "Read",
+      due: "2098-01-01",
+      maximum: 20,
+    })
+  ).body.data.id;
+  const change = (role) =>
+    call(role, "patch", "assignments/" + id + "/deadline", {
+      previous: "2098-01-01",
+      due: "2098-01-02",
+    });
+  await change("faculty2").expect(404);
+  await change("faculty").expect(200);
+  await change("faculty").expect(409);
+  expect((await get("faculty", "dashboard")).deadlines.some((d) => d._id === id)).toBe(true);
+});
+test("student documents isolate results and dashboard shows only current courses", async () => {
+  await call("faculty", "get", "documents").expect(403);
+  const report = await get("student", "documents");
+  expect(report.enrollment.rollNumber).toBe("STUDENT");
+  expect(report.programs[0].gpa).toBe(7.11);
+  expect(report.courses.some((c) => c.total === 90)).toBe(true);
+  const other = await get("student2", "documents");
+  expect(other.courses.every((c) => c.total === null)).toBe(true);
+  const { day, metrics } = await get("student", "dashboard");
+  expect(day.attendance.length).toBe(metrics.Courses);
+  expect(day.attendance.some((c) => c._id === String(c5))).toBe(false);
+  expect(day.tasks.every((t) => t.due >= day.date)).toBe(true);
+});
+test("ungraded schedules can be refreshed and cancelled without leaving seat assignments", async () => {
+  const body = {
+    course: c2,
+    version: null,
+    title: "Written paper",
+    room: "R12",
+    date: "2090-05-02",
+    start: "10:00",
+    end: "11:00",
+    capacity: 4,
+  };
+  const copy = await Course.findById(c2).select("-_id -__v -createdAt -updatedAt").lean();
+  const temp = await Course.create({ ...copy, code: "CS199" });
+  body.course = temp.id;
+  await call("admin", "post", "exams", {
+    ...body,
+    invigilatorEmail: "student@college.test",
+  }).expect(400);
+  body.invigilatorEmail = "faculty@college.test";
+  body.date = new Date(Date.parse(today()) + 86400000).toISOString().slice(0, 10);
+  const id = (await call("admin", "post", "exams", body).expect(200)).body.data.id;
+  const duties = "exams?filter=Duties";
+  const group = await Course.findById(c3)
+    .select("department program batch semester section -_id")
+    .lean();
+  const extra = await Enrollment.create({
+    ...group,
+    student: new mongoose.Types.ObjectId(),
+    rollNumber: "B001",
+  });
+  const parallel = { ...body, course: c3, room: "OTHER", invigilatorEmail: null };
+  // The invigilator for CS199 teaches CS103. Only the staff member overlaps.
+  await call("admin", "post", "exams", parallel).expect(409);
+  const adjacent = await call("admin", "post", "exams", {
+    ...parallel,
+    start: body.end,
+    end: "12:00",
+  }).expect(200);
+  await call("admin", "post", "exams/" + adjacent.body.data.id + "/cancel", { version: 0 }).expect(
+    200,
+  );
+  await extra.deleteOne();
+  await call("student", "get", duties).expect(403);
+  expect((await get("faculty", duties)).items[0].duty).toBe(true);
+  expect((await get("faculty", "inbox?filter=Exam")).items[0].path).toBe("/exams?view=duties");
+  const seats = "exams/" + id + "/seating";
+  expect((await get("faculty", seats)).items[0]).toEqual({
+    seat: 1,
+    rollNumber: "STUDENT",
+    name: "student",
+  });
+  await call("student", "get", seats).expect(403);
+  await call("faculty", "get", "exams/" + id + "/report").expect(404);
+  await call("faculty", "get", "exams?exam=" + id).expect(404);
+  await call("hod", "post", "exams", {
+    ...body,
+    version: 0,
+    room: "R15",
+    invigilatorEmail: null,
+  }).expect(200);
+  await call("faculty", "get", seats).expect(404);
+  expect((await get("faculty", duties)).total).toBe(0);
+  const row = (await get("student", "exams?q=CS199")).items[0];
+  expect(row.room).toBe("R15");
+  expect((await get("faculty2", "marks?course=" + temp.id)).exam.phase).toBe("Scheduled");
+  await call("faculty2", "post", "exams/" + id + "/submit", { version: 1 }).expect(409);
+  await call("admin", "post", "exams/" + id + "/cancel", { version: 1 }).expect(200);
+  expect((await get("student", "exams?q=CS199")).total).toBe(0);
+  await Course.deleteOne({ _id: temp._id });
+});
+test("exam seating, publication, per-student holds and revaluation", async () => {
+  const plan = {
+    course: c1,
+    version: null,
+    title: "Final",
+    date: "2025-06-03",
+    start: "09:00",
+    end: "12:00",
+    room: "North",
+    capacity: 2,
+  };
+  const post = (role, payload) => call(role, "post", "exams", payload);
+  await post("faculty", plan).expect(403);
+  await post("admin", { ...plan, capacity: 1 }).expect(409);
+  const id = (await post("hod", plan).expect(200)).body.data.id;
+  await post("admin", { ...plan, course: c2, room: "South" }).expect(409);
+  const path = "exams/" + id + "/";
+  const sheet = async () => (await get("student", "documents")).courses.find((r) => r._id === c1);
+  expect((await sheet()).total).toBeNull();
+  const card = (await get("student", "exams")).items[0];
+  expect(card.seat).toBe(1);
+  expect(card.candidates).toBeUndefined();
+  expect(card.total).toBeUndefined();
+  await call("student", "get", "exams?exam=" + id).expect(403);
+  await call("student", "get", path + "report").expect(403);
+  await call("faculty2", "get", path + "report").expect(404);
+  const act = (role, a, version, fields = {}) =>
+    call(role, "post", path + a, { version, ...fields });
+  await act("faculty", "submit", 0).expect(409);
+  await act("faculty", "score", 0, { student: users.student2, internal: 15, external: 45 }).expect(
+    200,
+  );
+  await act("faculty", "submit", 0).expect(409);
+  await act("faculty", "submit", 1).expect(200);
+  const register = await get("faculty", "exams?exam=" + id + "&size=1");
+  expect(register.stats.graded).toBe(2);
+  expect(register.items).toHaveLength(1);
+  expect(Object.values(register.stats.bands).reduce((n, v) => n + v, 0)).toBe(2);
+  await act("admin", "publish", 2).expect(409);
+  await act("faculty", "approve", 2).expect(403);
+  await act("hod", "approve", 2).expect(200);
+  const student = users.student;
+  await act("admin", "hold", 3, { student, held: true }).expect(200);
+  await act("admin", "publish", 4).expect(200);
+  expect((await sheet()).total).toBeNull();
+  expect((await get("student", "insights?course=" + c1)).items[0].total).toBeNull();
+  expect((await get("faculty", "performance?course=" + c1 + "&report=all")).stats.mean).toBe(60);
+  expect((await get("student2", "exams")).items[0].total).toBe(60);
+  await act("student", "request", 5, { note: "Review" }).expect(409);
+  await act("admin", "hold", 5, { student, held: false }).expect(200);
+  await act("student", "request", 6, { note: "Review" }).expect(200);
+  await act("hod", "resolve", 7, { student, internal: 25, external: 67, note: "Rechecked" }).expect(
+    200,
+  );
+  expect((await sheet()).total).toBe(92);
+  expect((await get("faculty", path + "report")).items[0].original).toBe(90);
+  await call("faculty", "post", "marks", {
+    course: c1,
+    rows: [{ student, version: 0, internal: 1, external: 1 }],
+  }).expect(409);
+});
+test("forecast requires three reviews and compares independent three-score windows", () => {
+  expect(forecast([90, 50]).prediction).toBeNull();
+  expect(forecast([90, 90, 90, 100, 50, 0])).toEqual({
+    prediction: 50,
+    delta: -40,
+    recent: [100, 50, 0],
+  });
+});
+test("analytics isolates learners and exports all matching rows across pages", async () => {
+  const path = "insights?course=" + c2;
+  await call("student", "get", "insights?course=" + c3).expect(404);
+  await call("student", "get", path + "&student=" + users.student2).expect(400);
+  await call("faculty2", "get", "performance?report=all&course=" + c1).expect(404);
+  for (const [i, score] of [10, 10, 0, null].entries()) {
+    const task = (
+      await call("faculty2", "post", "assignments", {
+        course: c2,
+        title: "Review " + i,
+        maximum: i === 1 ? 20 : 10,
+        body: "Practice",
+        due: "2099-01-01",
+      }).expect(201)
+    ).body.data;
+    const answer = (
+      await call("student", "post", "assignments/" + task.id + "/submit", {
+        body: "My work",
+      }).expect(201)
+    ).body.data;
+    if (score !== null)
+      await call("faculty2", "patch", "submissions/" + answer.id + "/review", {
+        score,
+        feedback: "Reviewed",
+        version: 0,
+      }).expect(200);
+  }
+  const mine = await get("student", path);
+  expect(mine.stats.students).toBe(1);
+  expect(mine.items[0]).toMatchObject({
+    prediction: 50,
+    reviewed: 3,
+    overdue: 0,
+    recent: [100, 50, 0],
+  });
+  expect((await get("student2", path)).items[0].prediction).toBeNull();
+  const all = "performance?course=" + c2 + "&report=all&page=2&size=1";
+  expect((await get("faculty2", all)).items).toHaveLength(2);
+  expect((await get("admin", all + "&q=student2")).items).toHaveLength(1);
+});
+test("session validation, atomic student import and guarded promotion", async () => {
+  const term = { name: "Current", start: "2020-01-01", end: "2090-01-01" };
+  await call("faculty", "post", "terms", term).expect(403);
+  const id = (await call("admin", "post", "terms", term).expect(200)).body.data.id;
+  await call("admin", "post", "terms", { ...term, name: "Conflict" }).expect(409);
+  const group = { code: "BT", section: "D", batch: 2026, semester: 1, term: id };
+  const input = {
+    ...group,
+    rows: [{ name: "Demo Student", email: "import@college.test", rollNumber: "ABC" }],
+  };
+  const save = (payload) => call("admin", "post", "administration/import", payload);
+  await call("hod", "post", "administration/import", input).expect(403);
+  const preview = (await save(input).expect(200)).body.data;
+  expect(await User.exists({ email: input.rows[0].email })).toBeNull();
+  await save({ ...input, section: "E", confirm: preview.digest }).expect(409);
+  const imported = (await save({ ...input, confirm: preview.digest }).expect(200)).body.data;
+  expect(imported.credentials).toHaveLength(1);
+  await save(input).expect(409);
+  const promote = (payload) => call("admin", "post", "administration/promote", payload);
+  await promote(group).expect(409);
+  const old = { ...group, section: "A" };
+  const roster = (await promote(old).expect(200)).body.data;
+  await promote({ ...old, confirm: roster.digest }).expect(200);
+  expect(await Enrollment.countDocuments({ semester: 2, term: id })).toBe(2);
+  expect((await get("student", "profile")).enrollment.term.name).toBe("Current");
+  expect((await get("admin", "audit?filter=administration")).total).toBe(2);
+  await promote({ ...old, confirm: roster.digest }).expect(400);
+});
+test.each(["Library", "Hostel", "Transport"])(
+  "%s protects allocation privacy, capacity and history",
+  async (kind) => {
+    const data = { kind, name: kind + " test", code: "T01", details: "Demo", capacity: 1 };
+    const create = (role) => call(role, "post", "campus", data);
+    await create("student").expect(403);
+    const id = (await create("admin").expect(201)).body.data.id;
+    const act = (role, id, action, version, extra = {}) =>
+      call(role, "post", "campus/" + id + "/" + action, { version, ...extra });
+    const path = "campus?kind=" + kind + "&view=";
+    await call("faculty", "get", path + "catalog").expect(403);
+    const a = (await act("student", id, "request", 0).expect(200)).body.data.id;
+    await act("student", id, "request", 0).expect(409);
+    await act("student2", a, "cancel", 0).expect(404);
+    expect((await get("student2", path + "activity")).total).toBe(0);
+    const b = (await act("student2", id, "request", 0).expect(200)).body.data.id;
+    const due = { due: "2090-01-01" };
+    await act("student", a, "approve", 0, due).expect(403);
+    await act("admin", id, "archive", 0).expect(409);
+    const results = await Promise.all([a, b].map((key) => act("admin", key, "approve", 0, due)));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const winner = results[0].status === 200 ? a : b;
+    const other = winner === a ? b : a;
+    expect((await get("admin", path + "catalog&filter=Full")).total).toBe(1);
+    expect((await get("admin", path + "activity&filter=Active")).items[0].unit).toBe(1);
+    const pass = (await call("admin", "post", "registry/pass", { allocation: winner }).expect(200))
+      .body.data;
+    const verify = () =>
+      request(app).post("/api/public/verify").set("Origin", config.CLIENT_ORIGIN).send(pass);
+    expect((await verify().expect(200)).body.data.status).toBe("Valid");
+    if (kind === "Library") expect(winner).toBe(a);
+    await act("admin", winner, "renew", 1, { due: "2090-02-01" }).expect(
+      kind === "Library" ? 409 : 200,
+    );
+    const current = kind === "Library" ? 1 : 2;
+    await act("admin", winner, "close", current - 1).expect(409);
+    await act("admin", winner, "close", current).expect(200);
+    expect((await verify().expect(200)).body.data.status).toBe("Inactive");
+    await act("admin", other, "approve", 0, due).expect(200);
+    await act("admin", other, "close", 1).expect(200);
+    const row = (await get("admin", path + "catalog&q=T01")).items[0];
+    expect(row.used).toBe(0);
+    await act("admin", id, "archive", row.__v).expect(200);
+    expect((await get("student", path + "catalog")).total).toBe(0);
+    expect((await get("student", path + "activity&filter=Closed")).total).toBe(1);
+  },
+);
+test("library reservations survive full stock, prevent queue jumping and freeze late estimates", async () => {
+  const data = {
+    kind: "Library",
+    name: "Queue test",
+    code: "QUEUE",
+    details: "Shelf 2",
+    capacity: 1,
+    dailyFine: 3,
+  };
+  const id = (await call("admin", "post", "campus", data).expect(201)).body.data.id;
+  const act = (role, key, action, version, extra = {}) =>
+    call(role, "post", "campus/" + key + "/" + action, { version, ...extra });
+  const due = "2099-01-01",
+    issue = { email: "student@college.test", due };
+  const loan = (await act("admin", id, "assign", 0, issue).expect(200)).body.data.id;
+  const reservation = (await act("student2", id, "request", 1).expect(200)).body.data.id;
+  expect(
+    (await get("student2", "campus?kind=Library&view=catalog&filter=All%20loaned&q=QUEUE")).total,
+  ).toBe(1);
+  const mine = async (role) =>
+    (await get(role, "campus?kind=Library&view=activity&q=QUEUE")).items[0];
+  expect(await mine("student2")).toMatchObject({ position: 1, ready: false });
+  const past = new Date(Date.parse(today()) - 2 * 86400000).toISOString().slice(0, 10);
+  await Allocation.updateOne({ _id: loan }, { $set: { due: past } });
+  expect(await mine("student")).toMatchObject({ lateDays: 2, fine: 6 });
+  await call("student", "get", "campus/library/report").expect(403);
+  expect((await get("admin", "campus/library/report")).summary).toMatchObject({
+    estimated: 6,
+    overdue: 1,
+  });
+  await act("admin", loan, "close", 0).expect(200);
+  expect(await mine("student")).toMatchObject({ status: "Closed", fine: 6 });
+  expect(await mine("student2")).toMatchObject({ ready: true });
+  expect(
+    (await get("student2", "campus?kind=Library&view=catalog&filter=On%20shelf&q=QUEUE")).items[0]
+      .waiting,
+  ).toBe(1);
+  expect((await get("student2", "inbox?q=Queue%20test")).total).toBe(1);
+  await act("admin", id, "assign", 2, issue).expect(409);
+  await act("admin", reservation, "approve", 0, { due }).expect(200);
+  await act("admin", reservation, "renew", 1, { due: "2099-02-02" }).expect(200);
+  await act("admin", reservation, "close", 2).expect(200);
+});
+test("office can allocate directly, students can cancel and historical details persist", async () => {
+  const item = {
+    kind: "Hostel",
+    name: "East Hall",
+    details: "First floor",
+    code: "E201",
+    capacity: 2,
+  };
+  const create = async (data) =>
+    (await call("admin", "post", "campus", data).expect(201)).body.data.id;
+  const first = await create(item),
+    second = await create({ ...item, code: "E202" });
+  const act = (role, id, action, version, extra = {}) =>
+    call(role, "post", "campus/" + id + "/" + action, { version, ...extra });
+  const details = { email: "student@college.test", due: "2090-01-01" };
+  const request = (await act("student", first, "request", 0).expect(200)).body.data.id;
+  await act("admin", second, "assign", 0, details).expect(409);
+  await act("student", request, "cancel", 0).expect(200);
+  const allocation = (await act("admin", first, "assign", 0, details).expect(200)).body.data.id;
+  await act("student", second, "request", 0).expect(409);
+  await act("admin", allocation, "close", 0).expect(200);
+  await act("admin", first, "edit", 2, {
+    name: "West Hall",
+    capacity: 3,
+    details: "New wing",
+  }).expect(200);
+  const records = await get("student", "campus?kind=Hostel&view=activity&q=E201");
+  expect(records.items.every((r) => r.facility.name === "East Hall")).toBe(true);
+  const pending = (await act("student", second, "request", 0).expect(200)).body.data.id;
+  await act("admin", pending, "decline", 0, { decision: "Under repair" }).expect(200);
+  expect(
+    (await get("student", "campus?kind=Hostel&view=activity&filter=Declined")).items[0].decision,
+  ).toBe("Under repair");
+});
+test.each(["Hostel", "Transport"])(
+  "%s transfers preserve current occupancy until atomic approval",
+  async (kind) => {
+    const route = kind === "Transport";
+    const create = (code, extra = {}) =>
+      call("admin", "post", "campus", {
+        kind,
+        name: "North " + code,
+        code,
+        details: "Campus",
+        capacity: 2,
+        ...extra,
+      });
+    const act = (role, id, action, version, extra = {}) =>
+      call(role, "post", "campus/" + id + "/" + action, { version, ...extra });
+    const a = (await create("SWAP1").expect(201)).body.data.id;
+    const pickup = route ? { pickup: "08:30 Gate 2" } : {};
+    await create("BAD", { stops: ["09:00 Stop", "08:00 Gate"] }).expect(400);
+    const b = (
+      await create("SWAP2", route ? { stops: ["08:00 Gate 1", pickup.pickup] } : {}).expect(201)
+    ).body.data.id;
+    const due = "2099-01-01";
+    const previous = (
+      await act("admin", a, "assign", 0, { unit: 2, email: "student@college.test", due }).expect(
+        200,
+      )
+    ).body.data.id;
+    const catalog = "campus?kind=" + kind + "&view=catalog&q=SWAP";
+    const report = catalog + "&report=all";
+    await call("student", "get", report).expect(403);
+    expect((await get("student", catalog)).items[1].previous).toBe(previous);
+    await act("student2", b, "transfer", 0, { previous, ...pickup }).expect(404);
+    await act("student", b, "transfer", 0, { previous, pickup: "11:00 Unknown" }).expect(400);
+    const move = async () =>
+      (await act("student", b, "transfer", 0, { previous, ...pickup }).expect(200)).body.data.id;
+    await act("student", await move(), "cancel", 0).expect(200);
+    const pending = await move();
+    const pass = (
+      await call("admin", "post", "registry/pass", { allocation: previous }).expect(200)
+    ).body.data;
+    const verify = async () =>
+      (
+        await request(app)
+          .post("/api/public/verify")
+          .set("Origin", config.CLIENT_ORIGIN)
+          .send(pass)
+          .expect(200)
+      ).body.data.status;
+    expect(await verify()).toBe("Valid");
+    await act("admin", previous, "close", 0).expect(409);
+    await act("admin", pending, "approve", 0, { due, unit: 3 }).expect(409);
+    const before = (await get("admin", report)).items;
+    expect(before[0].used).toBe(1);
+    expect(before[1]).toMatchObject({ used: 0, transfers: 1 });
+    const occupied = (
+      await act("admin", b, "assign", 0, {
+        email: "student2@college.test",
+        unit: 2,
+        due,
+        ...pickup,
+      }).expect(200)
+    ).body.data.id;
+    await act("admin", pending, "approve", 0, { due, unit: 2 }).expect(409);
+    expect(await verify()).toBe("Valid");
+    await act("admin", occupied, "close", 0).expect(200);
+    await act("admin", pending, "approve", 0, { due, unit: 2 }).expect(200);
+    expect(await verify()).toBe("Inactive");
+    expect((await get("admin", report)).items.map((x) => x.used)).toEqual([0, 1]);
+    const path = "campus?kind=" + kind + "&view=activity&filter=Active";
+    expect((await get("student", path)).items[0]).toMatchObject({
+      unit: 2,
+      fromCode: "SWAP1",
+      ...pickup,
+    });
+    await act("admin", pending, "close", 1).expect(200);
+  },
+);
+test("parent access requires an explicit current link and never includes pending results", async () => {
+  const body = { parent: "parent@college.test", student: "student@college.test" };
+  await call("parent", "post", "family", body).expect(403);
+  const { id } = (await call("admin", "post", "family", body).expect(201)).body.data;
+  await call("admin", "post", "family", body).expect(409);
+  expect((await get("parent", "family")).total).toBe(1);
+  expect((await get("parent2", "family")).total).toBe(0);
+  await call("parent2", "get", "family/" + id).expect(404);
+  await call("parent", "get", "fees").expect(403);
+  const summary = await get("parent", "family/" + id);
+  expect(summary.grades.every((m) => m.total !== null)).toBe(true);
+  expect(summary.fees.payments).toBeUndefined();
+  expect(summary.enrollment.rollNumber).toBe("STUDENT");
+  await call("admin", "delete", "family/" + id, {}).expect(200);
+  await call("parent", "get", "family/" + id).expect(404);
+});
+test("opt-in email respects targeting and expiry and does not send twice", async () => {
+  await call("parent", "post", "notifications", { enabled: true }).expect(409);
+  const settings = { ...config, MAIL_FROM: "alerts@college.test", RESEND_API_KEY: "mock" };
+  const enabled = createApp(settings);
+  const subscribe = (value) =>
+    request(enabled)
+      .post("/api/notifications")
+      .auth(tokens.parent, { type: "bearer" })
+      .set("Origin", config.CLIENT_ORIGIN)
+      .send({ enabled: value });
+  await subscribe(true).expect(200);
+  const time = new Date(Date.now() - 120000);
+  await Subscription.updateOne({ user: users.parent }, { checked: time, since: time });
+  const fields = {
+    title: "Family day",
+    body: "Private message",
+    author: users.admin,
+    important: true,
+    createdAt: new Date(Date.now() - 30000),
+  };
+  await Notice.create({ ...fields, role: "parent", expires: "2020-01-01" });
+  await Notice.create({ ...fields, role: "student" });
+  const out = [];
+  const send = async (url, options) => {
+    out.push(JSON.parse(options.body));
+    return { ok: true };
+  };
+  await dispatch(settings, send);
+  expect(out).toHaveLength(0);
+  await Notice.create({ ...fields, role: "parent" });
+  await Subscription.updateOne({ user: users.parent }, { checked: time });
+  await dispatch(settings, send);
+  await dispatch(settings, send);
+  expect(out).toHaveLength(1);
+  expect(out[0].to).toEqual(["parent@college.test"]);
+  expect(out[0].text).not.toContain(fields.body);
+  expect((await get("parent", "notices?filter=Important")).total).toBe(1);
+  await subscribe(false).expect(200);
+  expect((await get("parent", "notifications")).enabled).toBe(false);
+});
+test("saved resumes are private and removable", async () => {
+  const url = "https://example.org/resume";
+  const save = (role, url) => call(role, "post", "careers/resume", { url });
+  await save("admin", url).expect(403);
+  await save("student", "https://user:pass@example.org").expect(400);
+  await save("student", url).expect(200);
+  expect((await get("student", "careers?view=openings")).resume).toBe(url);
+  expect((await get("student2", "careers?view=openings")).resume).toBe("");
+  await save("student", null).expect(200);
+  expect((await get("student", "careers?view=openings")).resume).toBe("");
+});
+test("careers protects company contacts, eligibility, application decisions and internship history", async () => {
+  const company = { name: "Demo Labs", sector: "Technology", email: "office@demo.test" };
+  const post = (role, path, data) => call(role, "post", "careers" + path, data);
+  await post("student", "", company).expect(403);
+  const id = (await post("admin", "", company).expect(201)).body.data.id;
+  const action = (role, key, verb, version, data = {}) =>
+    post(role, "/" + key + "/" + verb, { version, ...data });
+  const fields = {
+    title: "Web developer",
+    location: "Remote",
+    compensation: "Paid",
+    kind: "Internship",
+    semester: 1,
+    description: "Build applications",
+    deadline: "2090-02-10",
+  };
+  const opening = (await action("admin", id, "post", 0, fields).expect(201)).body.data.id;
+  const job = (
+    await action("admin", id, "post", 0, { ...fields, kind: "Placement", semester: 8 }).expect(201)
+  ).body.data.id;
+  await action("admin", id, "archive", 0).expect(409);
+  await call("parent", "get", "careers?view=openings").expect(403);
+  await call("student", "get", "careers?view=companies").expect(403);
+  const listings = await get("student", "careers?view=openings&kind=Internship&q=Demo");
+  expect(listings.total).toBe(1);
+  expect(listings.items[0].company.email).toBeUndefined();
+  const response = { statement: "My project", resume: "https://example.org/mycv" };
+  await action("student", job, "apply", 0, response).expect(403);
+  await action("student", opening, "apply", 0, {
+    ...response,
+    portfolio: "javascript:example",
+  }).expect(400);
+  const appId = (await action("student", opening, "apply", 0, response).expect(201)).body.data.id;
+  await action("student", opening, "apply", 0, response).expect(409);
+  expect((await get("student2", "careers?view=applications")).total).toBe(0);
+  const move = (role, status, version, date) =>
+    action(role, appId, role.startsWith("student") ? "respond" : "review", version, {
+      status,
+      note: "Confirmed",
+      date,
+    });
+  await move("student2", "Withdrawn", 0).expect(404);
+  await move("admin", "Offered", 0).expect(409);
+  await move("admin", "Shortlisted", 0).expect(200);
+  await move("admin", "Rejected", 0).expect(409);
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+  await move("admin", "Interview", 1, today).expect(400);
+  const tomorrow = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
+  const interview = (version, start) =>
+    action("admin", appId, "review", version, {
+      status: "Interview",
+      date: tomorrow,
+      start,
+      note: "Hall A",
+    });
+  await interview(1, "10:00").expect(200);
+  const second = (
+    await action("admin", id, "post", 0, {
+      ...fields,
+      kind: "Placement",
+      title: "Designer",
+    }).expect(201)
+  ).body.data.id;
+  const other = (await action("student", second, "apply", 0, response).expect(201)).body.data.id;
+  await action("admin", other, "review", 0, { status: "Shortlisted", note: "Next round" }).expect(
+    200,
+  );
+  await action("admin", other, "review", 1, {
+    status: "Interview",
+    start: "10:00",
+    date: tomorrow,
+    note: "Hall B",
+  }).expect(409);
+  await action("admin", second, "close", 0).expect(200);
+  await interview(2, "11:00").expect(200);
+  expect((await get("student", "inbox?filter=Interview")).items[0].detail).toContain("11:00");
+  expect((await get("student", "inbox?filter=Interview")).items[0].path).toBe(
+    "/careers?view=applications",
+  );
+  expect((await get("student2", "inbox?filter=Interview")).total).toBe(0);
+  const offer = (letter) =>
+    action("admin", appId, "review", 3, { status: "Offered", letter, note: "Offer" });
+  await offer("javascript:alert(1)").expect(400);
+  await offer("https://example.org/offer").expect(200);
+  expect((await get("student", "inbox?filter=Offer")).total).toBe(1);
+  await move("student", "Accepted", 4).expect(200);
+  expect((await get("student", "inbox?filter=Offer")).total).toBe(0);
+  await move("admin", "Joined", 5, today).expect(200);
+  await move("admin", "Completed", 6, today).expect(200);
+  expect((await get("admin", "careers?view=applications&kind=Internship")).summary).toMatchObject({
+    Interview: 1,
+    Offered: 1,
+    Completed: 1,
+  });
+  expect((await get("student", "careers?view=applications")).summary).toBeUndefined();
+  const row = (await get("student", "careers?view=applications&filter=Completed")).items[0];
+  expect(row.history).toHaveLength(8);
+  expect(row.history[4].letter).toBe("https://example.org/offer");
+  expect(row.resume).toBe(response.resume);
+  expect(row.history[0].actor).toBeUndefined();
+  expect(row.opening.company.email).toBeUndefined();
+  await action("admin", opening, "close", 0).expect(200);
+  await action("student2", opening, "apply", 1, response).expect(409);
+  await action("admin", job, "close", 0).expect(200);
+  await action("admin", id, "archive", 0).expect(200);
+});
+test("desk verifies identities and protects attendance from duplicate or unrelated scans", async () => {
+  const post = (r, path, data = {}) => call(r, "post", "desk/" + path, data);
+  const card = (await post("student", "card").expect(200)).body.data;
+  await post("faculty", "verify", { token: card.token }).expect(200);
+  await post("student", "checkin", { token: card.token }).expect(400);
+  await post("faculty2", "issue", { course: c1, period: 16 }).expect(404);
+  const e = await Enrollment.findOne({ student: users.student });
+  const course = e.semester === 1 ? c1 : c5;
+  const { token } = (await post("faculty", "issue", { course, period: 16 }).expect(200)).body.data;
+  await post("student", "checkin", { token }).expect(200);
+  await post("student", "checkin", { token }).expect(409);
+  await post("faculty", "verify", { token }).expect(400);
+  await mongoose.model("ScanTicket").updateMany({}, { $set: { expires: new Date(0) } });
+  await post("faculty", "verify", { token: card.token }).expect(400);
+});
+test("leave review is scoped and final, workload limits require management", async () => {
+  const data = { start: "2099-01-01", end: "2099-01-02", reason: "Family event" };
+  const row = (await call("student", "post", "desk/leave", data).expect(201)).body.data;
+  await call("student", "post", "desk/leave", data).expect(409);
+  expect((await get("student2", "desk?view=leave")).total).toBe(0);
+  const review = (r) =>
+    call(r, "patch", "desk/leave/" + row._id + "/review", { status: "Approved", note: "Reviewed" });
+  await review("faculty").expect(403);
+  await review("hod").expect(200);
+  const report = await get("hod", "desk?view=leave&report=all&filter=Approved");
+  expect(report.items[0].reason).toBeUndefined();
+  expect(report.items[0].note).toBeUndefined();
+  await call("student", "get", "desk?view=leave&report=all").expect(403);
+  await review("admin").expect(409);
+  const set = (r) => call(r, "post", "desk/capacity", { faculty: users.faculty, hours: 15 });
+  await set("faculty").expect(403);
+  await set("hod").expect(200);
+  expect((await get("faculty", "desk?view=load")).items[0].hours).toBe(15);
+  await call("student", "get", "desk?view=load").expect(403);
+});
+test("local trend estimates use enough observations and stay bounded", () => {
+  expect(fitScores([0, 50, 80])).toBeNull();
+  expect(fitScores([10, 20, 30, 40, 50])).toEqual({ n: 5, slope: 10, estimate: 60, error: 0 });
+  expect(fitScores([0, 25, 50, 75, 100]).estimate).toBe(100);
+});
+test("support protects grievances, evaluation privacy and faculty scopes", async () => {
+  const post = (r, path, data) => call(r, "post", "support/" + path, data);
+  const data = {
+    subject: "Study room",
+    detail: "Provide a quiet study room",
+    category: "Facilities",
+  };
+  const row = (await post("student", "cases", data).expect(201)).body.data;
+  expect((await get("student2", "support?view=cases")).total).toBe(0);
+  await call("hod", "get", "support?view=cases").expect(403);
+  const review = (stage, version) =>
+    call("admin", "patch", "support/cases/" + row._id + "/review", {
+      stage,
+      version,
+      reply: "Request recorded",
+    });
+  await review("Resolved", 0).expect(409);
+  await review("Reviewing", 0).expect(200);
+  await review("Resolved", 0).expect(409);
+  await review("Resolved", 1).expect(200);
+  const course = (await get("student", "support?view=feedback")).items[0];
+  const vote = { course: course._id, faculty: course.faculty, clarity: 4, support: 5 };
+  await post("student", "feedback", { ...vote, course: c4 }).expect(404);
+  await post("student", "feedback", vote).expect(201);
+  await post("student", "feedback", vote).expect(409);
+  const result = (await get("faculty", "support?view=feedback")).items.find(
+    (c) => c._id === course._id,
+  );
+  expect(result.stage).toBe("Waiting");
+  expect(result.clarity).toBeUndefined();
+  await call("student", "get", "support?view=attendance").expect(403);
+  expect((await get("admin", "support/summary")).cases.Resolved).toBe(1);
+  expect((await get("hod", "support/summary")).cases).toBeUndefined();
+  const report = await get("faculty", "support?view=attendance&report=all");
+  expect(report.items.every((r) => r.percent < 75 && r.needed > 0)).toBe(true);
+});
+test("schedule generation requires a complete current preview", async () => {
+  const plan = (r, body) => call(r, "post", "support/plan", body);
+  const opts = { rooms: ["NEW HALL"], periods: 2 };
+  await plan("faculty", opts).expect(403);
+  const preview = (await plan("hod", opts).expect(200)).body.data;
+  expect(preview.items.length).toBeGreaterThan(0);
+  expect(preview.unplaced).toHaveLength(0);
+  const publish = { ...opts, confirm: preview.digest };
+  await plan("hod", { ...publish, rooms: ["OTHER"] }).expect(409);
+  await plan("hod", publish).expect(200);
+  await plan("hod", publish).expect(409);
+});
+test("attendance recovery counts only held sessions and stays scoped to assigned faculty", async () => {
+  const { program, batch, department, section, semester } = await Enrollment.findOne({
+    student: users.student,
+  });
+  const course = await Course.create({
+    code: "TEST18",
+    name: "Recovery test",
+    faculty: users.faculty,
+    credits: 2,
+    program,
+    batch,
+    department,
+    section,
+    semester,
+  });
+  await mongoose.model("Attendance").insertMany(
+    ["Present", "Absent", "Excused"].map((status, i) => ({
+      course: course._id,
+      student: users.student,
+      status,
+      date: "2026-05-14",
+      period: i + 1,
+      updatedBy: users.faculty,
+    })),
+  );
+  const path = "support?view=attendance&q=TEST18";
+  const rows = (await get("faculty", path)).items;
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ percent: 50, needed: 2, present: 1, held: 2 });
+  expect((await get("faculty2", path)).total).toBe(0);
+  await mongoose.model("Attendance").insertMany(
+    [4, 5].map((period) => ({
+      course: course._id,
+      student: users.student,
+      status: "Present",
+      date: "2026-05-14",
+      period,
+      updatedBy: users.faculty,
+    })),
+  );
+  expect((await get("faculty", path)).total).toBe(0);
+});
+test("admissions status requires both contact and tracking code, with versioned decisions", async () => {
+  const pub = (path, data) =>
+    request(app)
+      .post("/api/public/" + path)
+      .set("Origin", config.CLIENT_ORIGIN)
+      .send(data);
+  const program = (await request(app).get("/api/public/programs").expect(200)).body.data[0]._id;
+  const email = "applicant@example.org";
+  const { tracking } = (
+    await pub("apply", {
+      program,
+      email,
+      name: "Test Applicant",
+      statement: "I want to study computing.",
+    }).expect(201)
+  ).body.data;
+  await pub("track", { tracking, email: "wrong@example.org" }).expect(404);
+  await call("student", "get", "registry?view=admissions").expect(403);
+  const item = (await get("admin", "registry?view=admissions")).items[0];
+  expect(item.digest).toBeUndefined();
+  const decide = (status, version) =>
+    call("admin", "patch", "registry/admissions/" + item._id + "/review", {
+      reply: "Please contact the office.",
+      status,
+      version,
+    });
+  await decide("Offered", 0).expect(409);
+  await decide("Reviewing", 0).expect(200);
+  await decide("Offered", 1).expect(200);
+  const final = (await pub("track", { tracking, email }).expect(200)).body.data;
+  expect(final.status).toBe("Offered");
+  expect(final.statement).toBeUndefined();
+});
+test("certificate ownership, signed verification and revocation", async () => {
+  const data = {
+    subject: "Enrollment",
+    description: "Student in good standing",
+    email: "student@college.test",
+  };
+  await call("student", "post", "registry/certificates", data).expect(403);
+  await call("admin", "post", "registry/certificates", data).expect(201);
+  expect((await get("student2", "registry?view=certificates")).total).toBe(0);
+  const row = (await get("student", "registry?view=certificates")).items[0];
+  const verify = (code) =>
+    request(app).post("/api/public/verify").set("Origin", config.CLIENT_ORIGIN).send({ code });
+  expect((await verify(row.code).expect(200)).body.data.status).toBe("Valid");
+  await verify("a" + row.code.slice(1)).expect(404);
+  await call("admin", "patch", "registry/certificates/" + row._id + "/close", {}).expect(200);
+  expect((await verify(row.code).expect(200)).body.data.status).toBe("Revoked");
+});
+test("scheme awards enforce limits and closure", async () => {
+  const scheme = {
+    subject: "Science award",
+    description: "Open to science students",
+    amount: 10000,
+    deadline: "2099-01-01",
+  };
+  await call("student", "post", "registry/schemes", scheme).expect(403);
+  const item = (await call("accountant", "post", "registry/schemes", scheme).expect(201)).body.data;
+  const invoice = (
+    await call("admin", "post", "fees", {
+      email: "student@college.test",
+      amount: 20000,
+      title: "Course fee",
+      due: "2099-01-01",
+    }).expect(201)
+  ).body.data;
+  const apply = (amount) =>
+    call("student", "post", "fees/" + invoice.id + "/request", {
+      kind: "Scholarship",
+      detail: scheme.subject,
+      scheme: item._id,
+      amount,
+    });
+  await apply(12000).expect(400);
+  await call("admin", "patch", "registry/schemes/" + item._id + "/close", {}).expect(200);
+  await apply(8000).expect(409);
+});
+const officePost = (role, path, data) => call(role, "post", "institution/" + path, data);
+const officePatch = (role, path, version, data = {}) =>
+  call(role, "patch", "institution/" + path, { version, ...data });
+test("payroll protects drafts, separates confirmation and limits employee access", async () => {
+  const pay = {
+    email: "faculty@college.test",
+    month: "2026-11",
+    basic: 5000000,
+    allowance: 250000,
+    deduction: 100000,
+  };
+  await officePost("admin", "payroll", pay).expect(403);
+  const { id } = (await officePost("accountant", "payroll", pay).expect(201)).body.data;
+  await officePost("accountant", "payroll", pay).expect(409);
+  expect((await get("faculty", "institution?view=payslips&filter=Draft")).total).toBe(0);
+  const path = "payroll/" + id + "/";
+  await officePatch("accountant", path + "release", 0).expect(403);
+  await officePatch("super_admin", path + "release", 0).expect(200);
+  expect((await get("faculty", "institution?view=payslips")).items[0].net).toBe(5150000);
+  expect((await get("faculty2", "institution?view=payslips")).total).toBe(0);
+  await officePatch("accountant", path + "paid", 1, { reference: "TEST123" }).expect(200);
+  await officePatch("accountant", path + "paid", 1, { reference: "TEST123" }).expect(409);
+  expect((await get("admin", "institution/report")).stats.payroll).toBeUndefined();
+  await call("student", "get", "institution/report").expect(403);
+});
+test("staff leave, review scopes and asset custody", async () => {
+  const dates = { start: "2099-02-01", end: "2099-02-05", reason: "Personal leave" };
+  const row = (await officePost("faculty", "leave", dates).expect(201)).body.data;
+  await officePost("faculty", "leave", dates).expect(409);
+  const decision = { status: "Approved", decision: "Covered" };
+  await officePatch("hod", "leave/" + row.id + "/decide", 0, decision).expect(200);
+  const mine = (await officePost("hod", "leave", dates).expect(201)).body.data;
+  await officePatch("hod", "leave/" + mine.id + "/decide", 0, decision).expect(403);
+  const asset = (
+    await officePost("admin", "assets", {
+      tag: "LAB-1",
+      name: "Projector",
+      location: "Main hall",
+      cost: 220000,
+    }).expect(201)
+  ).body.data;
+  const a = "assets/" + asset.id + "/";
+  await officePatch("admin", a + "assign", 0, { email: "faculty@college.test" }).expect(200);
+  await officePatch("admin", a + "retire", 1).expect(409);
+  await officePatch("admin", a + "return", 1).expect(200);
+  await officePatch("admin", a + "service", 2).expect(200);
+});
+test("events enforce capacity and alumni publication requires moderation and consent", async () => {
+  const event = (
+    await officePost("admin", "events", {
+      name: "Open day",
+      venue: "Hall",
+      date: "2099-03-12",
+      start: "12:00",
+      capacity: 1,
+    }).expect(201)
+  ).body.data;
+  const path = "events/" + event.id + "/";
+  await officePatch("student", path + "join", 0).expect(200);
+  await call("student", "get", "institution/" + path + "roster").expect(403);
+  expect(await get("admin", "institution/" + path + "roster")).toHaveLength(1);
+  await officePatch("student2", path + "join", 1).expect(409);
+  const list = await get("student2", "institution?view=events");
+  expect(list.items[0].attendees).toBeUndefined();
+  await officePatch("student", path + "withdraw", 1).expect(200);
+  const row = (
+    await officePost("student", "profile", {
+      year: 2025,
+      headline: "Engineer",
+      bio: "Happy to mentor graduates",
+    }).expect(201)
+  ).body.data;
+  expect((await get("student2", "institution?view=alumni")).total).toBe(0);
+  const profile = "profile/" + row.id + "/";
+  await officePatch("admin", profile + "moderate", 0, { status: "Published" }).expect(200);
+  const published = (await get("student2", "institution?view=alumni")).items[0];
+  expect(published.member).toBeUndefined();
+  await officePatch("student2", profile + "hide", 1).expect(403);
+  await officePatch("student", profile + "hide", 1).expect(200);
+  expect((await get("student2", "institution?view=alumni")).total).toBe(0);
+});
+test("private reminders support scoped read state and a separate daily opt-in", async () => {
+  const day = today();
+  await call("admin", "post", "fees", {
+    email: "student@college.test",
+    amount: 20000,
+    title: "Private reminder",
+    due: day,
+  }).expect(201);
+  const path = "inbox?q=Private%20reminder&filter=Unread";
+  const row = (await get("student", path)).items[0];
+  expect(row.kind).toBe("Fees");
+  expect((await get("student2", path)).total).toBe(0);
+  const mark = (role, read) => call(role, "post", "inbox/read", { keys: [row._id], read });
+  await mark("student2", true).expect(404);
+  await mark("student", true).expect(200);
+  expect((await get("student", path)).total).toBe(0);
+  await mark("student", false).expect(200);
+  const settings = { ...config, MAIL_FROM: "alerts@college.test", RESEND_API_KEY: "mock" };
+  const enabled = createApp(settings);
+  await request(enabled)
+    .post("/api/notifications")
+    .auth(tokens.student, { type: "bearer" })
+    .set("Origin", config.CLIENT_ORIGIN)
+    .send({ enabled: false, digest: true })
+    .expect(200);
+  const sent = [],
+    send = async (_, opts) => {
+      sent.push(opts.body);
+      return { ok: true };
+    };
+  const run = () => dispatchReminders(settings, send, new Date(day + "T10:00:00+05:30"));
+  await Promise.all([run(), run()]);
+  await run();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain("/inbox");
+  expect(sent[0]).not.toContain("Private reminder");
+  await call("student", "post", "notifications", { enabled: false, digest: false }).expect(200);
+});
+test("approved leave, scoped cover and lecture completion", async () => {
+  const date = "2099-02-02",
+    path = "lectures?date=" + date;
+  const period = { course: c1, day: 1, start: "17:00", end: "18:00", room: "R55" };
+  const slot = (await call("hod", "post", "timetable", period).expect(201)).body.data.id;
+  await call("student", "get", path).expect(403);
+  expect((await get("faculty", path + "&filter=Uncovered&q=R55")).total).toBe(1);
+  const cover = { slot, date, version: null, email: "faculty2@college.test" };
+  await call("faculty", "post", "lectures/cover", cover).expect(403);
+  await call("hod", "post", "lectures/cover", cover).expect(200);
+  await call("hod", "post", "lectures/cover", cover).expect(409);
+  expect((await get("faculty2", path + "&filter=Covered")).items[0].code).toBe("CS101");
+  await call("hod", "delete", "timetable/" + slot, { version: 0 }).expect(409);
+  await call("hod", "post", "timetable", { ...period, course: c4, room: "R56" }).expect(409);
+  const done = { slot, date, version: 0, topic: "Data structures" };
+  await call("faculty", "post", "lectures/complete", done).expect(403);
+  await call("faculty2", "post", "lectures/complete", done).expect(409);
+  await call("hod", "post", "lectures/cover", { ...cover, email: null, version: 0 }).expect(200);
+  const past = { ...done, date: "2025-02-03", version: null };
+  await call("faculty", "post", "lectures/complete", past).expect(409);
+  await Slot.collection.updateOne(
+    { _id: new mongoose.Types.ObjectId(slot) },
+    { $set: { createdAt: new Date("2025-01-01"), updatedAt: new Date("2025-01-01") } },
+  );
+  await call("faculty2", "post", "lectures/complete", past).expect(403);
+  await call("faculty", "post", "lectures/complete", past).expect(200);
+  await call("faculty", "post", "lectures/complete", past).expect(409);
+  await call("hod", "delete", "timetable/" + slot, { version: 0 }).expect(200);
+  const saved = await get("hod", "lectures?date=" + past.date + "&report=all&filter=Completed");
+  expect(saved.report[0].topic).toBe(past.topic);
+  expect(saved.completed).toBe(1);
+});
+test("receipt reversals require a second reviewer, preserve history and reconcile aging", async () => {
+  const invoice = {
+    title: "Adjustment test",
+    email: "student@college.test",
+    amount: 15001,
+    due: new Date(Date.parse(today()) - 31 * 86400000).toISOString().slice(0, 10),
+  };
+  const { id } = (await call("accountant", "post", "fees", invoice).expect(201)).body.data;
+  const path = "fees/" + id;
+  const read = async (role = "accountant") =>
+    (await get(role, "fees?q=Adjustment%20test")).items[0];
+  const post = (role, action, data) => call(role, "post", path + "/" + action, data);
+  await post("accountant", "payments", { amount: 15001, reference: "ADJ-100" }).expect(201);
+  const payment = (await read()).payments[0]._id;
+  const request = (role, amount) =>
+    post(role, "reversals", { payment, amount, reason: "Duplicate bank entry" });
+  const review = (role, reversal, approve) =>
+    post(role, "reversal-review", { reversal, approve, decision: "Checked bank records" });
+  await request("student", 100).expect(403);
+  await request("admin", 15002).expect(409);
+  await request("admin", 5000).expect(201);
+  await request("accountant", 100).expect(409);
+  const first = (await read()).reversals[0]._id;
+  expect((await read("student")).reversals).toHaveLength(0);
+  await review("admin", first, true).expect(403);
+  await review("accountant", first, true).expect(403);
+  await review("super_admin", first, false).expect(201);
+  expect((await read()).paid).toBe(15001);
+  await request("accountant", 5000).expect(201);
+  const pending = (await get("admin", "fees?filter=Reversals")).items[0].reversals[1]._id;
+  await review("admin", pending, true).expect(201);
+  await review("admin", pending, true).expect(409);
+  expect((await read("student")).reversals[0].reason).toBeUndefined();
+  expect((await read()).paid).toBe(10001);
+  await request("accountant", 10002).expect(409);
+  await request("accountant", 10001).expect(201);
+  await review("admin", (await read()).reversals[2]._id, true).expect(201);
+  await call("admin", "delete", path, {}).expect(409);
+  const report = await get("admin", "fees/report");
+  const month = report.receipts.find((r) => r._id === today().slice(0, 7));
+  expect(month.reversed).toBe(15001);
+  expect(month.collected).toBe(month.gross - 15001);
+  expect(report.aging.find((r) => r._id === "31–60 days").outstanding).toBeGreaterThanOrEqual(
+    15001,
+  );
+  expect(report.aging.reduce((sum, r) => sum + r.outstanding, 0)).toBe(
+    report.invoices.reduce((sum, r) => sum + r.outstanding, 0),
+  );
+});
+test("office can revoke student access but cannot target super admins", async () => {
+  const revoke = (id) => call("admin", "post", "users/" + id + "/revoke", {});
+  await revoke(users.super_admin).expect(404);
+  await revoke(users.student2).expect(200);
+  await call("student2", "get", "profile").expect(401);
+});

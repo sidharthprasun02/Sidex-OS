@@ -1,0 +1,236 @@
+.teaching h1 {
+  margin-top: 0;
+  margin-bottom: 24px;
+}
+.teaching .course-pick {
+  min-width: 0;
+  max-width: 660px;
+}
+.teaching .course-pick select,
+.teaching .course-pick label {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+}
+.teaching .directory-tools input[type="search"] {
+  flex: 1 1 190px;
+}
+.teaching .directory-tools {
+  margin: 20px 0;
+}
+.teaching .directory-tools select,
+.teaching .directory-tools input {
+  max-width: 100%;
+}
+.teaching fieldset {
+  min-width: 0;
+}
+.teaching .card {
+  min-height: 0;
+}
+.teaching .card td:first-child {
+  font-weight: 550;
+}
+.teaching .directory-tools button,
+.teaching td button,
+.save-bar button:not(.primary),
+.bulk button,
+.print-actions button {
+  color: var(--link);
+  font-size: 14px;
+  font-weight: 500;
+}
+.teaching dialog {
+  width: min(96%, 690px);
+}
+.teaching .low {
+  font-weight: 600;
+  color: var(--link);
+}
+.teaching-note {
+  margin: 20px 0;
+  padding: 16px 20px;
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.gpa {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+.gpa > div {
+  border-radius: 18px;
+  padding: 22px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  display: grid;
+  gap: 5px;
+}
+.gpa span,
+.gpa small,
+.bulk span,
+.save-bar span,
+.print-actions p {
+  font-size: 14px;
+  color: var(--muted);
+}
+.gpa strong {
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+.gpa > div:first-child strong {
+  color: var(--link);
+}
+.teaching .score {
+  font-size: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  padding: 9px;
+  width: 88px;
+  background: var(--paper);
+}
+.status-picker,
+.bulk,
+.save-bar,
+.print-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bulk,
+.save-bar,
+.print-actions {
+  flex-wrap: wrap;
+}
+.bulk {
+  margin-bottom: 22px;
+}
+.bulk button {
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  padding: 6px 14px;
+}
+.status-picker {
+  width: fit-content;
+  gap: 3px;
+  background: var(--soft);
+  padding: 4px;
+  border-radius: 12px;
+}
+.teaching .status-picker button {
+  color: var(--muted);
+  border-radius: 9px;
+  padding: 7px 12px;
+}
+.teaching .status-picker button[aria-pressed="true"] {
+  color: white;
+  background: var(--accent);
+}
+.save-bar {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: 0;
+  background: var(--paper);
+  padding: 14px 0;
+  gap: 20px;
+}
+.save-bar span {
+  margin-right: auto;
+}
+.print-actions {
+  justify-content: space-between;
+  margin-top: 18px;
+}
+.teaching [role="alert"] {
+  padding: 12px;
+}
+@media (max-width: 640px) {
+  .teaching .directory-tools input[type="search"] {
+    flex-basis: 100%;
+  }
+  .teaching .directory-tools select {
+    max-width: 49%;
+  }
+  .teaching .directory-pages select {
+    margin-right: 0;
+  }
+  .teaching .directory-pages {
+    justify-content: space-between;
+  }
+  .teaching td,
+  .teaching th {
+    padding: 12px 8px;
+  }
+}
+@media print {
+  :root {
+    color-scheme: light;
+    --paper: white;
+    --ink: black;
+    --muted: #353535;
+    --bg: white;
+    --link: black;
+  }
+  .shell header,
+  .workspace aside,
+  .directory-tools,
+  .directory-pages,
+  .print-actions button,
+  .toast {
+    display: none !important;
+  }
+  .workspace main {
+    padding: 0;
+    animation: none;
+  }
+  .teaching .card {
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+  .teaching .overflow-x-auto {
+    overflow: visible;
+  }
+  .teaching td,
+  .teaching th {
+    white-space: normal;
+    padding: 6px;
+    font-size: 11px;
+  }
+  .teaching tr {
+    break-inside: avoid;
+  }
+}
+.slot-course {
+  white-space: normal;
+  min-width: 140px;
+  max-width: 260px;
+}
+.slot-course small,
+.slot-time small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.print-only {
+  display: none;
+}
+@media print {
+  .print-only {
+    display: block;
+    margin-bottom: 18px;
+  }
+}
+@media (min-width: 768px) and (max-height: 760px) {
+  .workspace aside {
+    padding-block: 16px;
+  }
+  .workspace aside nav :is(a, button) {
+    padding-block: 7px;
+  }
+}

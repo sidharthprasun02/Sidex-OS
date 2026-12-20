@@ -1,0 +1,46 @@
+{
+  "name": "campus-server",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "demo": "node seed/demo.js",
+    "seed": "node seed/index.js",
+    "bootstrap": "node seed/bootstrap.js",
+    "backup": "node backup/cli.js create",
+    "backup:verify": "node backup/cli.js verify",
+    "backup:check": "node backup/cli.js check",
+    "backup:schedule": "node backup/cli.js schedule",
+    "backup:restore": "node backup/cli.js restore",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
+    "lint": "eslint .",
+    "format": "prettier --write ."
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.2",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.13.4",
+    "morgan": "^1.10.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "globals": "^16.5.0",
+    "jest": "^30.2.0",
+    "mongodb-memory-server": "^10.2.3",
+    "prettier": "^3.6.2",
+    "supertest": "^7.1.4"
+  }
+}

@@ -1,0 +1,94 @@
+.campus-nav button {
+  width: auto;
+  margin: 0;
+}
+.campus-nav,
+.campus-toolbar,
+.campus-actions,
+.campus-toggle,
+.campus-nav button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.campus-nav,
+.campus-toolbar {
+  margin: 24px 0;
+}
+.campus-toolbar {
+  justify-content: space-between;
+}
+.campus-nav button,
+.campus-toggle button {
+  padding: 10px 16px;
+  border-radius: 22px;
+  transition:
+    background 0.18s,
+    color 0.18s;
+}
+.campus-nav button {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-weight: 500;
+}
+.campus-nav button[aria-pressed="true"] {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+.campus-toggle {
+  border-radius: 28px;
+  padding: 4px;
+  background: var(--paper);
+  gap: 4px;
+  border: 1px solid var(--line);
+}
+.campus-toggle button[aria-pressed="true"] {
+  color: var(--link);
+  background: var(--soft);
+}
+.campus .campus-description,
+.campus td p,
+.campus-actions {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 36ch;
+}
+.campus progress {
+  display: block;
+  margin: 6px 0;
+  accent-color: var(--accent);
+  height: 8px;
+  max-width: 115px;
+}
+.campus-actions {
+  max-width: 190px;
+}
+.campus-form {
+  display: grid;
+  gap: 16px;
+}
+.campus-form textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  resize: vertical;
+}
+@media (max-width: 640px) {
+  .campus-nav {
+    gap: 6px;
+  }
+  .campus-nav button,
+  .campus-toggle button {
+    font-size: 14px;
+    gap: 5px;
+    padding: 9px 10px;
+  }
+  .campus-nav svg {
+    width: 15px;
+  }
+}

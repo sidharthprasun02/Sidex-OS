@@ -1,0 +1,89 @@
+.top-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  margin-bottom: 1.75rem;
+}
+
+/* each row is its own grid so we can change column widths per row */
+.top-row,
+.bottom-row {
+  display: grid;
+  gap: 1.25rem;
+  align-items: stretch;
+  /* same explicit height so every block keeps identical vertical size */
+  height: 160px;
+}
+
+/* top row: left wider, right narrower */
+.top-row {
+  grid-template-columns: 2fr 1fr;
+}
+
+/* bottom row: left narrower, right wider */
+.bottom-row {
+  grid-template-columns: 1fr 2fr;
+}
+
+/* generic block style (fills row height) */
+.block {
+  height: 100%;
+  width: 100%;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(20, 33, 61, 0.06);
+  display: flex;
+  align-items: center;
+  padding: 1.25rem;
+  transition: transform 180ms ease, box-shadow 180ms ease;
+  color: #0b2545;
+}
+
+/* hover */
+.block:hover {
+  transform: translateY(-6px);
+  box-shadow: 0 10px 30px rgba(20, 33, 61, 0.09);
+}
+
+/* inner layout of a block: icon + text */
+.block-content {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+}
+
+/* icon circle */
+.block-icon {
+  font-size: 28px;
+  width: 56px;
+  height: 56px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.6);
+  box-shadow: inset 0 -2px 6px rgba(0, 0, 0, 0.04);
+}
+
+/* text */
+.block-text h3 {
+  margin: 0 0 4px 0;
+  font-size: 1.05rem;
+}
+.block-text p {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #274060;
+}
+
+/* ---------- Individual block colors (pastel gradients) ---------- */
+.block-courses {
+  background: linear-gradient(135deg, #e6f3ff 0%, #6588fe 100%);
+}
+.block-schedule {
+  background: linear-gradient(135deg, #fff1f7 0%, #f6a192 100%);
+}
+.block-assignments {
+  background: linear-gradient(135deg, #fffbe6 0%, #fcba79 100%);
+}
+.block-attendance {
+  background: linear-gradient(135deg, #e6ffe6 0%, #5ced5c 100%);
+}

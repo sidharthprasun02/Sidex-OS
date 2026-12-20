@@ -1,0 +1,63 @@
+import jwt from "jsonwebtoken";
+import { Session } from "../models/Session.js";
+import { User } from "../models/User.js";
+import { can } from "../config/permissions.js";
+import { fail } from "../utils/http.js";
+
+export const authenticate = (config) => async (req, res, next) => {
+  let claims;
+  try {
+    claims = jwt.verify(req.get("authorization")?.match(/^Bearer (\S+)$/)?.[1], config.JWT_SECRET, {
+      algorithms: ["HS256"],
+      issuer: "campus-api",
+      audience: "campus-web",
+    });
+  } catch {
+    fail(401, "Please sign in again.");
+  }
+  const session = await Session.findOne({
+    _id: claims.sid,
+    user: claims.sub,
+    expiresAt: { $gt: new Date() },
+  })
+    .select("version")
+    .lean();
+  if (!session) fail(401, "Session expired.");
+  const user = await User.findOne({
+    _id: claims.sub,
+    active: true,
+    credentialVersion: session.version,
+  }).select("+credentialVersion");
+  if (!user) fail(401, "Session expired.");
+  req.user = user;
+  req.sessionId = String(session._id);
+  next();
+};
+export function requireChanged(req, res, next) {
+  if (req.user.mustChangePassword) fail(403, "Change your temporary password first.");
+  next();
+}
+export const authorize =
+  (...roles) =>
+  (req, res, next) => {
+    if (!req.user) fail(401, "Sign in required.");
+    if (!roles.includes(req.user.role)) fail(403, "Role not permitted.");
+    next();
+  };
+export const checkPermission = (resource, action) => (req, res, next) => {
+  if (!req.user) fail(401, "Sign in required.");
+  if (!can(req.user.role, resource, action)) fail(403, "Permission denied.");
+  next();
+};
+export function rowScope(user, resource) {
+  if (["super_admin", "admin", "accountant"].includes(user.role)) return {};
+  if (user.role === "hod") {
+    if (!user.department) fail(403, "Department assignment required.");
+    return { department: user.department };
+  }
+  if (user.role === "faculty")
+    return resource === "courses" ? { faculty: user._id } : { owner: user._id };
+  if (user.role === "student")
+    return resource === "courses" ? { students: user._id } : { student: user._id };
+  fail(403, "Unknown role.");
+}
