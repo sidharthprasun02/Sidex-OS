@@ -1,3 +1,4 @@
+import { StudentNeed } from "../registrar/Editor";
 import { useState, createElement } from "react";
 import { BookOpen, BedDouble, BusFront, Plus } from "lucide-react";
 import { Button, Card, Badge, Modal, Input } from "../../components/ui";
@@ -140,6 +141,7 @@ function Editor({ kind, dialog, close, done, today }) {
               })}
           </>
         )}
+        {action === "assign" && <StudentNeed />}
         {action === "assign" && field("email", "Student email", { type: "email", maxLength: 254 })}
         {["request", "assign", "transfer"].includes(action) && row?.stops?.length > 0 && (
           <label className="field">
@@ -467,7 +469,11 @@ function Panel({ kind, view, switchView }) {
           columns={columns}
           caption={kind + " · " + view}
           empty={
-            inventory ? "No matching catalog entries." : "No matching requests or allocations."
+            inventory
+              ? staff
+                ? "Add a " + service.item + " with available capacity before assigning a student."
+                : "Ask the campus office to add an available " + service.item + "."
+              : "Open the catalog to request or assign a place. Only available units can be assigned."
           }
         />
       </Card>

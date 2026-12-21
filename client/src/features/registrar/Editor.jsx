@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { CircleHelp } from "lucide-react";
+import { Modal } from "../../components/ui";
+import { useEffect, useState, useRef } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { api, message } from "../../api/http";
@@ -7,7 +10,99 @@ import { Button, Input } from "../../components/ui";
 import { roles } from "../../utils/roles";
 import { registry, initial, academic } from "./resources";
 
+export function Need({ path, role, department, reload, children }) {
+  const { can, user } = useAuth();
+  const [open, show] = useState(false),
+    [busy, wait] = useState(false),
+    [credentials, set] = useState(null);
+  const label = role || registry[path].single;
+  function close() {
+    if (busy) return;
+    show(false);
+    set(null);
+    reload?.();
+  }
+  return (
+    <div className="help32">
+      <CircleHelp size={17} />
+      <strong>{label[0].toUpperCase() + label.slice(1)} required</strong>
+      <p>{children}</p>
+      {can("create", path) && (!role || user.managedRoles?.includes(role)) ? (
+        <button type="button" onClick={() => show(true)}>
+          Create {label}
+        </button>
+      ) : (
+        <p>Ask the office to add or assign a {label}.</p>
+      )}
+      {open &&
+        createPortal(
+          <Modal title={"Create " + label} onClose={close}>
+            {credentials ? (
+              <>
+                <p>Share this one-time password privately with {credentials.email}.</p>
+                <code>{credentials.password}</code>
+                <button type="button" onClick={close}>
+                  Return to form
+                </button>
+              </>
+            ) : (
+              <Editor
+                resource={path}
+                preset={{ role, department }}
+                setBusy={wait}
+                onSaved={(password, email) => {
+                  if (password) set({ password, email });
+                  else {
+                    show(false);
+                    reload?.();
+                  }
+                }}
+              />
+            )}
+          </Modal>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+export function StudentNeed() {
+  const { can } = useAuth();
+  const [issue, fail] = useState("");
+  const [missing, set] = useState(false),
+    [revision, reload] = useState(0);
+  const allowed = can("create", "users");
+  useEffect(() => {
+    if (!allowed) return;
+    fail("");
+    const c = new AbortController();
+    api
+      .get("/users", { params: { role: "student", active: "true", size: 10 }, signal: c.signal })
+      .then((r) => set(!r.data.data.total))
+      .catch((e) => {
+        if (!c.signal.aborted) fail(message(e));
+      });
+    return () => c.abort();
+  }, [allowed, revision]);
+  if (issue)
+    return (
+      <p role="alert">
+        {issue}{" "}
+        <button type="button" onClick={() => reload((n) => n + 1)}>
+          Retry student check
+        </button>
+      </p>
+    );
+  return missing ? (
+    <Need path="users" role="student" reload={() => reload((n) => n + 1)}>
+      A student account is needed before assigning services or billing.
+    </Need>
+  ) : (
+    <small>Use the registered email of an active student.</small>
+  );
+}
 function Lookup({ label, path, role, department, field, error, existing, selected, disabled }) {
+  const [revision, reload] = useState(0);
   const [q, search] = useState("");
   const [items, set] = useState([]);
   const [choice, choose] = useState(existing);
@@ -32,6 +127,7 @@ function Lookup({ label, path, role, department, field, error, existing, selecte
           signal: controller.signal,
         })
         .then(({ data: { data } }) => {
+          if (controller.signal.aborted) return;
           set(data.items);
           count(data.total);
           show(data.total ? "" : "No matching records.");
@@ -44,7 +140,7 @@ function Lookup({ label, path, role, department, field, error, existing, selecte
       clearTimeout(timer);
       controller.abort();
     };
-  }, [q, path, role, department, page, disabled]);
+  }, [q, path, role, department, page, disabled, revision]);
   const options =
     choice && choice._id === field.value && !items.some((x) => x._id === choice._id)
       ? [choice, ...items]
@@ -93,13 +189,52 @@ function Lookup({ label, path, role, department, field, error, existing, selecte
           </button>
         </div>
       )}
-      {status && !disabled && <p role="status">{status}</p>}
+      {disabled && (
+        <p>Select a program to load {label.toLowerCase()} accounts in its department.</p>
+      )}
+      {status === "No matching records." && !q && !disabled ? (
+        <Need
+          path={path}
+          role={role}
+          department={department}
+          reload={() => {
+            go(1);
+            reload((n) => n + 1);
+          }}
+        >
+          {path === "programs"
+            ? "Create your first program. Courses and enrollments must belong to an academic program."
+            : role
+              ? "No active " + role + " accounts in this department."
+              : "Create a department before continuing."}
+        </Need>
+      ) : (
+        status &&
+        !disabled && (
+          <p role="status">
+            {status}{" "}
+            {status !== "Loading…" && (
+              <button
+                type="button"
+                onClick={() => {
+                  search("");
+                  go(1);
+                  reload((n) => n + 1);
+                }}
+              >
+                {q ? "Clear search" : "Retry"}
+              </button>
+            )}
+          </p>
+        )
+      )}
       {error && <span role="alert">{error.message}</span>}
     </div>
   );
 }
 
-export default function Editor({ resource, row, onSaved, setBusy }) {
+export default function Editor({ resource, row, onSaved, setBusy, preset = {} }) {
+  const lock = useRef(false);
   const meta = registry[resource],
     { user } = useAuth();
   const {
@@ -110,7 +245,13 @@ export default function Editor({ resource, row, onSaved, setBusy }) {
     setError,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm({ resolver: zodResolver(meta.schema), defaultValues: initial(row, user) });
+  } = useForm({
+    resolver: zodResolver(meta.schema),
+    defaultValues: {
+      ...initial(row, user),
+      ...Object.fromEntries(Object.entries(preset).filter(([, v]) => v)),
+    },
+  });
   const role = watch("role");
   const [department, selectDepartment] = useState(row?.department?._id);
   const input = (key, label, type = "text") => (
@@ -134,6 +275,8 @@ export default function Editor({ resource, row, onSaved, setBusy }) {
     />
   );
   async function submit(data) {
+    if (lock.current) return;
+    lock.current = true;
     setBusy(true);
     try {
       const url = "/" + resource;
@@ -142,6 +285,7 @@ export default function Editor({ resource, row, onSaved, setBusy }) {
     } catch (e) {
       setError("root", { message: message(e) });
     } finally {
+      lock.current = false;
       setBusy(false);
     }
   }
@@ -149,7 +293,14 @@ export default function Editor({ resource, row, onSaved, setBusy }) {
     enroll = resource === "enrollments",
     course = resource === "courses";
   return (
-    <form className="record-form" onSubmit={handleSubmit(submit)} noValidate>
+    <form
+      className="record-form"
+      onSubmit={(e) => {
+        e.stopPropagation();
+        handleSubmit(submit)(e);
+      }}
+      noValidate
+    >
       {!enroll && input("name", person ? "Full name" : "Name")}
       {!person && !enroll && input("code", "Code")}
       {person && (

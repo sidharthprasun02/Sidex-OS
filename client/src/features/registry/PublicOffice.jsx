@@ -1,3 +1,4 @@
+import { GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Brand, Card, Button, Badge } from "../../components/ui";
@@ -69,6 +70,7 @@ export default function PublicOffice({ verify }) {
               <p>Checking available programs…</p>
             ) : (
               <>
+                <GraduationCap aria-hidden />
                 <h2>{error ? "Programs unavailable" : "No programs listed"}</h2>
                 <p>
                   {error
@@ -77,6 +79,9 @@ export default function PublicOffice({ verify }) {
                 </p>
                 <button className="student-link" onClick={() => retry(attempt + 1)}>
                   Check again
+                </button>
+                <button type="button" className="student-link" onClick={() => set("Track")}>
+                  Track existing application
                 </button>
               </>
             )}

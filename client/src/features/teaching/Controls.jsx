@@ -1,6 +1,10 @@
+import { read, save } from "../../components/layout/Preferences";
+import { Need } from "../registrar/Editor";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
-import { Table, Modal } from "../../components/ui";
+import { useAuth } from "../../hooks/useAuth";
+import DataGrid, { ListState } from "../../components/ui/DataGrid";
+import { Modal } from "../../components/ui";
 import { useList } from "./data";
 
 export function Tools({
@@ -12,6 +16,30 @@ export function Tools({
   disabled = false,
 }) {
   const { params: p, change } = list;
+  const { user, announce } = useAuth();
+  const pref = [
+    "sidex.view",
+    user.id,
+    user.role,
+    list.path,
+    p.view,
+    p.kind,
+    Object.keys(sorts).join(","),
+    filters.join(","),
+  ].join(".");
+  const [, refresh] = useState(0);
+  const saved = read(pref, null);
+  const usable =
+    saved &&
+    Object.hasOwn(sorts, saved.sort) &&
+    ["asc", "desc"].includes(saved.order) &&
+    (!saved.filter || filters.includes(saved.filter));
+  function remember() {
+    const next = { sort: p.sort, order: p.order, filter: p.filter || null };
+    save(pref, next);
+    refresh((n) => n + 1);
+    announce("View saved on this device.");
+  }
   return (
     <fieldset disabled={disabled} className="directory-tools">
       {children}
@@ -53,34 +81,57 @@ export function Tools({
       >
         {p.order === "asc" ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
       </button>
+      {list.path && (
+        <button type="button" onClick={remember}>
+          Save view
+        </button>
+      )}
+      {list.path && usable && (
+        <button
+          type="button"
+          onClick={() =>
+            change({
+              sort: saved.sort,
+              order: saved.order,
+              filter: saved.filter || undefined,
+              q: "",
+            })
+          }
+        >
+          Apply saved view
+        </button>
+      )}
     </fieldset>
   );
 }
 export function Records({ list, columns, caption, disabled, empty = "No matching records." }) {
   const { params: p, data, error, change, reload } = list;
-  if (error)
+  const { can } = useAuth();
+  const resource = list.path?.split("/")[1];
+  if (error || !data?.items?.length)
     return (
-      <p role="alert">
-        {error}{" "}
-        <button type="button" onClick={reload}>
-          Retry
-        </button>
-      </p>
+      <ListState
+        status={list.status}
+        error={error}
+        loading={!error && !data}
+        retry={reload}
+        query={p.q}
+        filtered={p.filter}
+        reset={() => change({ q: "", filter: undefined })}
+      >
+        <p>{empty === "No matching records." ? "Nothing is available in this view yet." : empty}</p>
+      </ListState>
     );
-  if (!data)
-    return (
-      <div role="status" className="animate-pulse loading-rows">
-        Loading records…
-      </div>
-    );
-  if (!data.items.length) return <p className="py-6">{empty}</p>;
   const rows = data.items.map((r) => ({
     id: r._id,
     ...Object.fromEntries(Object.entries(columns).map(([k, render]) => [k, render(r)])),
   }));
   return (
     <>
-      <Table
+      <DataGrid
+        key={JSON.stringify(p)}
+        gridKey={list.path}
+        allowExport={!!resource && can("report", resource) && !disabled}
         caption={caption}
         columns={Object.keys(columns).map((key) => ({ key, label: key }))}
         rows={rows}
@@ -164,7 +215,17 @@ export function CoursePicker({ value, onChange, disabled, all = false, existing 
       ) : !list.data ? (
         <p role="status">Loading courses…</p>
       ) : !options.length && !list.params.q ? (
-        <p>No courses assigned yet.</p>
+        <Need path="courses" reload={list.reload}>
+          No courses assigned yet. Set up a program and faculty member, then assign a course before
+          scheduling classes, taking attendance or creating exams.
+        </Need>
+      ) : !options.length ? (
+        <p>
+          No courses match.{" "}
+          <button type="button" onClick={() => list.change({ q: "" })}>
+            Clear search
+          </button>
+        </p>
       ) : null}
       {(list.params.q || list.data?.total > 20 || list.params.page > 1) && (
         <div className="lookup-tools">

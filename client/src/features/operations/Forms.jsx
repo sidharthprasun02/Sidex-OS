@@ -1,3 +1,5 @@
+import { useRef } from "react";
+import { StudentNeed } from "../registrar/Editor";
 import { useState, useEffect } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { z } from "zod";
@@ -119,6 +121,19 @@ export default function Form({ mode, path, row, task, done }) {
     shouldUnregister: true,
     defaultValues: mode === "fees" ? { lines: [{ label: "Tuition", amount: "" }] } : {},
   });
+  const [template, setTemplate] = useState([]);
+  useEffect(() => {
+    if (mode !== "fees") return;
+    const c = new AbortController();
+    api
+      .get("/setup/fees", { signal: c.signal })
+      .then((r) => setTemplate(r.data.data))
+      .catch(() => {
+        if (!c.signal.aborted)
+          setError("Could not load the fee template. You can still enter lines manually.");
+      });
+    return () => c.abort();
+  }, [mode]);
   const lines = useFieldArray({ control, name: "lines" });
   const input = (key, label, props = {}) => (
     <Input label={label} field={register(key)} required error={errors[key]} {...props} />
@@ -135,7 +150,9 @@ export default function Form({ mode, path, row, task, done }) {
       />
     </label>
   );
+  const saving = useRef(false);
   async function save(fields) {
+    if (saving.current) return;
     setError("");
     const data = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== ""));
     if (data.role !== "parent" || audience !== "general") delete data.meetingDate;
@@ -145,6 +162,7 @@ export default function Form({ mode, path, row, task, done }) {
     if (mode === "review") data.version = row.__v;
     if (mode === "deadline") data.previous = row.due;
     try {
+      saving.current = true;
       await api.request({
         url: path,
         method:
@@ -166,12 +184,15 @@ export default function Form({ mode, path, row, task, done }) {
       done();
     } catch (e) {
       setError(message(e));
+    } finally {
+      saving.current = false;
     }
   }
   return (
     <form onSubmit={handleSubmit(save)}>
       <fieldset disabled={isSubmitting} className="op-form">
         {mode === "remove" && <p>Remove “{row.title}”? This cannot be undone.</p>}
+        {mode === "fees" && <StudentNeed />}
         {mode === "fees" && input("email", "Student email", { type: "email" })}
         {mode === "notices" && (
           <>
@@ -276,6 +297,19 @@ export default function Form({ mode, path, row, task, done }) {
         )}
         {mode === "fees" && (
           <>
+            {template.length > 0 && (
+              <button
+                type="button"
+                className="op-link"
+                onClick={() =>
+                  lines.replace(
+                    template.map((t) => ({ label: t.label, amount: (t.amount / 100).toFixed(2) })),
+                  )
+                }
+              >
+                Replace lines with institution template
+              </button>
+            )}
             {lines.fields.map((item, i) => (
               <div className="grid grid-cols-2 gap-2" key={item.id}>
                 {input("lines." + i + ".label", "Fee component", { maxLength: 64 })}

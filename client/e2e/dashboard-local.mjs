@@ -12,6 +12,10 @@ try {
     const p = await browser.newPage({ serviceWorkers: "block" });
     p.setDefaultTimeout(5000);
     const errors = [];
+    let profile = {},
+      programs = [];
+    const department = { _id: "a".repeat(24), code: "CS", name: "Computing" };
+
     p.on("pageerror", (err) => errors.push(err.message));
     await p.route("**/*", (route) => {
       const url = new globalThis.URL(route.request().url());
@@ -23,7 +27,26 @@ try {
         email: role + "@example.test",
         role,
         permissions: permissions[role],
+        managedRoles: ["faculty", "student"],
       };
+      const reply = (data) => route.fulfill({ json: { success: true, data } });
+      if (url.pathname.endsWith("/setup")) {
+        if (route.request().method() === "PATCH") profile = route.request().postDataJSON().change;
+        return reply({
+          ...profile,
+          revision: profile.name ? 1 : 0,
+          skipped: [],
+          done: { profile: !!profile.name, departments: true },
+        });
+      }
+      if (url.pathname.endsWith("/departments")) return reply({ items: [department], total: 1 });
+      if (url.pathname.endsWith("/programs")) {
+        if (route.request().method() === "POST") {
+          programs = [{ ...route.request().postDataJSON(), _id: "b".repeat(24), department }];
+          return reply({});
+        }
+        return reply({ items: programs, total: programs.length });
+      }
       const data = url.pathname.endsWith("/refresh")
         ? { accessToken: "local", user }
         : url.pathname.endsWith("/dashboard")
@@ -92,6 +115,44 @@ try {
         ),
         role + " overflow " + width,
       );
+    }
+    if (role === "admin") {
+      await p.getByLabel("Institution name").fill("Example college");
+      await p.getByLabel("Institution code").fill("EX-1");
+      await p.getByText("Save profile").click();
+      await p.getByText("Progress saved.").waitFor();
+      await p.reload();
+      await p.getByText("Example college EX-1").waitFor();
+      await p.goto(host + "/courses");
+      await p.getByText("No records yet").waitFor();
+      assert.equal(await p.getByText("Clear filters").count(), 0);
+      await p.getByText("New course", { exact: true }).click();
+      const course = p.getByRole("dialog", { name: "New course" });
+      await course.locator('input[name="name"]').fill("Draft course");
+      await course.getByText("Create program", { exact: true }).click();
+      const program = p.getByRole("dialog", { name: "Create program" });
+      await program.locator('input[name="name"]').fill("Computing");
+      await program.locator('input[name="code"]').fill("COMP");
+      await program.locator("select").selectOption(department._id);
+      await program.getByRole("button", { name: "Create program" }).click();
+      await course.locator("select").first().selectOption("b".repeat(24));
+      assert.equal(await course.locator('input[name="name"]').inputValue(), "Draft course");
+      await course.getByText("Create faculty", { exact: true }).waitFor();
+      await p.goto(host + "/departments");
+      await p.getByLabel("Department code").fill("CS");
+      await p.getByText("Save filters", { exact: true }).click();
+      await p.reload();
+      await p.getByLabel("Department code").waitFor();
+      assert.equal(await p.getByLabel("Department code").inputValue(), "CS");
+      await p.getByLabel("Select row 1").check();
+      const file = p.waitForEvent("download");
+      await p.getByText("Export CSV").click();
+      assert.equal((await file).suggestedFilename(), "records.csv");
+      await p.getByText("Columns", { exact: true }).click();
+      await p.getByRole("checkbox", { name: "Code", exact: true }).uncheck();
+      assert.equal(await p.getByRole("columnheader", { name: "Code" }).count(), 0);
+      await p.setViewportSize({ width: 360, height: 800 });
+      assert(await p.evaluate(() => globalThis.document.documentElement.scrollWidth <= 361));
     }
     assert.deepEqual(errors, []);
     console.log(role, "passed");

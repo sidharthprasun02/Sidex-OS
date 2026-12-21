@@ -36,7 +36,8 @@ export function useList(path, initial) {
         }
         receive({ data, key });
       } catch (e) {
-        if (!controller.signal.aborted) receive({ error: message(e), key });
+        if (!controller.signal.aborted)
+          receive({ error: message(e), status: e.response?.status, key });
       }
     }, 150);
     return () => {
@@ -44,5 +45,5 @@ export function useList(path, initial) {
       controller.abort();
     };
   }, [path, params, key]);
-  return { params, change, reload, ...(result.key === key ? result : {}) };
+  return { path, params, change, reload, ...(result.key === key ? result : {}) };
 }

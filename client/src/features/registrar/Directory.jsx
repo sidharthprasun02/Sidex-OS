@@ -1,9 +1,11 @@
 import { useLocation } from "react-router-dom";
+import DataGrid, { ListState } from "../../components/ui/DataGrid";
+import { read, save } from "../../components/layout/Preferences";
 import { useEffect, useState } from "react";
 import { Plus, ArrowUp, ArrowDown, Search, ChevronLeft, ChevronRight } from "lucide-react";
 import { api, message } from "../../api/http";
 import { useAuth } from "../../hooks/useAuth";
-import { Button, Card, Modal, Table } from "../../components/ui";
+import { Button, Card, Modal } from "../../components/ui";
 import { roles } from "../../utils/roles";
 import { registry, title } from "./resources";
 import Editor from "./Editor";
@@ -69,20 +71,43 @@ function Filters({ resource, params, change }) {
 }
 
 export default function Directory({ resource }) {
-  const { can, announce } = useAuth();
+  const { can, announce, user } = useAuth();
   const meta = registry[resource],
     people = resource === "users";
   const initial = { page: 1, size: 10, q: "", sort: meta.sort[0], order: "asc" };
   const { state } = useLocation();
+  const pref = "sidex.filters." + user.id + "." + user.role + "." + resource;
+  const allowed = people
+    ? ["role", "active"]
+    : resource === "departments"
+      ? ["code"]
+      : resource === "programs"
+        ? ["semesters"]
+        : ["semester", "batch"];
+  const pick = (values) =>
+    Object.fromEntries(
+      allowed
+        .filter((k) => typeof values?.[k] === "string" && values[k])
+        .map((k) => [k, values[k]]),
+    );
+  const [status, setStatus] = useState();
   const [params, setParams] = useState(() =>
     people && ["faculty", "student"].includes(state?.role)
       ? { ...initial, role: state.role, ...(state.active === "true" ? { active: "true" } : {}) }
-      : initial,
+      : { ...initial, ...pick(read(pref, {})) },
   );
-  const [year, setYear] = useState("");
+  const [year, setYear] = useState(params.batch || "");
+  const filtered = !!Object.keys(pick(params)).length;
+  function reset() {
+    setYear("");
+    setParams(initial);
+    save(pref, {});
+  }
   const [response, setResponse] = useState(null);
   const [error, setError] = useState("");
-  const [modal, setModal] = useState(null);
+  const [modal, setModal] = useState(
+    state?.create && can("create", resource) ? { action: "New" } : null,
+  );
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   const [reload, refresh] = useState(0);
@@ -106,7 +131,10 @@ export default function Directory({ resource }) {
           setResponse(data);
         })
         .catch((e) => {
-          if (!controller.signal.aborted) setError(message(e));
+          if (!controller.signal.aborted) {
+            setStatus(e.response?.status);
+            setError(message(e));
+          }
         });
     }, 180);
     return () => {
@@ -224,33 +252,55 @@ export default function Directory({ resource }) {
           {params.order === "asc" ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
         </button>
       </div>
+      <div className="tools32">
+        {filtered && (
+          <button
+            type="button"
+            onClick={() => {
+              save(pref, pick(params));
+              announce("Filters saved on this device.");
+            }}
+          >
+            Save filters
+          </button>
+        )}
+        {rows.length > 0 && (filtered || params.q) && (
+          <button type="button" onClick={reset}>
+            {filtered ? "Clear filters" : "Clear search"}
+          </button>
+        )}
+      </div>
       <Card>
-        {error ? (
-          <div role="alert">
-            {error} <button onClick={() => refresh((n) => n + 1)}>Retry</button>
-          </div>
-        ) : !response ? (
-          <div className="loading-rows animate-pulse" role="status">
-            Loading records…
-          </div>
-        ) : rows.length ? (
-          <Table
+        {!rows.length ? (
+          <ListState
+            error={error}
+            status={status}
+            loading={!error && !response}
+            query={params.q}
+            filtered={filtered}
+            reset={reset}
+            retry={() => refresh((n) => n + 1)}
+            action={
+              can("create", resource) ? (
+                <button type="button" onClick={() => open("New")}>
+                  Create {meta.single}
+                </button>
+              ) : null
+            }
+          >
+            <p>
+              {meta.hint} {!can("create", resource) && "Ask the office to add records."}
+            </p>
+          </ListState>
+        ) : (
+          <DataGrid
+            key={JSON.stringify(params)}
+            gridKey={resource}
+            allowExport={can("read", resource) && can("update", resource)}
             caption={response.total + (response.total === 1 ? " record" : " records")}
             columns={columns}
             rows={rows}
           />
-        ) : (
-          <div className="py-8 text-center">
-            <h2>No records found</h2>
-            <button
-              onClick={() => {
-                setYear("");
-                setParams({ ...initial });
-              }}
-            >
-              Clear filters
-            </button>
-          </div>
         )}
         {response && response.total > 0 && (
           <div className="directory-pages">
@@ -293,7 +343,17 @@ export default function Directory({ resource }) {
           onClose={close}
         >
           {editing ? (
-            <Editor resource={resource} row={modal.row} onSaved={saved} setBusy={setBusy} />
+            <Editor
+              preset={
+                people && !modal.row && user.managedRoles.includes(params.role)
+                  ? { role: params.role }
+                  : {}
+              }
+              resource={resource}
+              row={modal.row}
+              onSaved={saved}
+              setBusy={setBusy}
+            />
           ) : modal.action === "credentials" ? (
             <div className="credentials">
               <p>

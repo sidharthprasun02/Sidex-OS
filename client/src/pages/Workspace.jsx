@@ -1,3 +1,4 @@
+import Setup from "./Setup";
 import WorkQueues from "./WorkQueues";
 import { Summary, Schedule, Activity } from "./HomePanels";
 import Briefing from "../components/layout/Briefing";
@@ -50,6 +51,7 @@ export function Dashboard() {
     <Remote path="/dashboard">
       {(data) => (
         <div className="home35">
+          {can("read", "administration") && <Setup />}
           <Summary data={data} can={can} />
           <WorkQueues data={data} />
           <div className="pair35">

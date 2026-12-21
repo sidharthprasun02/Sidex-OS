@@ -1,0 +1,80 @@
+.setup32 li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+  scroll-margin-top: 6rem;
+}
+.setup32 li > div:last-child {
+  grid-column: 2;
+}
+.setup32 progress {
+  accent-color: var(--accent);
+  width: min(20rem, 100%);
+  vertical-align: middle;
+}
+.setup32 form {
+  display: grid;
+  gap: 10px;
+  max-width: 28rem;
+  padding: 12px 0;
+}
+.setup32 summary,
+.setup32 a,
+.setup32 button:not(.primary),
+.help32 button,
+.tools32 button,
+.tools32 summary {
+  cursor: pointer;
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.help32 {
+  padding: 12px 0;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  grid-column: 1/-1;
+}
+.tools32 {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 10px 0;
+  font-size: 0.9rem;
+}
+.tools32 label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.tools32 input,
+.adaptive-records input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  accent-color: var(--accent);
+}
+.adaptive-records {
+  max-height: 68vh;
+  overflow: auto;
+}
+.adaptive-records thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+}
+@media (min-width: 768px) {
+  .setup32 li {
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 30%);
+  }
+  .setup32 li > div:last-child {
+    grid-column: 3;
+    justify-content: end;
+  }
+}
