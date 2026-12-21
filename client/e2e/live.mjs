@@ -65,10 +65,16 @@ async function check([role, email, password]) {
     await nav.waitFor({ timeout: 30000 });
     await p.waitForLoadState("networkidle");
     step = "daily briefing";
-    await p.getByRole("region", { name: "Daily briefing" }).getByText(/unread/).first().waitFor();
+    await p
+      .getByRole("region", { name: "Daily briefing" })
+      .getByText(/unread/)
+      .first()
+      .waitFor();
     step = "search";
     await p.keyboard.press("Control+k");
-    const response = p.waitForResponse((r) => r.url().includes("/inbox?") && r.url().includes("q=inbox"));
+    const response = p.waitForResponse(
+      (r) => r.url().includes("/inbox?") && r.url().includes("q=inbox"),
+    );
     await p.getByRole("combobox", { name: "Search pages" }).fill("inbox");
     assert((await response).ok());
     await p.keyboard.press("Escape");
@@ -82,6 +88,21 @@ async function check([role, email, password]) {
       await p.waitForURL(site + path);
       await p.waitForLoadState("networkidle", { timeout: 25000 });
       const main = p.locator("main");
+      if (path === "/insights" || path === "/performance") {
+        const picker = main.locator(".course-pick select");
+        if ((await picker.locator("option").count()) > 1) {
+          await picker.selectOption({ index: 1 });
+          if (path === "/insights") {
+            await main.getByLabel("Internal marks out of 30").fill("20");
+            await main.getByLabel("Target grade").selectOption("90");
+            await main.getByText("External target · 70/70").waitFor();
+          } else {
+            await main.getByRole("button", { name: "Low attendance", exact: true }).click();
+            await main.getByRole("button", { name: "Low attendance", pressed: true }).waitFor();
+          }
+          console.log("Verified course planning", role);
+        } else console.log("No course available for planning check", role);
+      }
       const body = await main.innerText();
       if (
         !body.trim() ||

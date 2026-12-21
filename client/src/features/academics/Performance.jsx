@@ -1,3 +1,5 @@
+import { StudyPlan, ReviewPanel } from "./StudyPlan";
+import { signals } from "./planning";
 import { useState } from "react";
 import { Analytics, Estimate, Exports } from "./Analytics";
 import { Link } from "react-router-dom";
@@ -93,6 +95,7 @@ function Roster({ course, personal }) {
     if (!list.data.total) return <p>No current enrollment found.</p>;
     return (
       <>
+        <StudyPlan data={list.data} />
         <Analytics data={list.data} personal />
         <Exports list={list} personal />
       </>
@@ -136,7 +139,12 @@ function Roster({ course, personal }) {
           reviewed assignments. Class summaries cover the entire current roster.
         </p>
       </Card>
-      {stats && <Analytics data={list.data} />}
+      {stats && (
+        <>
+          <Analytics data={list.data} />
+          <ReviewPanel list={list} />
+        </>
+      )}
       <Card>
         <Tools
           list={list}
@@ -168,6 +176,9 @@ function Roster({ course, personal }) {
               <>
                 <strong>{r.name}</strong>
                 <small>{r.rollNumber}</small>
+                {signals(r, list.data.minimum).map(([name]) => (
+                  <small key={name}>{name}</small>
+                ))}
               </>
             ),
             Attendance: (r) => (
