@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 const schema = new mongoose.Schema(
   {
@@ -9,4 +10,4 @@ const schema = new mongoose.Schema(
   { timestamps: true },
 );
 schema.index({ user: 1, version: 1, expiresAt: 1 });
-export const Session = mongoose.model("Session", schema, "erp_sessions");
+export const Session = tenantModel("Session", schema, "erp_sessions");

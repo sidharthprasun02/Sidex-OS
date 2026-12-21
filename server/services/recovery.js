@@ -1,3 +1,4 @@
+import { current, portal } from "../config/tenant.js";
 import { hasMail, sendMail } from "../services/mail.js";
 import { User } from "../models/User.js";
 import { hash, randomToken } from "./session.js";
@@ -28,7 +29,7 @@ export async function requestRecovery(email, config, send = fetch) {
         to: email,
         token,
         subject: "Reset your Sidex OS password",
-        text: `Use this private link within 15 minutes to choose a new password:\n${config.CLIENT_ORIGIN}/reset-password#${token}\n\nIf you did not request this, ignore this email.`,
+        text: `Use this private link within 15 minutes to choose a new password:\n${current() ? portal(current().tenant) : config.CLIENT_ORIGIN}/reset-password#${token}\n\nIf you did not request this, ignore this email.`,
       });
       if (response.ok) return;
     } catch {

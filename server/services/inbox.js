@@ -1,3 +1,4 @@
+import { enabled } from "../config/tenant.js";
 import { createHash } from "node:crypto";
 import { Assignment, Submission, Invoice, Notice, InboxRead } from "../models/Operations.js";
 import { Exam } from "../models/Teaching.js";
@@ -44,46 +45,48 @@ export async function inboxItems(user, remindersOnly = false) {
       add(r, kind, path, r.title || r.name, r.date, "Starts at " + r.start + " IST");
   }
   if (user.role === "student") {
-    for (const book of await readyBooks(student))
-      add(
-        book,
-        "Campus",
-        "/campus?view=loans",
-        book.snapshot.name,
-        new Date(+book.createdAt + 19800000).toISOString().slice(0, 10),
-        "A copy is available. Visit the library to confirm issue.",
-        true,
-      );
-    for (const a of await Application.find({ student, status: { $in: ["Interview", "Offered"] } })
-      .select("status history opening")
-      .populate("opening", "title")
-      .lean()) {
-      const last = a.history.at(-1);
-      const title = a.opening.title;
-      if (a.status === "Offered")
+    if (enabled("campus"))
+      for (const book of await readyBooks(student))
         add(
-          a,
-          "Offer",
-          "/careers?view=applications",
-          title,
-          new Date(+last.at + 19800000).toISOString().slice(0, 10),
-          "Review your offer in Applications",
+          book,
+          "Campus",
+          "/campus?view=loans",
+          book.snapshot.name,
+          new Date(+book.createdAt + 19800000).toISOString().slice(0, 10),
+          "A copy is available. Visit the library to confirm issue.",
           true,
         );
-      else if (last.date >= day && last.date <= upcoming.$lte) {
-        const slot = { _id: a._id, title, date: last.date, start: last.start };
-        if (last.start) scheduled(slot, "Interview", "/careers?view=applications");
-        else
+    if (enabled("careers"))
+      for (const a of await Application.find({ student, status: { $in: ["Interview", "Offered"] } })
+        .select("status history opening")
+        .populate("opening", "title")
+        .lean()) {
+        const last = a.history.at(-1);
+        const title = a.opening.title;
+        if (a.status === "Offered")
           add(
-            slot,
-            "Interview",
+            a,
+            "Offer",
             "/careers?view=applications",
             title,
-            last.date,
-            "See Applications for interview details",
+            new Date(+last.at + 19800000).toISOString().slice(0, 10),
+            "Review your offer in Applications",
+            true,
           );
+        else if (last.date >= day && last.date <= upcoming.$lte) {
+          const slot = { _id: a._id, title, date: last.date, start: last.start };
+          if (last.start) scheduled(slot, "Interview", "/careers?view=applications");
+          else
+            add(
+              slot,
+              "Interview",
+              "/careers?view=applications",
+              title,
+              last.date,
+              "See Applications for interview details",
+            );
+        }
       }
-    }
     const work = await Assignment.find({ course: { $in: await courseIds(user) }, due: upcoming })
       .select("title due")
       .lean();
@@ -101,17 +104,18 @@ export async function inboxItems(user, remindersOnly = false) {
     for (const f of await Invoice.find({ student, due }).select("amount aid paid title due").lean())
       if (f.amount > f.paid + (f.aid || 0))
         add(f, "Fees", "/fees", f.title, f.due, f.due < day ? "Payment overdue" : "Payment due");
-    for (const a of await Allocation.find({ student, status: "Active", due })
-      .select("snapshot.name kind due")
-      .lean())
-      add(
-        a,
-        "Campus",
-        a.kind === "Library" ? "/campus?view=loans" : "/campus?view=activity&kind=" + a.kind,
-        a.snapshot.name,
-        a.due,
-        a.kind + (a.due < day ? " overdue" : " due"),
-      );
+    if (enabled("campus"))
+      for (const a of await Allocation.find({ student, status: "Active", due })
+        .select("snapshot.name kind due")
+        .lean())
+        add(
+          a,
+          "Campus",
+          a.kind === "Library" ? "/campus?view=loans" : "/campus?view=activity&kind=" + a.kind,
+          a.snapshot.name,
+          a.due,
+          a.kind + (a.due < day ? " overdue" : " due"),
+        );
     for (const e of await Exam.find({
       "candidates.student": student,
       phase: "Scheduled",

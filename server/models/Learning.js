@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 const ref = (name) => ({ type: mongoose.Schema.Types.ObjectId, ref: name, required: true });
 const lesson = new mongoose.Schema(
@@ -20,7 +21,7 @@ const attempt = new mongoose.Schema(
   { timestamps: true },
 );
 attempt.index({ lesson: 1, student: 1 }, { unique: true });
-const Lesson = mongoose.model("Lesson", lesson),
-  Attempt = mongoose.model("LessonAttempt", attempt);
+const Lesson = tenantModel("Lesson", lesson),
+  Attempt = tenantModel("LessonAttempt", attempt);
 
 export { Lesson, Attempt };

@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import { working } from "../config/rules.js";
 import { Router } from "express";
 import mongoose from "mongoose";
@@ -18,7 +19,7 @@ const ref = (name) => ({ type: mongoose.Schema.Types.ObjectId, ref: name, requir
 function model(name, fields, index, collection) {
   const schema = new mongoose.Schema(fields, { timestamps: true, strict: "throw" });
   schema.index(index);
-  return mongoose.model(name, schema, collection);
+  return tenantModel(name, schema, collection);
 }
 const Leave = model(
   "Leave",

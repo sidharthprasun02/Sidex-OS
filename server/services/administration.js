@@ -1,3 +1,4 @@
+import { seats } from "../config/tenant.js";
 import { active } from "../config/rules.js";
 import { grade } from "../config/grading.js";
 import { Mark } from "../models/Teaching.js";
@@ -64,6 +65,7 @@ export async function importStudents(data) {
   for (const c of credentials) hashes.push(await bcrypt.hash(c.password, 12));
   return mutate(async () => {
     const { cohort, term } = await check();
+    await seats("student", rows.length);
     const accounts = await User.insertMany(
       rows.map((r, i) => ({
         name: r.name,

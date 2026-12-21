@@ -1,3 +1,4 @@
+import { enabled } from "../config/tenant.js";
 import { collections } from "./finance.js";
 import { can } from "../config/permissions.js";
 import { studentDay } from "./student.js";
@@ -17,7 +18,7 @@ import { courseIds, feeScope, noticesFor, today } from "./operations.js";
 export async function overview(user) {
   const metrics = {},
     charts = [];
-  const allowed = (resource) => can(user.role, resource, "read");
+  const allowed = (resource) => enabled(resource) && can(user.role, resource, "read");
   const student = user.role === "student";
   const counters = {};
   const now = today(),
@@ -79,10 +80,11 @@ export async function overview(user) {
     counters["Admissions to review"] = Admission.countDocuments({
       status: { $in: ["Submitted", "Reviewing"] },
     });
-    counters["Hostel beds used"] = Facility.aggregate([
-      { $match: { kind: "Hostel", archived: false } },
-      { $group: { _id: null, used: { $sum: "$used" }, capacity: { $sum: "$capacity" } } },
-    ]).then(([beds]) => (beds ? beds.used + " / " + beds.capacity : "—"));
+    if (enabled("campus"))
+      counters["Hostel beds used"] = Facility.aggregate([
+        { $match: { kind: "Hostel", archived: false } },
+        { $group: { _id: null, used: { $sum: "$used" }, capacity: { $sum: "$capacity" } } },
+      ]).then(([beds]) => (beds ? beds.used + " / " + beds.capacity : "—"));
   }
   if (allowed("careers")) {
     counters["Open positions"] = Opening.countDocuments({

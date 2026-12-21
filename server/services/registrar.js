@@ -1,5 +1,5 @@
 import { Lesson } from "../models/Learning.js";
-import mongoose from "mongoose";
+import { connection, seats } from "../config/tenant.js";
 import { Assignment, Notice, Family, Subscription } from "../models/Operations.js";
 import { logMutation } from "./audit.js";
 import { Allocation } from "../models/Campus.js";
@@ -156,6 +156,7 @@ export async function prepare(key, input, actor, current) {
 }
 export async function savePerson(data, current, passwordHash) {
   const { guardian, designation, phone, ...account } = data;
+  if (!current) await seats(account.role);
   const user = current || new User({ ...account, passwordHash });
   if (current) {
     if (user.email !== account.email) {
@@ -180,8 +181,8 @@ export async function savePerson(data, current, passwordHash) {
 }
 // Serialize infrequent registry mutations so two transactions cannot orphan references.
 export async function mutate(fn) {
-  return mongoose.connection.transaction(async (session) => {
-    await mongoose.connection
+  return connection().transaction(async (session) => {
+    await connection()
       .collection("erp_registry_lock")
       .updateOne({ _id: "catalog" }, { $inc: { revision: 1 } }, { upsert: true, session });
     const result = await fn();

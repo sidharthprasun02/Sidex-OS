@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 const { Schema } = mongoose;
 const options = { timestamps: true, strict: "throw", optimisticConcurrency: true };
@@ -21,7 +22,7 @@ const facility = new Schema(
 );
 facility.index({ kind: 1, code: 1 }, { unique: true });
 facility.index({ kind: 1, archived: 1, name: 1 });
-export const Facility = mongoose.model("Facility", facility, "erp_facilities");
+export const Facility = tenantModel("Facility", facility, "erp_facilities");
 const ref = (ref) => ({ type: Schema.Types.ObjectId, ref, required: true });
 const allocation = new Schema(
   {
@@ -50,4 +51,4 @@ allocation.index(
   { facility: 1, unit: 1 },
   { unique: true, partialFilterExpression: { status: "Active" } },
 );
-export const Allocation = mongoose.model("Allocation", allocation, "erp_allocations");
+export const Allocation = tenantModel("Allocation", allocation, "erp_allocations");

@@ -1,8 +1,9 @@
+import { tenantModel } from "../config/tenant.js";
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import mongoose from "mongoose";
 import { fail, ok } from "../utils/http.js";
 
-const devices = mongoose.model(
+const devices = tenantModel(
   "PushDevice",
   new mongoose.Schema(
     {

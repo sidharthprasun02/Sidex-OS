@@ -1,9 +1,10 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 
 import { policy, context } from "./grading.js";
 import { fail } from "../utils/http.js";
 import { Mark } from "../models/Teaching.js";
-export const RuleVersion = mongoose.model(
+export const RuleVersion = tenantModel(
   "AcademicRuleVersion",
   new mongoose.Schema(
     {

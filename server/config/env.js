@@ -17,6 +17,22 @@ export function config(env = process.env) {
       );
     });
   const schema = z.object({
+    MULTI_TENANT: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((v) => v === "true"),
+    PLATFORM_BASE: z
+      .string()
+      .toLowerCase()
+      .regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/)
+      .optional(),
+    PLATFORM_ORIGIN: origin.optional(),
+    PLATFORM_EMAIL: z.email().optional(),
+    PLATFORM_PASSWORD_HASH: z
+      .string()
+      .regex(/^\$2[aby]\$\d{2}\$.{53}$/)
+      .optional(),
+    PLATFORM_SECRET: z.string().min(48).optional(),
     GOOGLE_INSTITUTION_CLIENT_ID: z.string().trim().max(256).optional(),
     GOOGLE_INSTITUTION_DOMAIN: z.string().trim().max(253).optional(),
     MICROSOFT_INSTITUTION_CLIENT_ID: z.string().trim().max(128).optional(),
@@ -45,5 +61,16 @@ export function config(env = process.env) {
     );
   if (Boolean(result.data.MAIL_SECRET) !== Boolean(result.data.MAIL_RELAY_URL))
     throw new Error("Set MAIL_SECRET and MAIL_RELAY_URL together.");
+  const cfg = result.data;
+  if (
+    cfg.MULTI_TENANT &&
+    (!cfg.PLATFORM_BASE ||
+      !cfg.PLATFORM_ORIGIN ||
+      !cfg.PLATFORM_EMAIL ||
+      !cfg.PLATFORM_PASSWORD_HASH ||
+      !cfg.PLATFORM_SECRET ||
+      cfg.JWT_SECRET === cfg.PLATFORM_SECRET)
+  )
+    throw Error("Set separate platform credentials and domain settings.");
   return { ...result.data, production };
 }

@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 const ref = (ref) => ({ type: mongoose.Schema.Types.ObjectId, ref, required: true });
 const schema = new mongoose.Schema(
@@ -23,4 +24,4 @@ const schema = new mongoose.Schema(
 schema.index({ slot: 1, date: 1 }, { unique: true });
 schema.index({ instructor: 1, date: 1 });
 schema.index({ department: 1, date: 1 });
-export const Lecture = mongoose.model("Lecture", schema, "erp_lectures");
+export const Lecture = tenantModel("Lecture", schema, "erp_lectures");

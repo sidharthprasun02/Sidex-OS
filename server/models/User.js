@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 import { roles } from "../config/permissions.js";
 const schema = new mongoose.Schema(
@@ -26,4 +27,4 @@ const schema = new mongoose.Schema(
 );
 schema.index({ resetHash: 1 }, { sparse: true });
 schema.index({ department: 1, role: 1, active: 1 });
-export const User = mongoose.model("User", schema, "erp_users");
+export const User = tenantModel("User", schema, "erp_users");

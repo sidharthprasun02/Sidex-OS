@@ -3,15 +3,15 @@ import { requestRecovery } from "../services/recovery.js";
 import { mutate } from "../services/registrar.js";
 import { User } from "../models/User.js";
 import { Session } from "../models/Session.js";
-import { randomToken, hash, identity, issue, cookie } from "../services/session.js";
+import { refreshName, randomToken, hash, identity, issue, cookie } from "../services/session.js";
 import { ok, fail } from "../utils/http.js";
 const dummy = bcrypt.hashSync(randomToken(), 12);
 function refreshDigest(req) {
-  const raw = req.cookies.campus_refresh;
+  const raw = req.cookies[refreshName()];
   return typeof raw === "string" && /^[a-f0-9]{64}$/.test(raw) ? hash(raw) : null;
 }
 export function authController(config) {
-  const clear = (res) => res.clearCookie("campus_refresh", cookie(config.production));
+  const clear = (res) => res.clearCookie(refreshName(), cookie(config.production));
   async function change(filter, password, res) {
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await User.findOneAndUpdate(

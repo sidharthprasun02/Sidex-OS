@@ -1,3 +1,4 @@
+import { support as platformSupport } from "./platform.js";
 import { customize, publicBrand } from "./customization.js";
 import { academicContext } from "../config/rules.js";
 import { setup } from "./setup.js";
@@ -101,6 +102,7 @@ export function routes(config) {
     });
     ok(res, { revoked: result.deletedCount });
   });
+  if (config.MULTI_TENANT) platformSupport(router);
   customize(router, config);
   router.use(academicContext);
   setup(router);

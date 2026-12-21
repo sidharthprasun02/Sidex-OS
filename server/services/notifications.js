@@ -1,3 +1,4 @@
+import { within, state, control, portal, current } from "../config/tenant.js";
 import { alertsEnabled, sendMail } from "../services/mail.js";
 import { Subscription, Notice } from "../models/Operations.js";
 import { User } from "../models/User.js";
@@ -31,7 +32,7 @@ export async function dispatch(config, send = fetch) {
     if (notice && (await Subscription.exists(where))) {
       const response = await sendMail(config, send, {
         kind: "notice",
-        id: "notice-" + row._id + "-" + row.checked.getTime(),
+        id: (current()?.tenant._id || "") + "notice-" + row._id + "-" + row.checked.getTime(),
         to: user.email,
         subject: "New Sidex OS announcements",
         text:
@@ -82,7 +83,7 @@ export async function dispatchReminders(config, send = fetch, now = new Date()) 
       ) {
         const result = await sendMail(config, send, {
           kind: "reminder",
-          id: "reminder-" + row.user + "-" + day,
+          id: (current()?.tenant._id || "") + "reminder-" + row.user + "-" + day,
           to: user.email,
           subject: "Sidex OS reminders",
           text:
@@ -100,7 +101,7 @@ export async function dispatchReminders(config, send = fetch, now = new Date()) 
 }
 export function startNotifications(config) {
   if (!alertsEnabled(config)) return;
-  async function run() {
+  async function deliver(config) {
     try {
       await dispatch(config);
     } catch {
@@ -111,7 +112,24 @@ export function startNotifications(config) {
     } catch {
       console.warn("Email reminders delayed.");
     }
-    setTimeout(run, 60000).unref();
+  }
+  async function run() {
+    try {
+      if (!config.MULTI_TENANT) await deliver(config);
+      else
+        for await (const t of control("institutions").find()) {
+          if (["suspended", "read-only"].includes(state(t))) continue;
+          try {
+            await within(t, () => deliver({ ...config, CLIENT_ORIGIN: portal(t) }));
+          } catch {
+            console.warn("Institution notification job delayed.");
+          }
+        }
+    } catch {
+      console.warn("Notification scheduling delayed.");
+    } finally {
+      setTimeout(run, 60000).unref();
+    }
   }
   void run();
 }

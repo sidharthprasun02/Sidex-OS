@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 import { roles } from "../config/permissions.js";
 const { Schema } = mongoose;
@@ -18,7 +19,7 @@ function model(name, fields, unique) {
   if (name === "Invoice") schema.index({ student: 1, due: 1 });
   if (name === "Audit") schema.index({ resource: 1, createdAt: -1, _id: -1 });
   if (unique) schema.index(unique, { unique: true });
-  return mongoose.model(name, schema, "erp_" + name.toLowerCase());
+  return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
 export const Assignment = model(
   "Assignment",

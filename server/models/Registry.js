@@ -1,10 +1,11 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 const line = (maxlength) => ({ type: String, required: true, trim: true, maxlength });
 const ref = (ref) => ({ type: mongoose.Schema.Types.ObjectId, ref, required: true });
 function model(name, fields, index) {
   const schema = new mongoose.Schema(fields, { timestamps: true, strict: "throw" });
   schema.index(index);
-  return mongoose.model(name, schema, "erp_" + name.toLowerCase());
+  return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
 export const Admission = model(
   "Admission",

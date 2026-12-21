@@ -1,3 +1,4 @@
+import { current } from "../config/tenant.js";
 import jwt from "jsonwebtoken";
 import { Session } from "../models/Session.js";
 import { User } from "../models/User.js";
@@ -15,6 +16,7 @@ export const authenticate = (config) => async (req, res, next) => {
   } catch {
     fail(401, "Please sign in again.");
   }
+  if (claims.tenant !== current()?.tenant._id) fail(401, "Sign in to this institution.");
   const session = await Session.findOne({
     _id: claims.sid,
     user: claims.sub,

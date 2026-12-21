@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 const { Schema } = mongoose;
 const options = { timestamps: true, strict: "throw", optimisticConcurrency: true };
@@ -71,9 +72,9 @@ const application = new Schema(
 application.index({ student: 1, opening: 1 }, { unique: true });
 const resume = new Schema({ student: ref("User"), url: line(500) }, options);
 resume.index({ student: 1 }, { unique: true });
-export const Resume = mongoose.model("Resume", resume, "erp_resumes");
+export const Resume = tenantModel("Resume", resume, "erp_resumes");
 application.index({ opening: 1, status: 1 });
 application.index({ status: 1, updatedAt: -1 });
-export const Company = mongoose.model("Company", company, "erp_companies");
-export const Opening = mongoose.model("Opening", opening, "erp_openings");
-export const Application = mongoose.model("Application", application, "erp_applications");
+export const Company = tenantModel("Company", company, "erp_companies");
+export const Opening = tenantModel("Opening", opening, "erp_openings");
+export const Application = tenantModel("Application", application, "erp_applications");

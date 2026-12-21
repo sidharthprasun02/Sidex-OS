@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 const person = (required = true) => ({
   type: mongoose.Schema.Types.ObjectId,
@@ -13,7 +14,7 @@ function record(name, fields, states, index, unique = false) {
   );
   schema.index(index, { unique });
   schema.index({ status: 1, createdAt: -1 });
-  return mongoose.model(name, schema, "erp_" + name.toLowerCase());
+  return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
 export const Pay = record(
   "Payroll",

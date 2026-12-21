@@ -1,3 +1,4 @@
+import { platformIndexes } from "./routes/platform.js";
 import mongoose from "mongoose";
 import { startNotifications } from "./services/notifications.js";
 import { config } from "./config/env.js";
@@ -7,8 +8,15 @@ import { Session } from "./models/Session.js";
 import { initAcademic } from "./models/Academic.js";
 const settings = config();
 try {
-  await mongoose.connect(settings.MONGODB_URI, { maxPoolSize: 10 });
-  await Promise.all([User.init(), Session.init(), initAcademic()]);
+  await mongoose.connect(settings.MONGODB_URI, {
+    maxPoolSize: 10,
+    ...(settings.MULTI_TENANT ? { autoCreate: false, autoIndex: false } : {}),
+  });
+  if (settings.MULTI_TENANT) {
+    if (!mongoose.connection.name.startsWith("sidex_control_"))
+      throw Error("Separate platform database required");
+    await platformIndexes();
+  } else await Promise.all([User.init(), Session.init(), initAcademic()]);
   const server = createApp(settings).listen(settings.PORT, "0.0.0.0", () =>
     console.log("API listening on", settings.PORT),
   );

@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { AcademicTerm, Department, Program, Course, Enrollment } from "../models/Academic.js";
@@ -8,7 +9,7 @@ import { mutate } from "../services/registrar.js";
 import { authorize, checkPermission } from "../middleware/auth.js";
 import { validate, fail, ok } from "../utils/http.js";
 
-export const Setup = mongoose.model(
+export const Setup = tenantModel(
   "PortalSetup",
   new mongoose.Schema(
     {

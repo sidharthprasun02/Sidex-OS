@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 
 const { Schema } = mongoose;
@@ -23,7 +24,7 @@ function model(name, fields, index) {
     schema.index({ "candidates.student": 1, date: 1 });
   }
   if (fields.student) schema.index({ student: 1, course: 1 });
-  return mongoose.model(name, schema, "erp_" + name.toLowerCase());
+  return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
 export const Attendance = model(
   "Attendance",

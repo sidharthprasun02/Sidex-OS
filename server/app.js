@@ -1,3 +1,5 @@
+import { platform } from "./routes/platform.js";
+import { isolate, resolveTenant } from "./config/tenant.js";
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
@@ -16,7 +18,12 @@ export function createApp(config) {
   if (process.env.NODE_ENV !== "test") app.use(morgan(":method :status :response-time ms"));
   app.use(
     cors({
-      origin: origins,
+      origin: config.MULTI_TENANT
+        ? (origin, done) => {
+            if (!origin || origin === config.PLATFORM_ORIGIN) return done(null, true);
+            resolveTenant(origin).then((t) => done(null, !!t), done);
+          }
+        : origins,
       credentials: true,
       methods: ["GET", "POST", "PATCH", "DELETE"],
     }),
@@ -40,7 +47,8 @@ export function createApp(config) {
       )
         fail(400, "Unexpected query parameters.");
       if (req.method !== "GET" && req.method !== "HEAD") {
-        if (!origins.includes(req.get("Origin"))) fail(403, "Invalid request origin.");
+        if (config.MULTI_TENANT ? !req.get("Origin") : !origins.includes(req.get("Origin")))
+          fail(403, "Invalid request origin.");
         if (!req.is("application/json")) fail(415, "Send JSON.");
       }
       next();
@@ -54,8 +62,12 @@ export function createApp(config) {
     express.json({ limit: "12kb", inflate: false }),
     validatePayload,
     cookieParser(),
-    routes(config),
   );
+  if (config.MULTI_TENANT) {
+    app.use("/api/platform", platform(config));
+    app.use("/api", isolate(config));
+  }
+  app.use("/api", routes(config));
   app.use(() => fail(404, "Endpoint unavailable."));
   app.use(errors);
   return app;

@@ -1,3 +1,4 @@
+import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 import { initInstitution } from "./Institution.js";
 mongoose.set("transactionAsyncLocalStorage", true);
@@ -24,7 +25,7 @@ function model(name, fields, indexes = []) {
   if (name === "Enrollment")
     schema.index({ program: 1, batch: 1, semester: 1, section: 1, rollNumber: 1 });
   if (name === "Course") schema.index({ faculty: 1, code: 1 });
-  return mongoose.model(name, schema, "erp_" + name.toLowerCase());
+  return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
 export const Department = model("Department", { name: text, code }, [{ code: 1 }, { name: 1 }]);
 export const Program = model(
