@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useAcademicOptions } from "../../hooks/branding";
+import { useState, useEffect } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -23,9 +24,13 @@ const schema = z
     path: ["end"],
   });
 function SlotForm({ slot, finish }) {
+  const opts = useAcademicOptions();
   const {
     register,
     control,
+    getFieldState,
+    setValue,
+    watch,
     handleSubmit,
     formState: { errors, isSubmitting },
     setError,
@@ -33,6 +38,20 @@ function SlotForm({ slot, finish }) {
     resolver: zodResolver(schema),
     defaultValues: slot || { day: 1, start: "09:00", end: "10:00", course: "", room: "" },
   });
+  const start = watch("start");
+  useEffect(() => {
+    if (!opts || slot) return;
+    if (!getFieldState("day").isDirty) setValue("day", opts.workingDays[0]);
+    if (start && !getFieldState("end").isDirty) {
+      const [h, m] = start.split(":").map(Number),
+        end = h * 60 + m + opts.duration;
+      if (end < 1440)
+        setValue(
+          "end",
+          String(Math.floor(end / 60)).padStart(2, "0") + ":" + String(end % 60).padStart(2, "0"),
+        );
+    }
+  }, [opts, slot, getFieldState, start, setValue]);
   async function submit(values) {
     try {
       if (slot) await api.patch("/timetable/" + slot._id, { ...values, version: slot.version });
@@ -56,7 +75,7 @@ function SlotForm({ slot, finish }) {
         Weekday
         <select {...register("day")}>
           {days.map((day, i) => (
-            <option key={day} value={i + 1}>
+            <option disabled={opts && !opts.workingDays.includes(i + 1)} key={day} value={i + 1}>
               {day}
             </option>
           ))}

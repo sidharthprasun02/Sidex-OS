@@ -1,3 +1,4 @@
+import { refreshBrand } from "../hooks/branding";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { CheckCircle, Circle, SkipForward } from "lucide-react";
@@ -90,6 +91,7 @@ export default function Setup() {
         : await api.get("/setup", { signal });
       if (!signal?.aborted) {
         set(result.data.data);
+        if (change?.action === "profile") refreshBrand();
         if (change) say(change.action === "launch" ? "Portal setup complete." : "Progress saved.");
       }
     } catch (e) {

@@ -35,10 +35,13 @@ export default function Results({ attendance }) {
         }
       : {
           Credits: (r) => r.credits,
-          Internal: (r) => (r.internal ?? "—") + " / " + data.policy.internal,
-          External: (r) => (r.external ?? "—") + " / " + data.policy.external,
+          Internal: (r) =>
+            (r.internal ?? "—") + " / " + (r.scale?.internal ?? data.policy.internal),
+          External: (r) =>
+            (r.external ?? "—") + " / " + (r.scale?.external ?? data.policy.external),
           Total: (r) => r.total ?? "—",
           Grade: (r) => r.letter,
+          Policy: (r) => (r.total == null ? "—" : "v" + (r.scale?.version || 0)),
           Points: (r) => r.points ?? "—",
         }),
   };
@@ -51,7 +54,7 @@ export default function Results({ attendance }) {
       <p>
         {attendance
           ? "Excused sessions do not count toward your attendance."
-          : "Grade averages use credits from completed results. Pending scores are excluded."}
+          : "Grades use the rules saved with each course. Pending scores are excluded."}
       </p>
       {data?.low > 0 && (
         <div className="teaching-note" role="status">
@@ -112,7 +115,18 @@ export default function Results({ attendance }) {
       </Card>
       {!attendance && data && (
         <div className="print-actions">
-          <p>{data.policy.bands.map(([min, l]) => l + " ≥ " + min).join(" · ")}</p>
+          <p>
+            Original scale (v0) · {data.policy.bands.map(([min, l]) => l + " ≥ " + min).join(" · ")}
+          </p>
+          {[
+            ...new Map(
+              data.items.filter((r) => r.scale?.version).map((r) => [r.scale.version, r.scale]),
+            ).values(),
+          ].map((s) => (
+            <p key={s.version}>
+              v{s.version} · {s.bands.map(([min, l]) => l + " ≥ " + min).join(" · ")}
+            </p>
+          ))}
           <button onClick={() => window.print()}>Print this page</button>
         </div>
       )}

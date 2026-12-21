@@ -1,3 +1,4 @@
+import { useAcademicOptions } from "../../hooks/branding";
 import { useState } from "react";
 import { Button, Input, Modal } from "../../components/ui";
 import { CoursePicker } from "../teaching/Controls";
@@ -8,6 +9,7 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
   const [course, setCourse] = useState(e?.course || ""),
     [busy, setBusy] = useState(false),
     [error, fail] = useState("");
+  const options = useAcademicOptions();
   const { announce } = useAuth();
   const scheduling = action === "schedule",
     scoring = ["resolve", "score"].includes(action);
@@ -15,6 +17,7 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
     event.preventDefault();
     const payload = Object.fromEntries(new FormData(event.currentTarget));
     if (scheduling) {
+      if (!payload.examType) delete payload.examType;
       if (!payload.invigilatorEmail) payload.invigilatorEmail = null;
       if (payload.start >= payload.end) return fail("End time must follow start time.");
       Object.assign(payload, { course, capacity: Number(payload.capacity) });
@@ -71,6 +74,17 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
         {scheduling && (
           <>
             {!e && <CoursePicker value={course} onChange={setCourse} />}
+            {options && (
+              <label className="field">
+                Examination type
+                <select name="examType" defaultValue={e?.examType || ""}>
+                  {!e?.examType && <option value="">Unspecified</option>}
+                  {[...new Set([...options.examTypes, e?.examType].filter(Boolean))].map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             {input("Exam title", "title", "text", { maxLength: 90 })}
             {input("Exam date", "date", "date")}
             <div className="flex gap-3">
@@ -94,8 +108,14 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
         )}
         {scoring && (
           <>
-            {input("Internal · out of 30", "internal", "number", { min: 0, max: 30 })}
-            {input("External · out of 70", "external", "number", { min: 0, max: 70 })}
+            {input("Internal · out of " + (e?.scale?.internal ?? 30), "internal", "number", {
+              min: 0,
+              max: e?.scale?.internal ?? 30,
+            })}
+            {input("External · out of " + (e?.scale?.external ?? 70), "external", "number", {
+              min: 0,
+              max: e?.scale?.external ?? 70,
+            })}
           </>
         )}
         {action === "resolve" && <p>{c.request}</p>}

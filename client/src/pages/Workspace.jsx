@@ -170,12 +170,20 @@ export function Access() {
     </>
   );
 }
+const InstitutionSettings = lazy(() => import("./InstitutionSettings"));
 export function SettingsPage() {
   return (
     <Remote path="/settings">
       {(data) => (
         <>
           <h1>System settings</h1>
+          <Remote path="/settings/institution">
+            {(initial) => (
+              <Suspense fallback={<Skeleton text="Loading preferences…" />}>
+                <InstitutionSettings initial={initial} />
+              </Suspense>
+            )}
+          </Remote>
           <Card>
             <h2>Authentication policy</h2>
             <dl>

@@ -12,6 +12,23 @@ try {
     const p = await browser.newPage({ serviceWorkers: "block" });
     p.setDefaultTimeout(5000);
     const errors = [];
+    let guest = false,
+      brand = {
+        name: "Example Institute",
+        code: "EI",
+        currency: "INR",
+        timeZone: "Asia/Kolkata",
+        accent: "#0066e8",
+        secondary: "#0056c7",
+        contact: "Office hours",
+        email: "office@example.test",
+        website: "",
+        campus: "North campus",
+        address: "",
+        affiliation: "",
+        favicon: "",
+        logo: "",
+      };
     let profile = {},
       programs = [];
     const department = { _id: "a".repeat(24), code: "CS", name: "Computing" };
@@ -30,6 +47,37 @@ try {
         managedRoles: ["faculty", "student"],
       };
       const reply = (data) => route.fulfill({ json: { success: true, data } });
+      if (url.pathname.endsWith("/public/branding")) return reply(brand);
+      if (guest && url.pathname.endsWith("/refresh"))
+        return route.fulfill({ status: 401, json: { success: false } });
+      if (url.pathname.endsWith("/settings/institution")) {
+        if (route.request().method() === "PATCH") brand = route.request().postDataJSON().profile;
+        return reply({
+          revision: 1,
+          profile: brand,
+          versions: [],
+          providers: [
+            { name: "Google Workspace", registration: false, enabled: false },
+            { name: "Microsoft Entra ID", registration: false, enabled: false },
+          ],
+          rules: {
+            version: 0,
+            attendanceMinimum: 75,
+            internal: 30,
+            external: 70,
+            semesters: 8,
+            duration: 60,
+            examTypes: ["Final"],
+            holidays: [],
+            workingDays: [1, 2, 3, 4, 5],
+            creditMode: "weighted",
+            bands: [
+              [40, "P", 4],
+              [0, "F", 0],
+            ],
+          },
+        });
+      }
       if (url.pathname.endsWith("/setup")) {
         if (route.request().method() === "PATCH") profile = route.request().postDataJSON().change;
         return reply({
@@ -153,6 +201,44 @@ try {
       assert.equal(await p.getByRole("columnheader", { name: "Code" }).count(), 0);
       await p.setViewportSize({ width: 360, height: 800 });
       assert(await p.evaluate(() => globalThis.document.documentElement.scrollWidth <= 361));
+    }
+    if (role === "super_admin") {
+      await p.goto(host + "/settings");
+      await p.getByLabel("Institution name").fill("North Institute");
+      await p.getByText("Save institution", { exact: true }).click();
+      await p.getByText("Institution updated", { exact: true }).first().waitFor();
+      await p.getByRole("button", { name: "Academic rules" }).click();
+      await p.getByLabel("Internal marks").fill("45");
+      assert.equal(await p.getByLabel("External marks").inputValue(), "55");
+      await p.setViewportSize({ width: 360, height: 800 });
+      assert(
+        await p.evaluate(() => globalThis.document.documentElement.scrollWidth <= 361),
+        "settings overflow",
+      );
+      const published = p.waitForRequest((r) => r.url().endsWith("/settings/rules"));
+      await p.getByRole("button", { name: "Publish version 1" }).click();
+      assert.equal((await published).postDataJSON().rules.external, 55);
+      await p.getByRole("button", { name: "Publish version 2" }).waitFor();
+      await p.getByRole("button", { name: "Single sign-on" }).click();
+      await p.getByText(/Google Workspace.*Disabled/).waitFor();
+      guest = true;
+      await p.goto(host + "/login");
+      await p.getByText("North Institute", { exact: true }).waitFor();
+      await p.getByLabel("Show password").click();
+      await p.getByLabel("Hide password").click();
+      await p.getByText("Help and support").click();
+      await p.getByText("office@example.test").waitFor();
+      for (const width of [320, 390, 768, 1440]) {
+        await p.setViewportSize({ width, height: 810 });
+        assert(
+          await p.evaluate(
+            () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1,
+          ),
+          "login overflow",
+        );
+      }
+      await p.getByText("Forgot password?").click();
+      await p.getByText("Recover access").waitFor();
     }
     assert.deepEqual(errors, []);
     console.log(role, "passed");

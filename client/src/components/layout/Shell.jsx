@@ -1,3 +1,4 @@
+import { useBrand } from "../../hooks/branding";
 import { Sections, Theme } from "./Preferences";
 import { Welcome } from "../../pages/HomePanels";
 import Briefing from "./Briefing";
@@ -41,6 +42,7 @@ const links = [
   ["/settings", "System settings", Settings, "settings"],
 ];
 export default function Shell() {
+  const brand = useBrand();
   const { user, can, signOut, announce } = useAuth();
   const [collapsed, toggle] = useState(false);
   const [mobile, drawer] = useState(false);
@@ -122,13 +124,10 @@ export default function Shell() {
           <NavLink to="/" aria-label="Sidex OS home">
             <Brand />
           </NavLink>
-          {import.meta.env.VITE_INSTITUTION_NAME && (
+          {brand.name && (
             <span className="hidden xl:flex items-center gap-2 max-w-40 text-sm">
-              {/^\/[a-zA-Z0-9_./-]+$/.test(import.meta.env.VITE_INSTITUTION_LOGO || "") &&
-                !import.meta.env.VITE_INSTITUTION_LOGO.startsWith("//") && (
-                  <img alt="" className="size-7" src={import.meta.env.VITE_INSTITUTION_LOGO} />
-                )}
-              <span className="truncate">{import.meta.env.VITE_INSTITUTION_NAME}</span>
+              {brand.logo && <img alt="" className="size-7 object-contain" src={brand.logo} />}
+              <span className="truncate">{brand.name}</span>
             </span>
           )}
           <button

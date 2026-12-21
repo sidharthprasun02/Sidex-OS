@@ -1,3 +1,4 @@
+import { useBrand } from "../../hooks/branding";
 import { useState, useEffect } from "react";
 import { ArrowUpRight, GraduationCap, ScanLine } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
@@ -50,6 +51,7 @@ const modes = {
 export default function AccountForm({ mode }) {
   const [title, hint, cta, schema] = modes[mode];
   const { user, announce, signOut } = useAuth();
+  const brand = useBrand();
   const navigate = useNavigate();
   const [token] = useState(() => window.location.hash.slice(1));
   const [notice, setNotice] = useState("");
@@ -111,7 +113,16 @@ export default function AccountForm({ mode }) {
       <div className="account-stack">
         <Card className="account">
           <Brand />
-          <p>One operating system for your entire campus.</p>
+          {brand.name && (
+            <div className="identity33">
+              {brand.logo && <img alt="" src={brand.logo} />}
+              <div>
+                <strong>{brand.name}</strong>
+                {brand.campus && <p>{brand.campus}</p>}
+              </div>
+            </div>
+          )}
+          {!brand.name && <p>One operating system for your entire campus.</p>}
           <h1>{title}</h1>
           <p>
             {change && user?.mustChangePassword
@@ -153,7 +164,24 @@ export default function AccountForm({ mode }) {
               </Link>
             )}
           </footer>
-          <p className="text-center text-sm mt-4">Built by Antimatra Lab.</p>
+          {login && (
+            <details className="help33">
+              <summary>Help and support</summary>
+              <p>
+                Use your institution-issued email. For access issues, contact the college office.
+              </p>
+              {brand.email && <a href={"mailto:" + brand.email}>{brand.email}</a>}
+              {brand.contact && <p>{brand.contact}</p>}
+              {brand.address && <p>{brand.address}</p>}
+              {brand.website && (
+                <a href={brand.website} target="_blank" rel="noreferrer">
+                  Institution website
+                </a>
+              )}
+              {brand.affiliation && <p>{brand.affiliation}</p>}
+            </details>
+          )}
+          <p className="text-center text-sm mt-4">Powered by Antimatra Lab</p>
         </Card>
         {login && (
           <div className="guest-links">

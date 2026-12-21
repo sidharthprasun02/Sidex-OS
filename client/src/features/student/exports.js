@@ -64,21 +64,20 @@ export async function marksheet({ name, enrollment: e, issued, policy }, program
     rule(394);
     const xs = [70, 566, 711, 842, 949, 1060];
     const widths = [465, 125, 110, 90, 95, 108];
-    [
-      "Course",
-      "Credits",
-      "Int / " + policy.internal,
-      "Ext / " + policy.external,
-      "Total",
-      "Grade",
-    ].forEach((v, j) => label(v, 445, xs[j], widths[j]));
+    ["Course", "Credits", "Internal", "External", "Total", "Grade"].forEach((v, j) =>
+      label(v, 445, xs[j], widths[j]),
+    );
     rows.slice(i, i + perPage).forEach((r, index) => {
       const y = 505 + index * 82;
       label(r.code, y, 70, 465);
       line(r.name, y + 31, 25, 70, 465);
-      [r.credits, r.internal, r.external, r.total, r.letter].forEach((v, j) =>
-        line(v, y + 16, 26, xs[j + 1], widths[j + 1]),
-      );
+      [
+        r.credits,
+        r.internal == null ? "—" : r.internal + "/" + (r.scale?.internal ?? policy.internal),
+        r.external == null ? "—" : r.external + "/" + (r.scale?.external ?? policy.external),
+        r.total,
+        r.letter,
+      ].forEach((v, j) => line(v, y + 16, 26, xs[j + 1], widths[j + 1]));
       rule(y + 47);
     });
     line(

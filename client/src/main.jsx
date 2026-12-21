@@ -1,3 +1,4 @@
+import { refreshBrand } from "./hooks/branding";
 import { createRoot } from "react-dom/client";
 import { setup } from "./mobile";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
@@ -31,6 +32,7 @@ import Administration from "./features/academics/Administration";
 import Performance from "./features/academics/Performance";
 // The portal uses short, static routes. Bound incoming paths before mounting Router v6.
 setup();
+refreshBrand();
 if (location.pathname === "/desk" && /^#[\w-]{32}$/.test(location.hash)) {
   sessionStorage.setItem("deskScan", location.hash.slice(1));
   history.replaceState(null, "", "/desk");

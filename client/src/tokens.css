@@ -204,3 +204,78 @@
 .profile-menu :is(a, button):hover {
   background: var(--soft);
 }
+
+.identity33 {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  margin: 10px 0;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.identity33 img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+.identity33 strong {
+  font-size: 1.1rem;
+  letter-spacing: -0.025em;
+}
+.help33 {
+  margin-top: 16px;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.help33 summary {
+  color: var(--link);
+  cursor: pointer;
+}
+.config33 {
+  display: grid;
+  gap: 14px;
+  margin: 20px 0;
+  min-width: 0;
+}
+.config33 input:not([type="checkbox"]),
+.config33 textarea,
+.config33 select {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 8px;
+  min-height: 42px;
+}
+.config33 label {
+  min-width: 0;
+}
+.config33 input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.config33 a,
+.config33 summary {
+  color: var(--link);
+  cursor: pointer;
+}
+.config33 .primary {
+  justify-self: start;
+}
+body .primary,
+.workspace .welcome35 a:first-child {
+  background: var(--institution, var(--accent));
+  color: var(--institution-ink, white);
+}
+body .primary:hover,
+.workspace .welcome35 a:first-child:hover {
+  background: var(--institution-hover, var(--hover));
+  color: var(--institution-hover-ink, white);
+}
+.workspace .welcome35 a:first-child svg {
+  color: inherit;
+}

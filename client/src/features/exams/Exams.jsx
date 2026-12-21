@@ -80,7 +80,10 @@ export default function Exams() {
   const columns = {
     Exam: (r) => (
       <>
-        <strong>{r.title}</strong>
+        <strong>
+          {r.examType && r.examType + " · "}
+          {r.title}
+        </strong>
         <p>
           {r.code} · {r.name}
         </p>
@@ -135,8 +138,8 @@ export default function Exams() {
         <p>{r.rollNumber}</p>
       </>
     ),
-    "Internal / 30": (r) => r.internal ?? "—",
-    "External / 70": (r) => r.external ?? "—",
+    ["Internal / " + (e?.scale?.internal ?? 30)]: (r) => r.internal ?? "—",
+    ["External / " + (e?.scale?.external ?? 70)]: (r) => r.external ?? "—",
     Grade: (r) => (
       <>
         {r.total ?? "—"} · {r.letter}

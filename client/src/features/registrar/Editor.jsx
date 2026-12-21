@@ -1,3 +1,4 @@
+import { useAcademicOptions } from "../../hooks/branding";
 import { createPortal } from "react-dom";
 import { CircleHelp } from "lucide-react";
 import { Modal } from "../../components/ui";
@@ -241,6 +242,7 @@ export default function Editor({ resource, row, onSaved, setBusy, preset = {} })
     register,
     control,
     watch,
+    getFieldState,
     setValue,
     setError,
     handleSubmit,
@@ -252,6 +254,10 @@ export default function Editor({ resource, row, onSaved, setBusy, preset = {} })
       ...Object.fromEntries(Object.entries(preset).filter(([, v]) => v)),
     },
   });
+  const opts = useAcademicOptions(resource === "programs" && !row);
+  useEffect(() => {
+    if (opts && !getFieldState("semesters").isDirty) setValue("semesters", opts.semesters);
+  }, [opts, getFieldState, setValue]);
   const role = watch("role");
   const [department, selectDepartment] = useState(row?.department?._id);
   const input = (key, label, type = "text") => (

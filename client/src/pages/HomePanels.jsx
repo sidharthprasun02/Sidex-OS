@@ -1,3 +1,4 @@
+import { useBrand } from "../hooks/branding";
 import AcademicScope from "./AcademicScope";
 import { useAuth } from "../hooks/useAuth";
 import { read, save } from "../components/layout/Preferences";
@@ -11,6 +12,7 @@ import { Card } from "../components/ui";
 import "./home.css";
 
 export function Welcome({ user, links }) {
+  const brand = useBrand();
   const role = user.role;
   const labels = {
     student: { desk: "ID & check-in", documents: "ID & marksheets" },
@@ -22,16 +24,14 @@ export function Welcome({ user, links }) {
   };
   return (
     <section className="welcome35">
-      {import.meta.env.VITE_INSTITUTION_NAME && (
-        <p className="xl:hidden">{import.meta.env.VITE_INSTITUTION_NAME}</p>
-      )}
+      {brand.name && <p className="xl:hidden">{brand.name}</p>}
       <div className="cap35">
         {roles[role][0]} ·{" "}
         {new Date().toLocaleDateString("en-IN", {
           weekday: "long",
           day: "numeric",
           month: "long",
-          timeZone: "Asia/Kolkata",
+          timeZone: brand.timeZone || "Asia/Kolkata",
         })}
       </div>
       <div className="title35">
@@ -276,6 +276,7 @@ export function Schedule({ day, faculty = false }) {
 }
 
 export function Activity() {
+  const brand = useBrand();
   const list = useList("/audit", { sort: "createdAt", order: "desc", size: 4 });
   return (
     <Card>
@@ -298,13 +299,13 @@ export function Activity() {
             </div>
             <small>
               {new Date(row.createdAt).toLocaleString("en-IN", {
-                timeZone: "Asia/Kolkata",
+                timeZone: brand.timeZone || "Asia/Kolkata",
+                timeZoneName: "short",
                 day: "numeric",
                 month: "short",
                 hour: "numeric",
                 minute: "2-digit",
               })}{" "}
-              IST
             </small>
           </div>
         ))
