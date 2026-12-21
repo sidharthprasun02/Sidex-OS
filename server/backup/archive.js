@@ -13,7 +13,14 @@ const headerLength = magic.length + 12;
 const tagLength = 16;
 const limit = 640 * 1024 * 1024;
 const allowed = (name) =>
-  /^erp_[a-z_]+$/.test(name) && !["erp_sessions", "erp_registry_lock"].includes(name);
+  (/^erp_[a-z_]+$/.test(name) && !["erp_sessions", "erp_registry_lock"].includes(name)) ||
+  [
+    "portalsetups",
+    "academicruleversions",
+    "lessons",
+    "lessonattempts",
+    "campus_push_devices",
+  ].includes(name);
 function check(condition, message = "Invalid backup") {
   if (!condition) throw new Error(message);
 }
@@ -189,13 +196,13 @@ export async function checkLatest(folder, key, maxHours = 36, now = Date.now()) 
 }
 
 // Read back each batch with BSON types preserved. Compare by ID, independent of cursor order.
-export async function verifyBatch(collection, records) {
+export async function verifyBatch(collection, records, projection) {
   const expected = new Map(
     records.map((r) => [BSON.serialize({ _id: r._id }).toString("hex"), BSON.serialize(r)]),
   );
   for await (const r of collection.find(
     { _id: { $in: records.map((r) => r._id) } },
-    { promoteValues: false },
+    { promoteValues: false, projection },
   )) {
     const id = BSON.serialize({ _id: r._id }).toString("hex");
     check(expected.get(id)?.equals(BSON.serialize(r)), "Restored content mismatch.");
@@ -206,6 +213,13 @@ export async function verifyBatch(collection, records) {
 
 export async function restoreBackup(db, file, key) {
   check(/^erp_restore_[a-z0-9_]{1,45}$/.test(db.databaseName), "Use a new erp_restore_ database.");
+  return restoreEmpty(db, file, key);
+}
+export async function restoreInstitution(db, file, key) {
+  check(/^sidex_[a-f0-9]{24}$/.test(db.databaseName));
+  return restoreEmpty(db, file, key);
+}
+async function restoreEmpty(db, file, key) {
   const frames = await load(file, key);
   const result = await validate(frames);
   check(
@@ -239,4 +253,48 @@ export async function restoreBackup(db, file, key) {
     check((await db.collection(collection).countDocuments()) === count, "Restored count mismatch.");
   }
   return result;
+}
+
+export async function verifySource(db, file, key) {
+  const frames = await load(file, key);
+  const { counts, created } = await validate(frames);
+  check(
+    Date.now() - created.getTime() < 86400000 && created.getTime() <= Date.now() + 300000,
+    "Use a fresh backup.",
+  );
+  const names = (
+    await db.listCollections({ type: "collection" }, { nameOnly: true }).toArray()
+  ).map((r) => r.name);
+  for (const name of names) {
+    if (
+      ["erp_sessions", "erp_registry_lock", "campus_scan_tickets"].includes(name) ||
+      name.startsWith("system.")
+    )
+      continue;
+    check(allowed(name) && Object.hasOwn(counts, name), "Backup coverage mismatch.");
+  }
+  for (const [name, count] of Object.entries(counts))
+    check(
+      names.includes(name) && (await db.collection(name).countDocuments()) === count,
+      "Source count mismatch.",
+    );
+  let name,
+    batch = [];
+  async function flush() {
+    if (batch.length)
+      await verifyBatch(
+        db.collection(name),
+        batch,
+        name === "erp_users" ? { resetHash: 0, resetExpires: 0, resetRequestedAt: 0 } : undefined,
+      );
+    batch = [];
+  }
+  for await (const item of frames()) {
+    if (item.type !== "row") continue;
+    if (item.name !== name || batch.length >= 100) await flush();
+    name = item.name;
+    batch.push(item.document);
+  }
+  await flush();
+  return counts;
 }
