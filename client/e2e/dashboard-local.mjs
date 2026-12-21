@@ -30,6 +30,29 @@ try {
           ? {
               role,
               metrics: Object.fromEntries((focus[role] || []).map((k) => [k, 0])),
+              daily: {
+                events: [],
+                ...(["admin", "super_admin", "hod"].includes(role)
+                  ? {
+                      sessions: [
+                        { _id: "s", name: "2026", start: "2026-01-01", end: "2026-12-31" },
+                      ],
+                      leavePending: 1,
+                    }
+                  : {}),
+                ...(["faculty", "hod"].includes(role)
+                  ? {
+                      week: { completed: 1, total: 3, uncovered: 1, cover: 1 },
+                      subjects: [],
+                      leave: [],
+                      partialMarks: 2,
+                      shortage: 1,
+                    }
+                  : {}),
+              },
+              cohorts: role.includes("admin")
+                ? [{ session: "2026", batch: 2026, count: 12 }]
+                : undefined,
               charts: [],
               deadlines: [],
             }
@@ -39,6 +62,20 @@ try {
     await p.goto(host);
     await p.locator(".welcome35").waitFor();
     if (role !== "parent") await p.locator(".metrics35").first().waitFor();
+    if (["admin", "super_admin", "hod"].includes(role)) {
+      const requested = p.waitForRequest((r) => r.url().includes("comparison?session=2026"));
+      await p.locator("select[aria-label='Academic session']:visible").first().selectOption("2026");
+      await requested;
+      await p.getByText("No attendance recorded for these filters.").waitFor();
+    }
+    if (role !== "parent") {
+      await p.getByText("Customise overview").click();
+      const box = p.locator(".more35 input:checked").first();
+      await box.focus();
+      await p.keyboard.press("Space");
+      await p.getByText("Restore defaults").click();
+      await p.getByText("Customise overview").click();
+    }
     await p.locator(".profile-menu summary").click();
     await p.locator(".profile-menu a").first().waitFor();
     await p.keyboard.press("Escape");

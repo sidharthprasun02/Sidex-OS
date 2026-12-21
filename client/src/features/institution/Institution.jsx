@@ -1,3 +1,4 @@
+import { useLocation } from "react-router-dom";
 import { useState } from "react";
 import { useAuth } from "../../hooks/useAuth";
 import { Card, Button, Badge, Modal } from "../../components/ui";
@@ -15,7 +16,8 @@ import "./institution.css";
 export default function Institution() {
   const { can } = useAuth();
   const tabs = Object.keys(labels).filter((key) => can(key, "institution"));
-  const [view, set] = useState(tabs[0]);
+  const { state } = useLocation();
+  const [view, set] = useState(tabs.includes(state?.view) ? state.view : tabs[0]);
   return (
     <div className="academic-desk institution">
       <h1>Institution</h1>

@@ -1,4 +1,4 @@
-import { enrollmentCount } from "./home";
+import AcademicScope from "./AcademicScope";
 import { useAuth } from "../hooks/useAuth";
 import { read, save } from "../components/layout/Preferences";
 import { useList } from "../features/teaching/data";
@@ -22,6 +22,9 @@ export function Welcome({ user, links }) {
   };
   return (
     <section className="welcome35">
+      {import.meta.env.VITE_INSTITUTION_NAME && (
+        <p className="xl:hidden">{import.meta.env.VITE_INSTITUTION_NAME}</p>
+      )}
       <div className="cap35">
         {roles[role][0]} ·{" "}
         {new Date().toLocaleDateString("en-IN", {
@@ -63,7 +66,17 @@ export function Welcome({ user, links }) {
   );
 }
 
+const drilldowns = {
+  "Active faculty": { role: "faculty", active: "true" },
+  "Active students": { role: "student", active: "true" },
+  "Registered students": { role: "student" },
+  "Transfer requests": { filter: "Transfers" },
+  "Scholarship requests": { filter: "Scholarships" },
+};
 const destinations = {
+  "Courses without register today": "attendance",
+  "Active students": "users",
+  "Registered students": "users",
   Attendance: "attendance",
   CGPA: "marks",
   "Upcoming exams": "exams",
@@ -117,10 +130,18 @@ export function Summary({ data, can }) {
       <>
         <span>{k}</span>
         <strong>{value}</strong>
+        {value === "—" && <small>No records yet</small>}
+        {data.trends?.[k] && <small>{data.trends[k]}</small>}
       </>
     );
+    if (k === "Pending approvals")
+      return (
+        <a href="#reviews" key={k}>
+          {metric}
+        </a>
+      );
     return path && can("read", path) && k !== "Unexpired sessions" ? (
-      <Link key={k} to={"/" + path}>
+      <Link key={k} to={"/" + path} state={drilldowns[k]}>
         {metric}
       </Link>
     ) : (
@@ -130,7 +151,7 @@ export function Summary({ data, can }) {
   return (
     <>
       <div className="metrics35">{main.map(tile)}</div>
-      {data.cohorts && <EnrollmentView rows={data.cohorts} />}
+      {data.daily?.sessions && <AcademicScope rows={data.cohorts} sessions={data.daily.sessions} />}
       <details className="more35">
         <summary>Customise overview</summary>
         <Card>
@@ -159,6 +180,14 @@ export function Summary({ data, can }) {
         <details className="more35">
           <summary>System health · Sign-in activity</summary>
           <div className="metrics35">{health.map(tile)}</div>
+          {data.daily?.health && (
+            <Card>
+              <p>Database · {data.daily.health.database ? "Connected" : "Unavailable"}</p>
+              <p>Email alerts · {data.daily.health.mail ? "Configured" : "Disabled"}</p>
+              <p>Last verified backup · {data.daily.health.backup || "Unknown"}</p>
+              <p>Accounts requesting recovery in 24 hours · {data.daily.recovery}</p>
+            </Card>
+          )}
         </details>
       )}
       {rest.length > 0 && (
@@ -200,7 +229,7 @@ export function Schedule({ day, faculty = false }) {
               <strong>
                 {s.course.code} · {s.course.name}
               </strong>
-              <p>{s.room}</p>
+              <p>{[s.room, s.course.faculty?.name].filter(Boolean).join(" · ")}</p>
             </div>
             {faculty && s === next && (
               <form
@@ -283,50 +312,5 @@ export function Activity() {
         <p>No activity recorded yet.</p>
       )}
     </Card>
-  );
-}
-
-function EnrollmentView({ rows }) {
-  const [filters, set] = useState({});
-  const fields = {
-    session: "Academic session",
-    batch: "Batch",
-    department: "Department",
-    program: "Program",
-    semester: "Semester",
-  };
-  return (
-    <details className="more35">
-      <summary>Enrollment breakdown</summary>
-      <Card>
-        <h2 aria-live="polite">{enrollmentCount(rows, filters)} enrolled students</h2>
-        <p>
-          Filters apply to current enrollment records only. Other figures remain institution-wide.
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 mt-4">
-          {Object.entries(fields).map(([key, label]) => (
-            <label className="field" key={key}>
-              {label}
-              <select
-                value={filters[key] || ""}
-                onChange={(e) => set({ ...filters, [key]: e.target.value })}
-              >
-                <option value="">All</option>
-                {[...new Set(rows.map((r) => r[key]))]
-                  .sort((a, b) => String(a).localeCompare(String(b), "en", { numeric: true }))
-                  .map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          ))}
-        </div>
-        <button type="button" onClick={() => set({})} className="underline my-3">
-          Reset filters
-        </button>
-      </Card>
-    </details>
   );
 }

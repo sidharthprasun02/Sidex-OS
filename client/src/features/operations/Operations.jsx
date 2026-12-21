@@ -1,3 +1,4 @@
+import { useLocation } from "react-router-dom";
 import Learning, { Attachment } from "./Learning";
 import { useState } from "react";
 import { Card, Button, Badge, Modal } from "../../components/ui";
@@ -75,7 +76,13 @@ function audience(r) {
 export default function Operations({ kind, task, onBack, refresh }) {
   const [editor, set] = useState(null);
   const { user, can } = useAuth();
+  const { state } = useLocation();
   const list = useList("/" + kind, {
+    ...(kind === "fees" &&
+    can("review", "fees") &&
+    ["Transfers", "Scholarships", "Reversals"].includes(state?.filter)
+      ? { filter: state.filter }
+      : {}),
     sort: "createdAt",
     order: "desc",
     ...(task ? { assignment: task._id } : {}),
@@ -183,7 +190,10 @@ export default function Operations({ kind, task, onBack, refresh }) {
           {r.important && <Badge>Important</Badge>}
           <strong>{r.title}</strong>
           {r.expires && <small>Through {r.expires} IST</small>}
-          <div className="op-body">{r.body}</div>
+          <div className="op-body">
+            {r.meetingDate && <p>Parent meeting · {r.meetingDate}</p>}
+            {r.body}
+          </div>
         </>
       ),
       Audience: audience,

@@ -35,6 +35,7 @@ const schemas = {
     title,
     body,
     role: z.string().optional(),
+    meetingDate: z.string().optional(),
     batch: z.union([z.literal(""), z.coerce.number().int().min(1900).max(2200)]).optional(),
     department: z.string().optional(),
   },
@@ -137,6 +138,7 @@ export default function Form({ mode, path, row, task, done }) {
   async function save(fields) {
     setError("");
     const data = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== ""));
+    if (data.role !== "parent" || audience !== "general") delete data.meetingDate;
     if (mode === "fees") data.amount = data.lines.reduce((sum, l) => sum + l.amount, 0);
     if (mode === "assignments" || (mode === "notices" && audience === "course"))
       data.course = course;
@@ -209,6 +211,12 @@ export default function Form({ mode, path, row, task, done }) {
                 ...Object.entries(roles).map(([value, [label]]) => ({ value, label })),
               ]}
             />
+            {watch("role") === "parent" &&
+              input("meetingDate", "Parent meeting date (optional, IST)", {
+                type: "date",
+                min: today(),
+                required: false,
+              })}
             {input("batch", "Student batch (optional)", {
               type: "number",
               min: 1900,

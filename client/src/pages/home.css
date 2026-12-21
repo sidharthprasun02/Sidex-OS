@@ -1,3 +1,22 @@
+#reviews {
+  scroll-margin-top: 6rem;
+  margin-block: 1rem;
+}
+#reviews a:focus-visible,
+#reviews a:hover {
+  text-decoration: underline;
+}
+.metrics35 a:focus-visible {
+  outline-offset: -3px;
+}
+.home35 > .card {
+  margin-top: 1rem;
+}
+@media (min-width: 1050px) {
+  .home35 .metrics35:has(> :nth-child(6)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .welcome35,
 .home35 {
   max-width: 1240px;

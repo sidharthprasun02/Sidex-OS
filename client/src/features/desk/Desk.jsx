@@ -1,3 +1,4 @@
+import { useLocation } from "react-router-dom";
 import { useState, useEffect } from "react";
 import { Identity, Code } from "./Code";
 import { Link } from "react-router-dom";
@@ -17,7 +18,16 @@ export default function Desk() {
   const allow = (a) => can(a, "desk");
   const student = allow("card");
   const [link, setLink] = useState(() => sessionStorage.getItem("deskScan") || "");
-  const [tab, select] = useState(link ? "scan" : student || allow("review") ? "leave" : "load");
+  const { state } = useLocation();
+  const [tab, select] = useState(
+    link
+      ? "scan"
+      : state?.view === "lectures" && allow("report")
+        ? "lectures"
+        : student || allow("review")
+          ? "leave"
+          : "load",
+  );
   const tabs = {
     ...(student || allow("review") ? { leave: "Leave" } : {}),
     ...(allow("report") ? { load: "Workload", lectures: "Lectures" } : {}),

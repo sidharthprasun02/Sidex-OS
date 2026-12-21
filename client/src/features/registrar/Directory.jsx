@@ -1,3 +1,4 @@
+import { useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import { Plus, ArrowUp, ArrowDown, Search, ChevronLeft, ChevronRight } from "lucide-react";
 import { api, message } from "../../api/http";
@@ -72,7 +73,12 @@ export default function Directory({ resource }) {
   const meta = registry[resource],
     people = resource === "users";
   const initial = { page: 1, size: 10, q: "", sort: meta.sort[0], order: "asc" };
-  const [params, setParams] = useState(initial);
+  const { state } = useLocation();
+  const [params, setParams] = useState(() =>
+    people && ["faculty", "student"].includes(state?.role)
+      ? { ...initial, role: state.role, ...(state.active === "true" ? { active: "true" } : {}) }
+      : initial,
+  );
   const [year, setYear] = useState("");
   const [response, setResponse] = useState(null);
   const [error, setError] = useState("");

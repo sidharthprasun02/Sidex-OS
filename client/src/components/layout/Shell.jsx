@@ -122,6 +122,15 @@ export default function Shell() {
           <NavLink to="/" aria-label="Sidex OS home">
             <Brand />
           </NavLink>
+          {import.meta.env.VITE_INSTITUTION_NAME && (
+            <span className="hidden xl:flex items-center gap-2 max-w-40 text-sm">
+              {/^\/[a-zA-Z0-9_./-]+$/.test(import.meta.env.VITE_INSTITUTION_LOGO || "") &&
+                !import.meta.env.VITE_INSTITUTION_LOGO.startsWith("//") && (
+                  <img alt="" className="size-7" src={import.meta.env.VITE_INSTITUTION_LOGO} />
+                )}
+              <span className="truncate">{import.meta.env.VITE_INSTITUTION_NAME}</span>
+            </span>
+          )}
           <button
             className="find-trigger"
             aria-label="Find a page"
@@ -137,6 +146,7 @@ export default function Shell() {
               <Bell size={19} />
             </NavLink>
           )}
+          <span id="session-slot" className="hidden xl:block" />
           <Theme />
           <span className="role-label hidden md:inline text-sm">{roles[user.role][0]}</span>
           <details

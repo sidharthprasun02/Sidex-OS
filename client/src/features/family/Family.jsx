@@ -60,6 +60,19 @@ function Summary({ data }) {
   return (
     <div className="student-home">
       <h2>{data.name}</h2>
+      {data.meetings?.length > 0 && (
+        <Card>
+          <h2>Upcoming parent meetings</h2>
+          {data.meetings.map((m) => (
+            <div key={m._id}>
+              <strong>
+                {m.meetingDate} · {m.title}
+              </strong>
+              <p>{m.body}</p>
+            </div>
+          ))}
+        </Card>
+      )}
       <p>
         {e
           ? [e.program.name, "Semester " + e.semester, "Section " + e.section, e.rollNumber].join(

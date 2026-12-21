@@ -1,3 +1,4 @@
+import WorkQueues from "./WorkQueues";
 import { Summary, Schedule, Activity } from "./HomePanels";
 import Briefing from "../components/layout/Briefing";
 import { useState, useEffect } from "react";
@@ -50,6 +51,7 @@ export function Dashboard() {
       {(data) => (
         <div className="home35">
           <Summary data={data} can={can} />
+          <WorkQueues data={data} />
           <div className="pair35">
             {data.day && <Schedule day={data.day} faculty={user.role === "faculty"} />}
             {can("read", "audit") && <Activity />}

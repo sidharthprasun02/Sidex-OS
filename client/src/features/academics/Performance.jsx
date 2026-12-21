@@ -2,7 +2,7 @@ import { StudyPlan, ReviewPanel } from "./StudyPlan";
 import { signals } from "./planning";
 import { useState } from "react";
 import { Analytics, Estimate, Exports } from "./Analytics";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Badge, Card } from "../../components/ui";
 import { CoursePicker, Tools, Records, percent } from "../teaching/Controls";
 import { useList } from "../teaching/data";
@@ -79,9 +79,18 @@ export default function Performance() {
   );
 }
 function Roster({ course, personal }) {
+  const { state } = useLocation();
   const list = useList(
     personal ? "/insights" : "/performance",
-    personal ? { course } : { course, sort: "rollNumber" },
+    personal
+      ? { course }
+      : {
+          course,
+          sort: "rollNumber",
+          ...(["Low attendance", "Pending marks"].includes(state?.filter)
+            ? { filter: state.filter }
+            : {}),
+        },
   );
   const stats = list.data?.stats;
   if (personal) {
