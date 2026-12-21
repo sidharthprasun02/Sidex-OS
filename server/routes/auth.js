@@ -1,3 +1,4 @@
+import { setup } from "./setup.js";
 import { daily, comparison } from "../services/dashboard.js";
 import { Router } from "express";
 import { Session } from "../models/Session.js";
@@ -97,6 +98,7 @@ export function routes(config) {
     });
     ok(res, { revoked: result.deletedCount });
   });
+  setup(router);
   router.use("/inbox", inbox);
   router.use("/institution", institution);
   router.use("/registry", registry(config));

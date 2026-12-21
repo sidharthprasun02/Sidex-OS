@@ -1414,3 +1414,38 @@ test("office can revoke student access but cannot target super admins", async ()
   await revoke(users.student2).expect(200);
   await call("student2", "get", "profile").expect(401);
 });
+
+test("setup derives existing records, protects updates and requires review", async () => {
+  await call("student", "get", "setup").expect(403);
+  await call("hod", "patch", "setup", {}).expect(403);
+  const state = await get("admin", "setup");
+  expect(state.done).toMatchObject({
+    courses: true,
+    students: true,
+    departments: true,
+    profile: false,
+  });
+  const save = (revision, change) => call("admin", "patch", "setup", { revision, change });
+  await save(0, { action: "launch" }).expect(409);
+  await save(0, { action: "skip", step: "programs", skip: true }).expect(400);
+  const profile = { action: "profile", name: "Sample college", code: "SC" };
+  await save(0, profile).expect(200);
+  await save(0, profile).expect(409);
+  const lines = [{ label: "Tuition", amount: 10000 }];
+  await save(1, { action: "fees", lines: [] }).expect(400);
+  await save(1, { action: "fees", lines }).expect(200);
+  expect(await get("accountant", "setup/fees")).toEqual(lines);
+  await call("student", "get", "setup/fees").expect(403);
+  const Term = mongoose.model("AcademicTerm");
+  if (!(await Term.exists({})))
+    await Term.create({ name: "Setup term", start: "2027-01-01", end: "2027-06-01" });
+  let current = await get("super_admin", "setup");
+  for (const step of ["timetable", "fees"])
+    if (!current.done[step])
+      current = (await save(current.revision, { action: "skip", step, skip: true }).expect(200))
+        .body.data;
+  await save(current.revision, { action: "review" }).expect(200);
+  await save(current.revision + 1, { action: "launch" }).expect(200);
+  expect((await get("admin", "setup")).done.launch).toBe(true);
+  await save(current.revision + 2, { action: "launch" }).expect(409);
+});
