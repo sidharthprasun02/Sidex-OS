@@ -41,7 +41,11 @@ export async function studentDay(user, ids) {
     Slot.find({ course, day: new Date(date).getUTCDay() || 7 })
       .select("course start end room")
       .sort({ start: 1 })
-      .populate("course", "name code")
+      .populate({
+        path: "course",
+        select: "name code faculty",
+        populate: { path: "faculty", select: "name" },
+      })
       .lean(),
     Course.find({ _id: course }).select("name code").sort({ code: 1 }).lean(),
     summaries({ student, course }, "course"),

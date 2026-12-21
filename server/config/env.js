@@ -17,6 +17,7 @@ export function config(env = process.env) {
       );
     });
   const schema = z.object({
+    BACKUP_VERIFIED_AT: z.iso.datetime().optional(),
     MAIL_TEST_TO: z.email().optional(),
     MAIL_SECRET: z.string().trim().min(48).optional(),
     MAIL_RELAY_URL: z

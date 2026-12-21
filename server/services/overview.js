@@ -19,7 +19,9 @@ export async function overview(user) {
   const allowed = (resource) => can(user.role, resource, "read");
   const student = user.role === "student";
   const counters = {};
-  const now = today();
+  const now = today(),
+    yesterday = new Date(Date.parse(now) - 86400000).toISOString().slice(0, 10),
+    trends = {};
   if (student)
     counters["Upcoming exams"] = Exam.countDocuments({
       "candidates.student": user._id,
@@ -54,11 +56,21 @@ export async function overview(user) {
     ]).then(([row]) => row?.total ?? 0);
     counters["Programs"] = Program.countDocuments();
     counters["Attendance today"] = Attendance.aggregate([
-      { $match: { date: now, status: { $in: ["Present", "Absent"] } } },
+      { $match: { date: { $in: [now, yesterday] }, status: { $in: ["Present", "Absent"] } } },
       {
-        $group: { _id: null, rate: { $avg: { $cond: [{ $eq: ["$status", "Present"] }, 100, 0] } } },
+        $group: {
+          _id: "$date",
+          rate: { $avg: { $cond: [{ $eq: ["$status", "Present"] }, 100, 0] } },
+        },
       },
-    ]).then(([row]) => (row ? Math.round(row.rate) + "%" : "—"));
+    ]).then((rows) => {
+      const rate = (d) => rows.find((r) => r._id === d)?.rate,
+        a = rate(now),
+        b = rate(yesterday);
+      if (a != null && b != null)
+        trends["Attendance today"] = (a >= b ? "+" : "") + (a - b).toFixed(1) + " pp vs yesterday";
+      return a == null ? "—" : Math.round(a) + "%";
+    });
   }
   if (allowed("settings"))
     counters["Unexpired sessions"] = Session.countDocuments({ expiresAt: { $gt: new Date() } });
@@ -89,7 +101,8 @@ export async function overview(user) {
       due: { $lt: now },
     });
   }
-  let deadlines = [],
+  let results = [],
+    deadlines = [],
     day;
   if (allowed("administration")) {
     counters.Enrollments = Enrollment.countDocuments();
@@ -98,6 +111,20 @@ export async function overview(user) {
       active: true,
       mustChangePassword: true,
     });
+  }
+  if (allowed("administration")) {
+    const since = new Date(Date.now() - 30 * 86400000);
+    await Promise.all(
+      [
+        ["Active faculty", User, { role: "faculty", active: true }],
+        ["Enrollments", Enrollment, {}],
+        ["Programs", Program, {}],
+      ].map(async ([key, Model, where]) => {
+        if (key === "Programs" && !allowed("settings")) return;
+        const added = await Model.countDocuments({ ...where, createdAt: { $gte: since } });
+        trends[key] = added + " added in 30 days";
+      }),
+    );
   }
   const [currentTerm, ...counts] = await Promise.all([
     allowed("administration")
@@ -120,6 +147,12 @@ export async function overview(user) {
         .lean();
       day = { date: now, classes: slots.filter((s) => s.day === (new Date(now).getUTCDay() || 7)) };
       metrics["Weekly periods"] = slots.length;
+      const scheduled = [...new Set(day.classes.map((s) => String(s.course._id)))];
+      const recorded = await Attendance.distinct("course", {
+        course: { $in: scheduled },
+        date: now,
+      });
+      metrics["Courses without register today"] = scheduled.length - recorded.length;
     }
     if (allowed("performance")) {
       deadlines = await Assignment.find({ course: { $in: ids }, due: { $gte: today() } })
@@ -154,11 +187,15 @@ export async function overview(user) {
         : "—";
       const report = await transcript(user, "marks", {
         page: 1,
-        size: 1,
+        size: 10000,
         q: "",
         sort: "code",
         order: "asc",
       });
+      results = report.items
+        .filter((r) => r.total !== null)
+        .sort((a, b) => b.semester - a.semester)
+        .slice(0, 4);
       metrics.CGPA =
         report.totals.find((row) => row.program === day.enrollment?.program?.code)?.gpa ?? "—";
       metrics["Due work"] = day.due;
@@ -204,13 +241,13 @@ export async function overview(user) {
         },
       },
     ]);
-    const [trend, [results]] = await Promise.all([trendQuery, marksQuery]);
+    const [trend, [passSummary]] = await Promise.all([trendQuery, marksQuery]);
     charts.push({
       title: "Attendance · last ten class dates",
       unit: "%",
       points: trend.reverse().map((r) => ({ name: r._id.slice(5), value: Math.round(r.value) })),
     });
-    metrics["Pass rate"] = results ? Math.round(results.pass) + "%" : "—";
+    metrics["Pass rate"] = passSummary ? Math.round(passSummary.pass) + "%" : "—";
   }
   if (allowed("fees")) {
     const match = feeScope(user);
@@ -228,10 +265,19 @@ export async function overview(user) {
     const [[sum], months, latest] = await Promise.all([
       totals,
       collections(match, 6),
-      student ? [] : collections(match, 1, true),
+      student ? [] : collections(match, 2, true),
     ]);
     const format = (n) => "₹" + (n / 100).toLocaleString("en-IN");
-    if (!student) metrics["Net today"] = format(latest[0]?._id === now ? latest[0].collected : 0);
+    if (!student) {
+      const net = (d) => latest.find((r) => r._id === d)?.collected || 0,
+        a = net(now),
+        b = net(yesterday);
+      metrics["Net today"] = format(a);
+      trends["Net today"] =
+        b > 0
+          ? (a >= b ? "+" : "") + (((a - b) * 100) / b).toFixed(1) + "% vs yesterday"
+          : "Yesterday " + format(b);
+    }
     metrics["Outstanding"] = format(sum ? sum.total - sum.paid - sum.aid : 0);
     metrics["Scholarships"] = format(sum?.aid || 0);
     metrics[student ? "Paid" : "Collected"] = format(sum?.paid || 0);
@@ -281,5 +327,5 @@ export async function overview(user) {
         },
       ])
     : undefined;
-  return { metrics, charts, deadlines, currentTerm, day, cohorts };
+  return { metrics, trends, charts, deadlines, currentTerm, day, cohorts, results };
 }

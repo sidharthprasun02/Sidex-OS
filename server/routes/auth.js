@@ -1,3 +1,4 @@
+import { daily, comparison } from "../services/dashboard.js";
 import { Router } from "express";
 import { Session } from "../models/Session.js";
 import { inbox } from "./inbox.js";
@@ -136,13 +137,28 @@ export function routes(config) {
     authorize(...roles),
     checkPermission("dashboard", "read"),
     async (req, res) => {
+      const [summary, extra] = await Promise.all([overview(req.user), daily(req.user, config)]);
+      if (extra.admissions)
+        summary.metrics["Pending approvals"] =
+          (summary.metrics["Service requests"] || 0) +
+          (summary.metrics["Admissions to review"] || 0) +
+          (extra.leavePending || 0) +
+          (extra.reversals || 0) +
+          (extra.payments || []).reduce((n, r) => n + r.count, 0);
       ok(res, {
-        ...(await overview(req.user)),
+        ...summary,
+        daily: extra,
         role: req.user.role,
         lastUpdated: req.user.updatedAt,
         sessionExpiresInMinutes: 15,
       });
     },
+  );
+  router.get(
+    "/dashboard/comparison",
+    authorize("super_admin", "admin", "hod"),
+    checkPermission("dashboard", "read"),
+    async (req, res) => ok(res, await comparison(req.user, req.query)),
   );
   router.get(
     "/settings",

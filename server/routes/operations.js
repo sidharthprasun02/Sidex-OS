@@ -250,6 +250,7 @@ write(
   "/notices",
   "create",
   {
+    meetingDate: z.iso.date().optional(),
     important: z.boolean().optional(),
     expires: z.iso
       .date()
@@ -279,6 +280,11 @@ write(
       if (data.batch && data.role && data.role !== "student")
         fail(400, "Batches apply only to students.");
     }
+    if (
+      data.meetingDate &&
+      (data.role !== "parent" || data.meetingDate < today() || data.expires < data.meetingDate)
+    )
+      fail(400, "Choose a future parent meeting on or before the notice expiry.");
     const notice = await Notice.create({ ...data, author: user._id });
     void broadcast(notice).catch(() => console.warn("Campus alerts unavailable"));
     return notice;

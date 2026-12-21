@@ -123,6 +123,15 @@ test("attendance isolates students, rejects stale writes and handles corrections
   await save("faculty", { rows: [rows[0], rows[0]] }).expect(400);
   await save("faculty", {}).expect(200);
   await save("faculty", {}).expect(409);
+  expect((await get("faculty", "dashboard")).daily.partialMarks).toBeGreaterThanOrEqual(2);
+  const comparison = await get(
+    "hod",
+    "dashboard/comparison?from=2026-01-02&to=2026-01-02&program=BT",
+  );
+  expect(comparison.items).toEqual([
+    expect.objectContaining({ priorHeld: 2, priorPresent: 1, held: 0 }),
+  ]);
+  expect((await get("hod", "dashboard/comparison?department=OTHER")).items).toEqual([]);
   expect((await get("student", "attendance/mine?filter=Low")).total).toBe(1);
   expect((await get("student2", "attendance/mine?filter=Low")).total).toBe(0);
   const path = "attendance?course=" + c1 + "&date=" + base.date + "&period=1";
@@ -809,7 +818,16 @@ test("parent access requires an explicit current link and never includes pending
   expect((await get("parent2", "family")).total).toBe(0);
   await call("parent2", "get", "family/" + id).expect(404);
   await call("parent", "get", "fees").expect(403);
+  await call("admin", "post", "notices", {
+    title: "Meeting",
+    body: "Hall 2",
+    role: "parent",
+    meetingDate: "2099-03-04",
+  }).expect(201);
   const summary = await get("parent", "family/" + id);
+  expect(summary.meetings).toEqual(
+    expect.arrayContaining([expect.objectContaining({ meetingDate: "2099-03-04" })]),
+  );
   expect(summary.grades.every((m) => m.total !== null)).toBe(true);
   expect(summary.fees.payments).toBeUndefined();
   expect(summary.enrollment.rollNumber).toBe("STUDENT");

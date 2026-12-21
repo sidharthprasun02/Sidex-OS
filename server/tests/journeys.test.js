@@ -59,6 +59,14 @@ test.each(journeys)(
     expect(login.body.data.user.role).toBe(role);
     const summary = (await get("dashboard", token).expect(200)).body.data;
     expect(summary.role).toBe(role);
+    const academic = ["super_admin", "admin", "hod"].includes(role);
+    await get("dashboard/comparison?from=2026-01-01&to=2026-01-10", token).expect(
+      academic ? 200 : 403,
+    );
+    if (academic)
+      await get("dashboard/comparison?from=2026-05-20&to=2026-01-01", token).expect(400);
+    expect(Boolean(summary.daily.health)).toBe(role === "super_admin");
+    expect(Boolean(summary.daily.week)).toBe(["hod", "faculty"].includes(role));
     expect(Array.isArray(summary.cohorts)).toBe(["super_admin", "admin"].includes(role));
     expect("CGPA" in summary.metrics).toBe(role === "student");
     expect("Transfer requests" in summary.metrics).toBe(role === "accountant");

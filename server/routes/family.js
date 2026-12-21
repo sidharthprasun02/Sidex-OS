@@ -1,3 +1,5 @@
+import { noticesFor, today } from "../services/operations.js";
+import { Notice } from "../models/Operations.js";
 import { alertsEnabled } from "../services/mail.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -128,6 +130,15 @@ export function family(config) {
     ]);
     const { billed = 0, paid = 0, aid = 0 } = fees[0] || {};
     ok(res, {
+      meetings: await Notice.find({
+        ...(await noticesFor(req.user)),
+        role: "parent",
+        meetingDate: { $gte: today() },
+      })
+        .sort({ meetingDate: 1 })
+        .limit(5)
+        .select("title meetingDate body")
+        .lean(),
       name: user.name,
       enrollment,
       grades: marks.items.filter((m) => m.total !== null),

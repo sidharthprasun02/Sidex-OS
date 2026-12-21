@@ -46,6 +46,7 @@ export const Submission = model(
 );
 export const Notice = model("Notice", {
   important: { type: Boolean, default: false },
+  meetingDate: String,
   expires: String,
   ...publication,
   course: ref("Course", false),
