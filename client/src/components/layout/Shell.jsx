@@ -190,6 +190,16 @@ export default function Shell() {
               {user.role === "parent" && <Briefing key={user.email} />}
             </>
           )}{" "}
+          {user.renewBy && Date.parse(user.renewBy) - Date.now() <= 30 * 86400000 && (
+            <p role="status">
+              Subscription renewal date · {user.renewBy}. Contact Antimatra Lab in System settings.
+            </p>
+          )}
+          {user.subscription === "read-only" && (
+            <p role="status">
+              Read-only access. Contact your institution administrator about renewal.
+            </p>
+          )}
           <Outlet />
         </main>
       </div>

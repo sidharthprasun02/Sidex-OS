@@ -31,8 +31,13 @@ import { opsMenu } from "./features/operations/menu";
 import Administration from "./features/academics/Administration";
 import Performance from "./features/academics/Performance";
 // The portal uses short, static routes. Bound incoming paths before mounting Router v6.
-setup();
-refreshBrand();
+const platformHost = import.meta.env.VITE_PLATFORM_ORIGIN === location.origin;
+const platformPath = location.pathname === "/platform";
+const Platform = lazy(() => import("./pages/Platform"));
+if (!platformHost && !platformPath) {
+  setup();
+  refreshBrand();
+}
 if (location.pathname === "/desk" && /^#[\w-]{32}$/.test(location.hash)) {
   sessionStorage.setItem("deskScan", location.hash.slice(1));
   history.replaceState(null, "", "/desk");
@@ -201,26 +206,32 @@ function App() {
 }
 createRoot(document.getElementById("root")).render(
   <BrowserRouter>
-    <Routes>
-      {["/admissions", "/verify"].map((path) => (
+    {platformHost || platformPath ? (
+      <Suspense fallback={<p>Opening platform…</p>}>
+        <Platform />
+      </Suspense>
+    ) : (
+      <Routes>
+        {["/admissions", "/verify"].map((path) => (
+          <Route
+            key={path}
+            path={path}
+            element={
+              <Suspense fallback={<p>Opening portal…</p>}>
+                <PublicOffice key={path} verify={path === "/verify"} />
+              </Suspense>
+            }
+          />
+        ))}
         <Route
-          key={path}
-          path={path}
+          path="*"
           element={
-            <Suspense fallback={<p>Opening portal…</p>}>
-              <PublicOffice key={path} verify={path === "/verify"} />
-            </Suspense>
+            <Provider>
+              <App />
+            </Provider>
           }
         />
-      ))}
-      <Route
-        path="*"
-        element={
-          <Provider>
-            <App />
-          </Provider>
-        }
-      />
-    </Routes>
+      </Routes>
+    )}
   </BrowserRouter>,
 );

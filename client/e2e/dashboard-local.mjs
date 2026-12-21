@@ -244,6 +244,69 @@ try {
     console.log(role, "passed");
     await p.close();
   }
+
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  page.setDefaultTimeout(7000);
+  const errors = [],
+    items = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route("**/*", (route) => {
+    const url = new globalThis.URL(route.request().url());
+    if (url.origin !== host) return route.abort();
+    if (!url.pathname.startsWith("/api/")) return route.continue();
+    assert(url.pathname.startsWith("/api/platform"));
+    const reply = (data) => route.fulfill({ json: { success: true, data } });
+    if (url.pathname.endsWith("/login")) return reply({ token: "platform-test" });
+    assert.equal(route.request().headers().authorization, "Bearer platform-test");
+    if (url.pathname.endsWith("/institutions")) {
+      const body = route.request().postDataJSON();
+      items.push({
+        _id: "a".repeat(24),
+        name: body.name,
+        domain: body.slug + ".example.test",
+        revision: 0,
+        state: "active",
+        renewalDays: 3,
+        ...body.contract,
+      });
+      return reply({ id: items[0]._id });
+    }
+    if (url.pathname.endsWith("/usage"))
+      return reply({ students: 12, faculty: 5, bytes: 200, accounts: 18 });
+    return reply({
+      items,
+      events: [],
+      tickets: [],
+      billing: [],
+      database: true,
+      base: "example.test",
+    });
+  });
+  await page.goto(host + "/platform");
+  await page.getByLabel("Platform email").fill("test@example.test");
+  await page.locator("input[name=password]").fill("fixture");
+  await page.getByText("Sign in", { exact: true }).click();
+  await page.getByLabel("Institution name").fill("Local College");
+  await page.getByLabel(/Subdomain under/).fill("local");
+  await page.getByLabel("Plan", { exact: true }).selectOption("Professional");
+  await page.getByRole("button", { name: "Register institution" }).click();
+  await page.getByText("Check usage").click();
+  await page.getByText(/12\/2500 students/).waitFor();
+  for (const width of [320, 768, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    assert(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth + 1,
+      ),
+      "platform overflow " + width,
+    );
+  }
+  await page.getByRole("button", { name: "Renewals" }).click();
+  await page.getByText(/Local College ·/).waitFor();
+  await page.getByText("Sign out").click();
+  await page.getByLabel("Platform email").waitFor();
+  assert.deepEqual(errors, []);
+  console.log("Platform portal passed");
 } finally {
   await browser.close();
   await server.close();

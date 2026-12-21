@@ -171,12 +171,19 @@ export function Access() {
   );
 }
 const InstitutionSettings = lazy(() => import("./InstitutionSettings"));
+const PlatformSupport = lazy(() => import("./PlatformSupport"));
 export function SettingsPage() {
+  const { user } = useAuth();
   return (
     <Remote path="/settings">
       {(data) => (
         <>
           <h1>System settings</h1>
+          {user.institution && (
+            <Suspense fallback={<p>Loading support…</p>}>
+              <PlatformSupport />
+            </Suspense>
+          )}
           <Remote path="/settings/institution">
             {(initial) => (
               <Suspense fallback={<Skeleton text="Loading preferences…" />}>

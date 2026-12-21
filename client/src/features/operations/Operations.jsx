@@ -298,7 +298,7 @@ export default function Operations({ kind, task, onBack, refresh }) {
           </Button>
         )}
       </div>
-      {kind === "assignments" && <Learning />}
+      {kind === "assignments" && !user.disabled?.includes("lessons") && <Learning />}
       {task ? (
         <Card>
           <Badge>{audience(task)}</Badge>

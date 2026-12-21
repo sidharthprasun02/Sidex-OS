@@ -1,0 +1,72 @@
+.platform34 {
+  max-width: 1180px;
+  margin: auto;
+  padding: clamp(16px, 4vw, 50px);
+  overflow-wrap: anywhere;
+}
+.platform34 header,
+.platform34 nav {
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-block: 18px;
+}
+.platform34 nav {
+  justify-content: flex-start;
+}
+.platform34 h1 {
+  font-size: clamp(24px, 4vw, 34px);
+  letter-spacing: -0.04em;
+}
+.platform34 h2 {
+  margin-bottom: 12px;
+}
+.platform34 .card {
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.platform34 button:not(.primary) {
+  padding: 8px;
+  color: var(--link);
+  border-radius: 9px;
+}
+.platform34 [aria-pressed="true"] {
+  background: var(--soft);
+  font-weight: 650;
+  outline: 1px solid var(--line);
+}
+.platform34 .platform-login {
+  max-width: 430px;
+  margin: 10vh auto;
+}
+.platform34 .org34 {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  text-align: left;
+}
+.platform-grid {
+  display: grid;
+  gap: 20px;
+}
+.platform-grid > * {
+  min-width: 0;
+}
+.platform34 p {
+  margin-block: 12px;
+}
+.platform34 input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.platform34 form .primary {
+  margin-top: 10px;
+}
+@media (min-width: 800px) {
+  .platform-grid {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+}
