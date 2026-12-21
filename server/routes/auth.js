@@ -1,3 +1,5 @@
+import { customize, publicBrand } from "./customization.js";
+import { academicContext } from "../config/rules.js";
 import { setup } from "./setup.js";
 import { daily, comparison } from "../services/dashboard.js";
 import { Router } from "express";
@@ -49,6 +51,7 @@ export function routes(config) {
     auth = authController(config),
     signedIn = authenticate(config);
   publicRegistry(router, config, limit);
+  router.get("/public/branding", publicBrand);
   router.post("/auth/login", limit(10), body({ email, password: secret }), auth.login);
   router.post("/auth/refresh", limit(300), body({}), auth.refresh);
   router.post("/auth/logout", body({}), auth.logout);
@@ -98,6 +101,8 @@ export function routes(config) {
     });
     ok(res, { revoked: result.deletedCount });
   });
+  customize(router, config);
+  router.use(academicContext);
   setup(router);
   router.use("/inbox", inbox);
   router.use("/institution", institution);

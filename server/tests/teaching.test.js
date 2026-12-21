@@ -1449,3 +1449,85 @@ test("setup derives existing records, protects updates and requires review", asy
   expect((await get("admin", "setup")).done.launch).toBe(true);
   await save(current.revision + 2, { action: "launch" }).expect(409);
 });
+
+test("branding is public, policy writes are privileged and grade snapshots survive changes", async () => {
+  const path = "settings/institution";
+  await call("admin", "get", path).expect(403);
+  const { revision, profile, rules, providers } = await get("super_admin", path);
+  expect(providers).toHaveLength(2);
+  expect(providers.every((p) => !p.enabled)).toBe(true);
+  const change = {
+    revision,
+    profile: { ...profile, name: "Example University", code: "EX", email: "help@example.org" },
+  };
+  await call("admin", "patch", path, change).expect(403);
+  await call("super_admin", "patch", path, {
+    ...change,
+    profile: { ...change.profile, website: "javascript:alert(1)" },
+  }).expect(400);
+  await call("super_admin", "patch", path, {
+    ...change,
+    profile: { ...profile, logo: "data:image/png;base64,iVBORw0KGgoAAAA" },
+  }).expect(400);
+  await call("super_admin", "patch", path, change).expect(200);
+  await call("super_admin", "patch", path, change).expect(409);
+  const pub = (await request(app).get("/api/public/branding").expect(200)).body.data;
+  expect(pub.name).toBe("Example University");
+  expect(pub.rules).toBeUndefined();
+  const { version, ...base } = rules;
+  expect(version).toBe(0);
+  const publish = (role, v, data) =>
+    call(role, "post", "settings/rules", { version: v, rules: data });
+  await publish("faculty", 0, base).expect(403);
+  await publish("super_admin", 0, { ...base, internal: 50 }).expect(400);
+  const e = await Enrollment.findOne({ student: users.student });
+  const { program, department, semester, batch, section } = e;
+  const course = await Course.create({
+    program,
+    department,
+    semester,
+    batch,
+    section,
+    faculty: users.faculty,
+    credits: 2,
+    name: "Versions",
+    code: "V33",
+  });
+  const before = await get("student", "marks/mine");
+  const next = {
+    ...base,
+    internal: 50,
+    external: 50,
+    attendanceMinimum: 83,
+    holidays: [today()],
+    bands: [
+      [60, "A", 10],
+      [0, "F", 0],
+    ],
+  };
+  await publish("super_admin", 0, next).expect(201);
+  await publish("super_admin", 0, next).expect(409);
+  expect((await get("student", "attendance/mine")).policy.attendanceMinimum).toBe(83);
+  await call("faculty", "post", "attendance", {
+    course: course.id,
+    date: today(),
+    period: 1,
+    rows: [{ student: users.student, status: "Present", version: null }],
+  }).expect(400);
+  expect((await get("student", "marks/mine")).items).toEqual(before.items);
+  const write = (n) =>
+    call("faculty", "post", "marks", {
+      course: course.id,
+      rows: [{ student: users.student, internal: n, external: 10, version: null }],
+    });
+  await write(51).expect(400);
+  await write(45).expect(200);
+  await publish("super_admin", 1, base).expect(201);
+  const report = await get("student", "marks/mine");
+  expect(report.items.find((r) => r.code === "V33")).toMatchObject({
+    letter: "F",
+    total: 55,
+    scale: { version: 1 },
+  });
+  expect((await get("faculty", "marks?course=" + course.id)).policy.internal).toBe(50);
+});

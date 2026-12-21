@@ -1,3 +1,7 @@
+import { active } from "../config/rules.js";
+import { grade } from "../config/grading.js";
+import { Mark } from "../models/Teaching.js";
+import { Course } from "../models/Academic.js";
 import { randomBytes, createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { AcademicTerm, Program, Enrollment, StudentProfile } from "../models/Academic.js";
@@ -100,7 +104,46 @@ export async function advance(actor, data) {
       student: r.student.id,
       updated: r.updatedAt,
     }));
-    const digest = fingerprint([cohort, term.id, items]);
+    const rules = active();
+    if (rules.requireResults || rules.maxBacklogs !== null) {
+      const courses = await Course.find({
+        program: cohort.program,
+        semester: { $lte: cohort.semester },
+      })
+        .select("semester batch section")
+        .lean();
+      const current = courses.filter(
+        (c) =>
+          c.semester === cohort.semester &&
+          c.batch === cohort.batch &&
+          c.section === cohort.section,
+      );
+      const marks = await Mark.find({
+        student: { $in: items.map((i) => i.student) },
+        course: { $in: courses.map((c) => c._id) },
+        withheld: { $ne: true },
+      }).lean();
+      const released = new Set(),
+        failed = new Map();
+      for (const m of marks) {
+        const result = grade(m);
+        if (result.total === null) continue;
+        released.add(m.student + ":" + m.course);
+        if (!result.points) failed.set(String(m.student), (failed.get(String(m.student)) || 0) + 1);
+      }
+      if (
+        rules.requireResults &&
+        (!current.length ||
+          items.some((i) => current.some((c) => !released.has(i.student + ":" + c._id))))
+      )
+        fail(409, "Promotion requires released results for all current courses.");
+      if (
+        rules.maxBacklogs !== null &&
+        items.some((i) => (failed.get(i.student) || 0) > rules.maxBacklogs)
+      )
+        fail(409, "Promotion blocked by the configured backlog limit.");
+    }
+    const digest = fingerprint([cohort, term.id, items, rules.version]);
     if (data.confirm && data.confirm !== digest) fail(409, "The class has changed. Preview again.");
     return { digest, items, program, cohort, term };
   }

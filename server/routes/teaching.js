@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { id } from "../config/academicValidation.js";
-import { policy } from "../config/grading.js";
+
 import { checkPermission, authorize } from "../middleware/auth.js";
 import {
   register,
@@ -21,8 +21,8 @@ const status = z.enum(["Present", "Absent", "Excused"]);
 const version = z.number().int().nonnegative();
 const row = { student: id, version: version.nullable() };
 const marks = {
-  internal: z.number().int().min(0).max(policy.internal).nullable(),
-  external: z.number().int().min(0).max(policy.external).nullable(),
+  internal: z.number().int().min(0).max(99).nullable(),
+  external: z.number().int().min(0).max(99).nullable(),
 };
 function page(sort, extra = {}) {
   return z.strictObject({

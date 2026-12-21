@@ -1,3 +1,4 @@
+import { working } from "../config/rules.js";
 import { Lecture } from "../models/Lecture.js";
 import { Course, Department } from "../models/Academic.js";
 import { Slot, Exam } from "../models/Teaching.js";
@@ -51,7 +52,7 @@ export async function register(actor, p) {
   for (const s of slots) {
     const date = shift(start, s.day - 1),
       key = s._id + "|" + date;
-    if (date >= effective(s) && !entries.has(key))
+    if (working(date) && date >= effective(s) && !entries.has(key))
       entries.set(key, snapshot(s, byId.get(String(s.course)), date));
   }
   const records = [...entries.values()];
@@ -144,6 +145,7 @@ export function updateLecture(actor, p, assign) {
     if (!c) fail(404, "Class unavailable.");
     const existing = await Lecture.findOne({ slot: p.slot, date: p.date });
     if (!existing && p.date < effective(s)) fail(409, "Date precedes this timetable period.");
+    if (!existing && !working(p.date)) fail(400, "Not a working day.");
     const row = existing || new Lecture(snapshot(s, c, p.date));
     if (!assign && !same(row.instructor, actor._id))
       fail(403, "Only the assigned teacher can record this lecture.");

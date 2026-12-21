@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { policy } from "../config/grading.js";
+
 const { Schema } = mongoose;
 const ref = (model) => ({ type: Schema.Types.ObjectId, ref: model, required: true });
 const record = { course: ref("Course"), student: ref("User"), updatedBy: ref("User") };
@@ -40,8 +40,9 @@ export const Mark = model(
   {
     ...record,
     withheld: Boolean,
-    internal: score(policy.internal),
-    external: score(policy.external),
+    scale: Schema.Types.Mixed,
+    internal: score(99),
+    external: score(99),
   },
   { course: 1, student: 1 },
 );
@@ -74,6 +75,7 @@ export const Exam = model(
   "Exam",
   {
     course: ref("Course"),
+    examType: String,
     title: { type: String, required: true, maxlength: 90 },
     date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
     start: { type: String, required: true },

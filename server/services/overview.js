@@ -9,6 +9,7 @@ import { transcript } from "./teaching.js";
 import { Opening, Application } from "../models/Careers.js";
 import { AcademicTerm, Enrollment, Program, Department } from "../models/Academic.js";
 import { User } from "../models/User.js";
+import { working } from "../config/rules.js";
 import { policy } from "../config/grading.js";
 import { Assignment, Invoice, Notice, Submission } from "../models/Operations.js";
 import { Attendance, Mark } from "../models/Teaching.js";
@@ -145,7 +146,10 @@ export async function overview(user) {
         .sort({ start: 1 })
         .populate("course", "code name")
         .lean();
-      day = { date: now, classes: slots.filter((s) => s.day === (new Date(now).getUTCDay() || 7)) };
+      day = {
+        date: now,
+        classes: slots.filter((s) => working(now) && s.day === (new Date(now).getUTCDay() || 7)),
+      };
       metrics["Weekly periods"] = slots.length;
       const scheduled = [...new Set(day.classes.map((s) => String(s.course._id)))];
       const recorded = await Attendance.distinct("course", {
@@ -232,7 +236,12 @@ export async function overview(user) {
           pass: {
             $avg: {
               $cond: [
-                { $gte: [{ $add: ["$internal", "$external"] }, policy.bands.at(-2)[0]] },
+                {
+                  $gte: [
+                    { $add: ["$internal", "$external"] },
+                    { $ifNull: ["$scale.pass", policy.bands.at(-2)[0]] },
+                  ],
+                },
                 100,
                 0,
               ],

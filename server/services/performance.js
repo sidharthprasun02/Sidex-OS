@@ -20,7 +20,7 @@ export async function performance(actor, query) {
   const ids = students.map((r) => r.student._id);
   const [marks, attendance, tasks, trend] = await Promise.all([
     Mark.find({ ...where, student: { $in: ids }, withheld: { $ne: true } })
-      .select("student internal external")
+      .select("student internal external scale")
       .lean(),
     summaries({ ...where, student: { $in: ids } }, "student"),
     Assignment.find({ course: course._id }).select("maximum due").lean(),
@@ -77,7 +77,7 @@ export async function performance(actor, query) {
   const stats = {
     ...describe(rows),
     trend,
-    bands: policy.bands.map(([, letter]) => ({
+    bands: (marks[0]?.scale?.bands || policy.bands).map(([, letter]) => ({
       letter,
       count: graded.filter((r) => r.letter === letter).length,
     })),

@@ -8,13 +8,14 @@ import { mutate } from "../services/registrar.js";
 import { authorize, checkPermission } from "../middleware/auth.js";
 import { validate, fail, ok } from "../utils/http.js";
 
-const Setup = mongoose.model(
+export const Setup = mongoose.model(
   "PortalSetup",
   new mongoose.Schema(
     {
       _id: String,
       name: String,
       code: String,
+      branding: mongoose.Schema.Types.Mixed,
       fees: [{ _id: false, label: String, amount: Number }],
       skipped: [String],
       revision: Number,

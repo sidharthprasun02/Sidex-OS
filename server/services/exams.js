@@ -1,3 +1,4 @@
+import { active, working, scaleFor, checkScore } from "../config/rules.js";
 import { Exam, Mark } from "../models/Teaching.js";
 import { Enrollment } from "../models/Academic.js";
 import { User } from "../models/User.js";
@@ -18,6 +19,7 @@ function summary(e, c) {
     _id: e._id,
     version: e.__v,
     title: e.title,
+    examType: e.examType,
     course: c._id,
     code: c.code,
     name: c.name,
@@ -125,6 +127,7 @@ export async function roster(actor, id, q) {
     ...grade(index.get(c.student.id)),
   }));
   const exam = summary(e, course);
+  exam.scale = await scaleFor(course._id);
   if (e.invigilator) {
     const person = await User.findById(e.invigilator).select("name email active");
     exam.invigilator = person?.name;
@@ -162,6 +165,13 @@ export function schedule(actor, input) {
     const { course: id, version, invigilatorEmail, ...fields } = input;
     const course = await target("courses", id, actor);
     const old = await Exam.findOne({ course: id });
+    if (!working(fields.date)) fail(400, "Choose an academic working day.");
+    if (
+      fields.examType &&
+      fields.examType !== old?.examType &&
+      !active().examTypes.includes(fields.examType)
+    )
+      fail(400, "Choose a configured examination type.");
     requireState(
       old ? old.phase === "Scheduled" && old.__v === version : version === null,
       "Only one exam per course is supported. Refresh before editing.",
@@ -241,11 +251,14 @@ export function changeExam(actor, id, action, input) {
       same(r.student, actor.role === "student" ? actor._id : input.student),
     );
     if (input.student && !c) fail(404, "Candidate unavailable.");
-    const write = async (withheld) =>
-      Mark.findOneAndUpdate(
+    const write = async (withheld) => {
+      const scale = await scaleFor(e.course);
+      checkScore(scale, input);
+      return Mark.findOneAndUpdate(
         { ...key, student: c.student },
         {
           $set: {
+            scale,
             internal: input.internal,
             external: input.external,
             updatedBy: actor._id,
@@ -255,6 +268,7 @@ export function changeExam(actor, id, action, input) {
         },
         { upsert: true, runValidators: true },
       );
+    };
     switch (action) {
       case "cancel":
         requireState(

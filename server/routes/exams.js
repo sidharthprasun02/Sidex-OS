@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { id } from "../config/academicValidation.js";
-import { policy } from "../config/grading.js";
+
 import { phases } from "../models/Teaching.js";
 import { checkPermission } from "../middleware/auth.js";
 import { ok, fail, validate } from "../utils/http.js";
@@ -37,6 +37,7 @@ exams.post(
       .strictObject({
         course: id,
         version: version.nullable(),
+        examType: text(48).optional(),
         title: text(90),
         date: z.iso.date(),
         start: clock,
@@ -61,8 +62,8 @@ exams.get("/exams/:id/report", allow("report"), async (req, res) =>
 );
 const scores = {
   student: id,
-  internal: z.number().int().min(0).max(policy.internal),
-  external: z.number().int().min(0).max(policy.external),
+  internal: z.number().int().min(0).max(99),
+  external: z.number().int().min(0).max(99),
 };
 const actions = {
   score: scores,

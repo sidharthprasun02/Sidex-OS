@@ -1,8 +1,11 @@
-// Institutional defaults. Store raw marks and derive results consistently on every read.
+import { AsyncLocalStorage } from "node:async_hooks";
+export const context = new AsyncLocalStorage();
 export const policy = {
   internal: 30,
   external: 70,
-  attendanceMinimum: 75,
+  get attendanceMinimum() {
+    return context.getStore()?.attendanceMinimum ?? 75;
+  },
   bands: [
     [90, "O", 10],
     [80, "A+", 9],
@@ -20,15 +23,17 @@ export function grade(record) {
   if (internal === null || external === null)
     return { internal, external, total: null, letter: "Pending", points: null };
   const total = internal + external;
-  const [, letter, points] = policy.bands.find(([min]) => total >= min);
+  const [, letter, points] = (record.scale?.bands || policy.bands).find(([min]) => total >= min);
   return { internal, external, total, letter, points };
 }
 export function average(records) {
   const graded = records.filter((row) => row.points !== null);
   const credits = graded.reduce((sum, row) => sum + row.credits, 0);
-  const points = graded.reduce((sum, row) => sum + row.credits * row.points, 0);
+  const weight = (row) => (row.creditMode === "equal" ? 1 : row.credits);
+  const divisor = graded.reduce((sum, row) => sum + weight(row), 0);
+  const points = graded.reduce((sum, row) => sum + weight(row) * row.points, 0);
   return {
-    gpa: credits ? Number((points / credits).toFixed(2)) : null,
+    gpa: divisor ? Number((points / divisor).toFixed(2)) : null,
     credits,
     pending: records.length - graded.length,
   };

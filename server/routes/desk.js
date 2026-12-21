@@ -1,3 +1,4 @@
+import { working } from "../config/rules.js";
 import { Router } from "express";
 import mongoose from "mongoose";
 import { randomBytes, createHash } from "node:crypto";
@@ -172,6 +173,7 @@ async function card(user) {
 }
 async function issue(user, data) {
   if (data.course) {
+    if (!working(today())) fail(400, "Check-in is unavailable on non-working days.");
     const sessionId = new mongoose.Types.ObjectId(),
       start = Date.now(),
       date = today();

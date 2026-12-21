@@ -1,3 +1,4 @@
+import { working } from "../config/rules.js";
 import { Enrollment, Course } from "../models/Academic.js";
 import { Slot } from "../models/Teaching.js";
 import { Assignment, Submission } from "../models/Operations.js";
@@ -64,7 +65,7 @@ export async function studentDay(user, ids) {
   return {
     date,
     enrollment,
-    classes,
+    classes: working(date) ? classes : [],
     due,
     tasks,
     minimum: policy.attendanceMinimum,

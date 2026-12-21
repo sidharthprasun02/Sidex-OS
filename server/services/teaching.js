@@ -1,3 +1,4 @@
+import { active, working, scaleFor, checkScore } from "../config/rules.js";
 import { Course, Enrollment } from "../models/Academic.js";
 import { Types } from "mongoose";
 import { protectCover } from "./lectures.js";
@@ -87,7 +88,12 @@ export async function register(actor, kind, query) {
   const exam = attendance
     ? null
     : await Exam.findOne({ course: course._id }).select("title phase").lean();
-  return { ...pageOf(matches, query), policy, roster: enrolled.length, exam };
+  return {
+    ...pageOf(matches, query),
+    policy: attendance ? policy : { ...policy, ...(await scaleFor(course._id)) },
+    roster: enrolled.length,
+    exam,
+  };
 }
 export async function writeRegister(actor, kind, input) {
   const attendance = kind === "attendance",
@@ -96,6 +102,9 @@ export async function writeRegister(actor, kind, input) {
     const course = await target("courses", input.course, actor);
     if (!attendance && (await Exam.exists({ course: course._id })))
       fail(409, "Use Examinations to manage this course’s marks.");
+    if (attendance && !working(input.date))
+      fail(400, "That date is outside the academic working calendar.");
+    const scale = attendance ? null : await scaleFor(course._id);
     const students = input.rows.map((r) => r.student);
     if (
       new Set(students).size !== students.length ||
@@ -112,7 +121,8 @@ export async function writeRegister(actor, kind, input) {
     const operations = input.rows.map(({ student, version, ...data }) => {
       if ((versions.get(student) ?? null) !== version)
         fail(409, "Someone changed this register. Reload it before saving.");
-      const values = { ...data, updatedBy: actor._id };
+      if (scale) checkScore(scale, data);
+      const values = { ...data, ...(scale ? { scale } : {}), updatedBy: actor._id };
       return version === null
         ? { insertOne: { document: { ...key, student, ...values, __v: 0 } } }
         : {
@@ -145,6 +155,12 @@ export async function transcript(actor, kind, query) {
     semester: c.semester,
     program: c.program.code,
     credits: c.credits,
+    ...(!attendance
+      ? {
+          scale: index.get(String(c._id))?.scale,
+          creditMode: index.get(String(c._id))?.scale?.creditMode,
+        }
+      : {}),
     ...(attendance ? summary(c._id) : grade(index.get(String(c._id)))),
   }));
   const search = literal(query.q);
@@ -267,6 +283,7 @@ export async function schedule(actor, data, id, remove = false) {
       }
     }
     const { course, day, start, end, room } = data;
+    if (!active().workingDays.includes(day)) fail(400, "Choose an academic working day.");
     const c = await target("courses", course, actor);
     await protectCover(null, c.faculty, day, start, end);
     const conflicts = await Slot.find({

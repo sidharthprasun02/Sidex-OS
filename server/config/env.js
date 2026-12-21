@@ -17,6 +17,10 @@ export function config(env = process.env) {
       );
     });
   const schema = z.object({
+    GOOGLE_INSTITUTION_CLIENT_ID: z.string().trim().max(256).optional(),
+    GOOGLE_INSTITUTION_DOMAIN: z.string().trim().max(253).optional(),
+    MICROSOFT_INSTITUTION_CLIENT_ID: z.string().trim().max(128).optional(),
+    MICROSOFT_INSTITUTION_TENANT_ID: z.string().trim().max(128).optional(),
     BACKUP_VERIFIED_AT: z.iso.datetime().optional(),
     MAIL_TEST_TO: z.email().optional(),
     MAIL_SECRET: z.string().trim().min(48).optional(),
