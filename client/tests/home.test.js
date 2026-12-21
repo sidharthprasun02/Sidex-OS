@@ -21,3 +21,14 @@ test("schedule transitions follow IST and exclusive end times", () => {
     ["Upcoming", "In progress", "Finished"],
   );
 });
+import { enrollmentCount } from "../src/pages/home.js";
+test("enrollment filters intersect numeric and text dimensions", () => {
+  const rows = [
+    { program: "CS", semester: 1, count: 3 },
+    { program: "CS", semester: 2, count: 5 },
+    { program: "EE", semester: 1, count: 2 },
+  ];
+  assert.equal(enrollmentCount(rows, {}), 10);
+  assert.equal(enrollmentCount(rows, { program: "CS", semester: "1" }), 3);
+  assert.equal(enrollmentCount(rows, { program: "EE", semester: "2" }), 0);
+});

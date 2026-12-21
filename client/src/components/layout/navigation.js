@@ -1,22 +1,19 @@
 const groups = [
-  ["Workspace", ["/", "/inbox", "/notices", "/desk", "/support"]],
+  ["Overview", ["/", "/inbox", "/performance", "/insights"]],
   [
     "Academics",
-    [
-      "/timetable",
-      "/attendance",
-      "/marks",
-      "/assignments",
-      "/exams",
-      "/insights",
-      "/performance",
-      "/courses",
-    ],
+    ["/administration", "/courses", "/timetable", "/attendance", "/assignments", "/desk"],
   ],
-  ["Campus", ["/campus", "/family", "/careers", "/fees", "/documents"]],
-  ["Administration", ["/institution", "/registry", "/administration", "/audit"]],
+  ["Examinations", ["/exams", "/marks"]],
+  ["Students", ["/registry", "/enrollments", "/documents", "/family"]],
+  ["Faculty & HR", ["/institution", "/departments"]],
+  ["Finance", ["/fees"]],
+  ["Campus", ["/campus"]],
+  ["Placements", ["/careers"]],
+  ["Communication", ["/notices", "/support"]],
+  ["Administration", ["/programs", "/users", "/audit", "/settings"]],
   ["Directory", []],
-  ["Account", ["/profile", "/access", "/settings"]],
+  ["Account", ["/profile", "/access"]],
 ];
 const shortcuts = {
   student: ["/", "/timetable", "/attendance", "/assignments"],

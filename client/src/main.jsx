@@ -24,6 +24,7 @@ import Inbox from "./features/inbox/Inbox";
 import { Dashboard, Profile, Access, SettingsPage, DocumentsPage } from "./pages/Workspace";
 import "./styles.css";
 import "./interface.css";
+import "./tokens.css";
 import Operations from "./features/operations/Operations";
 import { opsMenu } from "./features/operations/menu";
 import Administration from "./features/academics/Administration";

@@ -1,3 +1,6 @@
+import { enrollmentCount } from "./home";
+import { useAuth } from "../hooks/useAuth";
+import { read, save } from "../components/layout/Preferences";
 import { useList } from "../features/teaching/data";
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -61,6 +64,14 @@ export function Welcome({ user, links }) {
 }
 
 const destinations = {
+  Attendance: "attendance",
+  CGPA: "marks",
+  "Upcoming exams": "exams",
+  "Attendance today": "attendance",
+  "Net today": "fees",
+  Programs: "programs",
+  "Transfer requests": "fees",
+  "Scholarship requests": "fees",
   "Admissions to review": "registry",
   "Service requests": "campus",
   "Overdue allocations": "campus",
@@ -84,8 +95,21 @@ const destinations = {
   "New applications": "careers",
 };
 export function Summary({ data, can }) {
-  const main = focus[data.role].filter((k) => k in data.metrics);
-  const rest = Object.keys(data.metrics).filter((k) => !main.includes(k));
+  const { user } = useAuth();
+  const key = "sidex.widgets." + user.id + "." + user.role;
+  const [chosen, choose] = useState(() => read(key, focus[data.role]));
+  const healthKeys = ["First login pending", "Unexpired sessions"];
+  const available = Object.keys(data.metrics).filter((k) => !healthKeys.includes(k));
+  const selected = available
+    .filter((k) => chosen.includes(k))
+    .sort((a, b) => chosen.indexOf(a) - chosen.indexOf(b));
+  const main = selected.length ? selected : available.slice(0, 4);
+  function update(values) {
+    choose(values);
+    save(key, values);
+  }
+  const health = ["First login pending", "Unexpired sessions"].filter((k) => k in data.metrics);
+  const rest = Object.keys(data.metrics).filter((k) => !main.includes(k) && !health.includes(k));
   function tile(k) {
     const path = destinations[k],
       value = data.metrics[k];
@@ -106,8 +130,39 @@ export function Summary({ data, can }) {
   return (
     <>
       <div className="metrics35">{main.map(tile)}</div>
+      {data.cohorts && <EnrollmentView rows={data.cohorts} />}
+      <details className="more35">
+        <summary>Customise overview</summary>
+        <Card>
+          <p>Select up to six figures. Your preferences stay on this device.</p>
+          <div className="grid sm:grid-cols-2 gap-2 my-3">
+            {available.map((k) => (
+              <label key={k} className="flex gap-2 items-center">
+                <input
+                  type="checkbox"
+                  checked={main.includes(k)}
+                  disabled={main.includes(k) ? main.length === 1 : main.length >= 6}
+                  onChange={(e) =>
+                    update(e.target.checked ? [...main, k] : main.filter((v) => v !== k))
+                  }
+                />
+                {k}
+              </label>
+            ))}
+          </div>
+          <button className="underline" onClick={() => update(focus[data.role])}>
+            Restore defaults
+          </button>
+        </Card>
+      </details>
+      {health.length > 0 && (
+        <details className="more35">
+          <summary>System health · Sign-in activity</summary>
+          <div className="metrics35">{health.map(tile)}</div>
+        </details>
+      )}
       {rest.length > 0 && (
-        <details className="more35" open={["admin", "super_admin"].includes(data.role)}>
+        <details className="more35">
           <summary>More figures · {rest.length}</summary>
           <div className="metrics35">{rest.map(tile)}</div>
         </details>
@@ -228,5 +283,50 @@ export function Activity() {
         <p>No activity recorded yet.</p>
       )}
     </Card>
+  );
+}
+
+function EnrollmentView({ rows }) {
+  const [filters, set] = useState({});
+  const fields = {
+    session: "Academic session",
+    batch: "Batch",
+    department: "Department",
+    program: "Program",
+    semester: "Semester",
+  };
+  return (
+    <details className="more35">
+      <summary>Enrollment breakdown</summary>
+      <Card>
+        <h2 aria-live="polite">{enrollmentCount(rows, filters)} enrolled students</h2>
+        <p>
+          Filters apply to current enrollment records only. Other figures remain institution-wide.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 mt-4">
+          {Object.entries(fields).map(([key, label]) => (
+            <label className="field" key={key}>
+              {label}
+              <select
+                value={filters[key] || ""}
+                onChange={(e) => set({ ...filters, [key]: e.target.value })}
+              >
+                <option value="">All</option>
+                {[...new Set(rows.map((r) => r[key]))]
+                  .sort((a, b) => String(a).localeCompare(String(b), "en", { numeric: true }))
+                  .map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        <button type="button" onClick={() => set({})} className="underline my-3">
+          Reset filters
+        </button>
+      </Card>
+    </details>
   );
 }

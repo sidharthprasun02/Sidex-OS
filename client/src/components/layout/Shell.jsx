@@ -1,3 +1,4 @@
+import { Sections, Theme } from "./Preferences";
 import { Welcome } from "../../pages/HomePanels";
 import Briefing from "./Briefing";
 import { createElement, useEffect, useState } from "react";
@@ -81,24 +82,15 @@ export default function Shell() {
   }, []);
   const nav = (
     <nav aria-label="Workspace" className="workspace-nav">
-      {grouped.map(([group, items]) => (
-        <div key={group}>
-          <h2>{group}</h2>
-          {items.map(([url, text, Icon]) => (
-            <NavLink
-              key={url}
-              to={url}
-              end
-              onClick={() => drawer(false)}
-              title={text}
-              aria-label={text}
-            >
-              {createElement(Icon, { size: 18, "aria-hidden": true })}
-              <span>{text}</span>
-            </NavLink>
-          ))}
-        </div>
-      ))}
+      <Sections
+        key={user.email}
+        account={user.id}
+        groups={grouped}
+        allowed={allowed}
+        path={pathname}
+        close={() => drawer(false)}
+        icons={collapsed && !mobile}
+      />{" "}
       <button
         title="Sign out"
         aria-label="Sign out"
@@ -145,15 +137,44 @@ export default function Shell() {
               <Bell size={19} />
             </NavLink>
           )}
+          <Theme />
           <span className="role-label hidden md:inline text-sm">{roles[user.role][0]}</span>
-          <NavLink className="avatar" aria-label="My account" to="/profile">
-            {user.name.slice(0, 1)}
-          </NavLink>
+          <details
+            className="profile-menu"
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.currentTarget.open = false;
+                e.currentTarget.querySelector("summary").focus();
+              }
+            }}
+          >
+            <summary className="avatar" aria-label="My account">
+              {user.name.slice(0, 1)}
+            </summary>
+            <div
+              onClick={(e) => {
+                e.currentTarget.parentElement.open = false;
+              }}
+            >
+              <NavLink to="/profile">My profile</NavLink>
+              <NavLink to="/access">Permissions</NavLink>
+              <NavLink to="/change-password">Change password</NavLink>
+              <button onClick={() => confirm(true)}>Sign out</button>
+            </div>
+          </details>
         </div>
       </header>
       <div className="workspace">
         <aside className="hidden md:block">{nav}</aside>
         <main id="workspace-content" tabIndex={-1} key={pathname}>
+          {current && pathname !== "/" && (
+            <nav aria-label="Breadcrumb" className="crumb">
+              <NavLink to={user.role === "parent" ? "/family" : "/"}>Home</NavLink> / {current}
+            </nav>
+          )}
           {pathname === (user.role === "parent" ? "/family" : "/") && can("read", "notices") && (
             <>
               <Welcome user={user} links={allowed} />

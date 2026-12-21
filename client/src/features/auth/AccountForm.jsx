@@ -111,6 +111,7 @@ export default function AccountForm({ mode }) {
       <div className="account-stack">
         <Card className="account">
           <Brand />
+          <p>One operating system for your entire campus.</p>
           <h1>{title}</h1>
           <p>
             {change && user?.mustChangePassword
@@ -152,6 +153,7 @@ export default function AccountForm({ mode }) {
               </Link>
             )}
           </footer>
+          <p className="text-center text-sm mt-4">Built by Antimatra Lab.</p>
         </Card>
         {login && (
           <div className="guest-links">
