@@ -109,8 +109,10 @@ export async function decideReversal(actor, { reversal, approve, decision }, key
   });
   return row.save();
 }
-export function collections(match = {}, limit) {
-  const month = (date) => ({ $dateToString: { date, format: "%Y-%m", timezone: "Asia/Kolkata" } });
+export function collections(match = {}, limit, daily = false) {
+  const month = (date) => ({
+    $dateToString: { date, format: daily ? "%Y-%m-%d" : "%Y-%m", timezone: "Asia/Kolkata" },
+  });
   return Invoice.aggregate([
     { $match: match },
     {

@@ -1,3 +1,4 @@
+import { Welcome } from "../../pages/HomePanels";
 import Briefing from "./Briefing";
 import { createElement, useEffect, useState } from "react";
 import { QrCode } from "lucide-react";
@@ -154,7 +155,10 @@ export default function Shell() {
         <aside className="hidden md:block">{nav}</aside>
         <main id="workspace-content" tabIndex={-1} key={pathname}>
           {pathname === (user.role === "parent" ? "/family" : "/") && can("read", "notices") && (
-            <Briefing key={user.email} />
+            <>
+              <Welcome user={user} links={allowed} />
+              {user.role === "parent" && <Briefing key={user.email} />}
+            </>
           )}{" "}
           <Outlet />
         </main>

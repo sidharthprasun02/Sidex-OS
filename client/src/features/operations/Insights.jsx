@@ -4,14 +4,6 @@ export default function Insights({ metrics, charts }) {
   if (!metrics) return null;
   return (
     <div className="insights">
-      <dl className="stats">
-        {Object.entries(metrics).map(([key, value]) => (
-          <div key={key}>
-            <dt>{key}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
       <div className="plots">
         {charts.map(({ title, unit, points }) => (
           <Card key={title}>

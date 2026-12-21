@@ -1,0 +1,227 @@
+.welcome35,
+.home35 {
+  max-width: 1240px;
+  margin-inline: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cap35 {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--link);
+  letter-spacing: 0.02em;
+}
+.title35,
+.welcome35 a,
+.slot35,
+.slot35 > div + a,
+.pair35 h2,
+.activity35 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.title35,
+.slot35,
+.activity35 {
+  justify-content: space-between;
+}
+.workspace main .title35 h1 {
+  font-size: clamp(1.85rem, 3.6vw, 3rem);
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+  margin: 9px 0 22px;
+}
+.title35 button {
+  border: 1px solid var(--hair, var(--line));
+  border-radius: 50%;
+  padding: 11px;
+  background: var(--paper);
+}
+.welcome35 nav,
+.metrics35,
+.pair35,
+.home35 .student-home {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.welcome35 nav {
+  margin-bottom: 22px;
+}
+.welcome35 a {
+  padding: 14px;
+  border-radius: 15px;
+  background: var(--paper);
+  border: 1px solid var(--hair, var(--line));
+  font-size: 0.9rem;
+  font-weight: 550;
+  min-height: 54px;
+  transition:
+    background 0.2s,
+    border-color 0.2s;
+}
+.welcome35 a svg {
+  color: var(--link);
+  flex-shrink: 0;
+}
+.welcome35 a svg:last-child {
+  margin-left: auto;
+}
+.welcome35 a:first-child {
+  background: #0066cc;
+  color: white;
+  border-color: transparent;
+}
+.welcome35 a:first-child svg {
+  color: white;
+}
+.welcome35 a:hover,
+.metrics35 a:hover,
+.title35 button:hover {
+  border-color: var(--link);
+  box-shadow: 0 0 0 3px var(--focus);
+}
+.metrics35 {
+  border: 1px solid var(--hair, var(--line));
+  border-radius: 19px;
+  background: var(--paper);
+  gap: 0;
+  overflow: hidden;
+}
+.metrics35 > * {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: clamp(13px, 2vw, 23px);
+  color: var(--ink);
+  border: 1px solid transparent;
+}
+.metrics35 a:hover {
+  background: var(--soft);
+}
+.metrics35 span,
+.slot35 small,
+.activity35 small {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.metrics35 strong {
+  font-size: clamp(1.28rem, 2vw, 2rem);
+  line-height: 1.18;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+.more35 summary {
+  color: var(--link);
+  font-size: 0.88rem;
+  cursor: pointer;
+  padding: 14px 0;
+  width: fit-content;
+}
+.more35 strong {
+  font-size: 1.1rem;
+}
+.more35 .metrics35 > * {
+  padding-block: 12px;
+}
+.pair35,
+.home35 .student-home {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  margin: 16px 0;
+}
+.pair35 > * {
+  min-width: 0;
+  margin: 0;
+}
+.pair35 .card,
+.home35 .student-home .card {
+  height: 100%;
+  margin: 0;
+}
+.pair35 h2 {
+  font-size: 1.16rem;
+  letter-spacing: -0.025em;
+}
+.pair35 a,
+.activity35 a {
+  color: var(--link);
+  font-size: 0.92rem;
+}
+.slot35,
+.activity35 {
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.slot35 strong {
+  display: block;
+  margin-top: 3px;
+}
+.slot35 p {
+  margin: 0;
+}
+.slot35.next35 {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+  margin-block: 10px;
+  border-top: none;
+  background: var(--soft);
+  border-radius: 0 12px 12px 0;
+  padding-right: 10px;
+}
+.next35 small {
+  color: var(--link);
+}
+.home35 .student-home > p {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.ring35 {
+  width: 42px;
+  height: 42px;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 3.5;
+}
+.ring35 circle + circle {
+  stroke: var(--accent);
+  stroke-linecap: round;
+}
+.home35 .student-row > div:nth-child(2) {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 9px;
+  align-items: center;
+}
+.ring35 {
+  grid-row: 1/3;
+  grid-column: 1;
+}
+@media (min-width: 1050px) {
+  .welcome35 nav,
+  .metrics35 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .pair35:has(> :nth-child(2)),
+  .home35 .student-home {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 600px) {
+  .welcome35 a {
+    font-size: 0.84rem;
+    padding: 11px;
+    gap: 7px;
+  }
+  .welcome35 a svg:last-child {
+    display: none;
+  }
+  .home35 .student-row {
+    align-items: flex-start;
+  }
+  .pair35 .card {
+    padding: 16px;
+  }
+}

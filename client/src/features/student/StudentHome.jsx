@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
-import { CalendarDays, BookOpen, IdCard, GraduationCap } from "lucide-react";
-import { Card, Badge } from "../../components/ui";
+import { BookOpen } from "lucide-react";
+import { Card } from "../../components/ui";
 import { useAuth } from "../../hooks/useAuth";
 import Forecast, { guidance } from "./AttendancePlanner";
 const dateLabel = (date) =>
@@ -13,12 +13,10 @@ const dateLabel = (date) =>
 export default function StudentHome({ day }) {
   const { user } = useAuth();
   if (!day) return <h1>Welcome, {user.name}</h1>;
-  const { enrollment: e, classes, tasks, date, attendance, minimum } = day;
+  const { enrollment: e, tasks, date, attendance, minimum } = day;
   const low = attendance.filter((c) => c.low).length;
   return (
     <div className="student-home">
-      <Badge>{dateLabel(date)} · IST</Badge>
-      <h1>Welcome, {user.name.split(" ")[0]}</h1>
       <p>
         {e
           ? e.program.code +
@@ -30,68 +28,26 @@ export default function StudentHome({ day }) {
             e.rollNumber
           : "Your enrollment is pending."}
       </p>
-      <div className="student-links">
-        <Link to="/desk">ID & check-in</Link>
-        <Link to="/support">Student support</Link>
-        <Link to="/registry">College records</Link>
-        <Link to="/institution">Events & alumni</Link>
-        <Link to="/exams">Examinations</Link>
-        <Link to="/campus">Campus services</Link>
-        <Link to="/careers">Careers</Link>
-        <Link to="/insights">My performance</Link>
-        <Link to="/documents">
-          <IdCard />
-          ID & marksheets
-        </Link>
-        <Link to="/marks">
-          <GraduationCap />
-          Results
-        </Link>
-        <Link to="/notices">Notices</Link>
-        <Link to="/fees">Fees</Link>
-      </div>
-      <div className="student-grid">
-        <Card>
-          <h2>
-            <CalendarDays /> Today’s classes
-          </h2>
-          {classes.length ? (
-            classes.map((s) => (
-              <div className="student-row" key={s._id}>
-                <div>
-                  <strong>{s.course.name}</strong>
-                  <p>
-                    {s.start} – {s.end} · {s.room}
-                  </p>
-                </div>
+      <Card>
+        <h2>
+          <BookOpen /> Upcoming work
+        </h2>
+        {tasks.length ? (
+          tasks.map((t) => (
+            <div className="student-row" key={t._id}>
+              <div>
+                <strong>{t.title}</strong>
+                <p>
+                  {t.course.code} · Due {t.due === date ? "today" : dateLabel(t.due)}
+                </p>
               </div>
-            ))
-          ) : (
-            <p>No classes scheduled today.</p>
-          )}
-          <Link to="/timetable">Weekly timetable →</Link>
-        </Card>
-        <Card>
-          <h2>
-            <BookOpen /> Upcoming work
-          </h2>
-          {tasks.length ? (
-            tasks.map((t) => (
-              <div className="student-row" key={t._id}>
-                <div>
-                  <strong>{t.title}</strong>
-                  <p>
-                    {t.course.code} · Due {t.due === date ? "today" : dateLabel(t.due)}
-                  </p>
-                </div>
-              </div>
-            ))
-          ) : (
-            <p>No upcoming submissions.</p>
-          )}
-          <Link to="/assignments">All assignments →</Link>
-        </Card>
-      </div>
+            </div>
+          ))
+        ) : (
+          <p>No upcoming submissions.</p>
+        )}
+        <Link to="/assignments">All assignments →</Link>
+      </Card>
       <Card>
         <h2>Attendance planner</h2>
         <p>
@@ -110,7 +66,16 @@ export default function StudentHome({ day }) {
               </div>
               <div>
                 <strong>{c.percent === null ? "—" : c.percent + "%"}</strong>
-                <progress aria-label={c.code + " attendance"} value={c.percent ?? 0} max="100" />
+                <svg className="ring35" viewBox="0 0 40 40" aria-hidden="true">
+                  <circle cx="20" cy="20" r="16" />
+                  <circle
+                    cx="20"
+                    cy="20"
+                    r="16"
+                    pathLength="100"
+                    strokeDasharray={(c.percent ?? 0) + " 100"}
+                  />
+                </svg>
                 <Forecast course={c} minimum={minimum} />
               </div>
             </div>

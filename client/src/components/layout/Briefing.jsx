@@ -37,6 +37,9 @@ export default function Briefing() {
   const data = useMessages("");
   const day = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
   const rows = priorities(data?.items || [], day);
+  const exam = data?.items
+    .filter((r) => r.kind === "Exam" && r.date >= day)
+    .sort((a, b) => a.date.localeCompare(b.date))[0];
   return (
     <section aria-label="Daily briefing" className="mb-5">
       <Card>
@@ -55,6 +58,14 @@ export default function Briefing() {
           })}{" "}
           · India time
         </p>
+        {exam && (
+          <Link className="block py-3 font-semibold" to={exam.path}>
+            {exam.date === day
+              ? "Today"
+              : Math.round((Date.parse(exam.date) - Date.parse(day)) / 86400000) + "d to go"}{" "}
+            · {exam.title} ↗
+          </Link>
+        )}{" "}
         {!data ? (
           <p role="status">Checking reminders…</p>
         ) : data.error ? (
@@ -62,22 +73,24 @@ export default function Briefing() {
         ) : !rows.length ? (
           <p>No recent reminders to show.</p>
         ) : (
-          rows.map((r) => (
-            <Link
-              key={r._id}
-              to={r.path}
-              className="flex items-center justify-between gap-3 py-3 border-t border-current/10 hover:underline"
-            >
-              <span className="min-w-0 truncate">
-                <small className="block">
-                  {r.important ? "Important · " : ""}
-                  {r.kind}
-                </small>
-                {r.title}
-              </span>
-              <span className="text-sm shrink-0">{r.date === day ? "Today" : r.date} ↗</span>
-            </Link>
-          ))
+          rows
+            .filter((r) => r !== exam)
+            .map((r) => (
+              <Link
+                key={r._id}
+                to={r.path}
+                className="flex items-center justify-between gap-3 py-3 border-t border-current/10 hover:underline"
+              >
+                <span className="min-w-0 truncate">
+                  <small className="block">
+                    {r.important ? "Important · " : ""}
+                    {r.kind}
+                  </small>
+                  {r.title}
+                </span>
+                <span className="text-sm shrink-0">{r.date === day ? "Today" : r.date} ↗</span>
+              </Link>
+            ))
         )}
       </Card>
     </section>

@@ -1,18 +1,14 @@
-import { useState, useEffect, createElement } from "react";
-import { menu, registry } from "../features/registrar/resources";
-import { teachingMenu, hints } from "../features/teaching/data";
+import { Summary, Schedule, Activity } from "./HomePanels";
+import Briefing from "../components/layout/Briefing";
+import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { Navigate } from "react-router-dom";
-import { ArrowUpRight, ShieldCheck, UserRound, Settings } from "lucide-react";
-import { QrCode, HeartHandshake, ScrollText, Landmark } from "lucide-react";
-import { Card, Badge, EmptyState, Skeleton, Table } from "../components/ui";
+import { Card, EmptyState, Skeleton, Table } from "../components/ui";
 import Mobile from "./Mobile";
 import SessionSecurity from "../features/auth/SessionSecurity";
 import { useAuth } from "../hooks/useAuth";
 import { roles, label } from "../utils/roles";
 import { api, message } from "../api/http";
-import { opsMenu, options } from "../features/operations/menu";
-import { academicMenu, academicHints } from "../features/academics/menu";
 import { Agenda } from "../features/academics/Performance";
 import { lazy, Suspense } from "react";
 import StudentHome from "../features/student/StudentHome";
@@ -48,103 +44,22 @@ function Remote({ path, children }) {
 }
 export function Dashboard() {
   const { user, can } = useAuth();
-  const [role, heading] = roles[user.role];
   if (user.role === "parent") return <Navigate to="/family" replace />;
-  if (user.role === "student")
-    return (
-      <Remote path="/dashboard">
-        {(data) => (
-          <>
-            <StudentHome {...data} />
-            <Suspense fallback={<p>Loading charts…</p>}>
-              <Insights {...data} />
-            </Suspense>
-          </>
-        )}
-      </Remote>
-    );
   return (
     <Remote path="/dashboard">
       {(data) => (
-        <>
-          <Badge>{role}</Badge>
-          <h1>{heading}</h1>
-          <p>Welcome, {user.name}.</p>
-          <div className="home-shortcuts">
-            {[
-              ["desk", "Academic desk", QrCode],
-              ["support", "Student support", HeartHandshake],
-              ["registry", "College records", ScrollText],
-              ["institution", "Institution", Landmark],
-            ]
-              .filter(([key]) => can("read", key))
-              .map(([key, title, icon]) => (
-                <Link key={key} to={"/" + key}>
-                  {createElement(icon, { size: 17 })}
-                  {title}
-                </Link>
-              ))}
+        <div className="home35">
+          <Summary data={data} can={can} />
+          <div className="pair35">
+            {data.day && <Schedule day={data.day} faculty={user.role === "faculty"} />}
+            {can("read", "audit") && <Activity />}
+            <Briefing />
           </div>
+          {user.role === "student" ? <StudentHome {...data} /> : <Agenda {...data} />}
           <Suspense fallback={<p>Loading charts…</p>}>
             <Insights {...data} />
           </Suspense>
-          <Agenda {...data} />
-          <div className="tiles">
-            {[...academicMenu, ...teachingMenu, ...opsMenu, ...menu]
-              .filter((item) => can("read", item[3]))
-              .map(([path, text, icon, key]) => (
-                <Link key={key} to={path}>
-                  <Card>
-                    {createElement(icon)}
-                    <h2>{text}</h2>
-                    <p>
-                      {academicHints[key] || hints[key] || options[key]?.hint || registry[key].hint}
-                    </p>
-                    <ArrowUpRight />
-                  </Card>
-                </Link>
-              ))}
-            <Link to="/profile">
-              <Card>
-                <UserRound />
-                <h2>My profile</h2>
-                <p>{user.email}</p>
-                <ArrowUpRight />
-              </Card>
-            </Link>
-            <Link to="/access">
-              <Card>
-                <ShieldCheck />
-                <h2>Permissions</h2>
-                <p>{Object.keys(user.permissions).length} areas assigned</p>
-                <ArrowUpRight />
-              </Card>
-            </Link>
-            {can("read", "settings") && (
-              <Link to="/settings">
-                <Card>
-                  <Settings />
-                  <h2>System settings</h2>
-                  <p>Authentication policy</p>
-                  <ArrowUpRight />
-                </Card>
-              </Link>
-            )}
-          </div>
-          <Card>
-            <h2>Account security</h2>
-            <dl>
-              <dt>Role</dt>
-              <dd>{roles[data.role][0]}</dd>
-              <dt>Access token lifetime</dt>
-              <dd>{data.sessionExpiresInMinutes} minutes</dd>
-              <dt>Account updated</dt>
-              <dd>{new Date(data.lastUpdated).toLocaleDateString()}</dd>
-            </dl>
-            <Link to="/change-password">Change password</Link>
-          </Card>
-          <Mobile />
-        </>
+        </div>
       )}
     </Remote>
   );
@@ -211,6 +126,7 @@ export function Profile() {
             <Link to="/change-password">Change password</Link>
           </Card>
           <SessionSecurity />
+          <Mobile />
         </>
       )}
     </Remote>

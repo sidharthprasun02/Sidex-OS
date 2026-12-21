@@ -65,6 +65,10 @@ async function check([role, email, password]) {
     await nav.waitFor({ timeout: 30000 });
     await p.waitForLoadState("networkidle");
     step = "daily briefing";
+    const actions = p.getByRole("navigation", { name: "Dashboard actions" });
+    await actions.waitFor();
+    assert((await actions.locator("a").count()) >= 3);
+    if (role !== "parent") await p.locator(".metrics35").first().waitFor();
     await p
       .getByRole("region", { name: "Daily briefing" })
       .getByText(/unread/)

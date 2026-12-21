@@ -1,7 +1,10 @@
 import { collections } from "./finance.js";
 import { can } from "../config/permissions.js";
 import { studentDay } from "./student.js";
-import { Allocation } from "../models/Campus.js";
+import { Allocation, Facility } from "../models/Campus.js";
+import { Admission } from "../models/Registry.js";
+import { Session } from "../models/Session.js";
+import { Slot } from "../models/Teaching.js";
 import { Opening, Application } from "../models/Careers.js";
 import { AcademicTerm, Enrollment } from "../models/Academic.js";
 import { User } from "../models/User.js";
@@ -16,6 +19,17 @@ export async function overview(user) {
   const student = user.role === "student";
   const counters = {};
   const now = today();
+  if (allowed("settings"))
+    counters["Unexpired sessions"] = Session.countDocuments({ expiresAt: { $gt: new Date() } });
+  if (allowed("administration")) {
+    counters["Admissions to review"] = Admission.countDocuments({
+      status: { $in: ["Submitted", "Reviewing"] },
+    });
+    counters["Hostel beds used"] = Facility.aggregate([
+      { $match: { kind: "Hostel", archived: false } },
+      { $group: { _id: null, used: { $sum: "$used" }, capacity: { $sum: "$capacity" } } },
+    ]).then(([beds]) => (beds ? beds.used + " / " + beds.capacity : "—"));
+  }
   if (allowed("careers")) {
     counters["Open positions"] = Opening.countDocuments({
       closed: false,
@@ -57,6 +71,15 @@ export async function overview(user) {
     const ids = await courseIds(user);
     const records = student ? { student: user._id } : { course: { $in: ids } };
     metrics["Courses"] = ids.length;
+    if (user.role === "faculty") {
+      const slots = await Slot.find({ course: { $in: ids } })
+        .select("course day start end room")
+        .sort({ start: 1 })
+        .populate("course", "code name")
+        .lean();
+      day = { date: now, classes: slots.filter((s) => s.day === (new Date(now).getUTCDay() || 7)) };
+      metrics["Weekly periods"] = slots.length;
+    }
     if (allowed("performance")) {
       deadlines = await Assignment.find({ course: { $in: ids }, due: { $gte: today() } })
         .sort({ due: 1, _id: 1 })
@@ -145,8 +168,13 @@ export async function overview(user) {
         },
       },
     ]);
-    const [[sum], months] = await Promise.all([totals, collections(match, 6)]);
+    const [[sum], months, latest] = await Promise.all([
+      totals,
+      collections(match, 6),
+      student ? [] : collections(match, 1, true),
+    ]);
     const format = (n) => "₹" + (n / 100).toLocaleString("en-IN");
+    if (!student) metrics["Net today"] = format(latest[0]?._id === now ? latest[0].collected : 0);
     metrics["Outstanding"] = format(sum ? sum.total - sum.paid - sum.aid : 0);
     metrics["Scholarships"] = format(sum?.aid || 0);
     metrics[student ? "Paid" : "Collected"] = format(sum?.paid || 0);
