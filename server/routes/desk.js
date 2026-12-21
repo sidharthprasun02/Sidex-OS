@@ -50,6 +50,8 @@ const Ticket = model(
     owner: ref("User"),
     course: { type: mongoose.Schema.Types.ObjectId, ref: "Course" },
     period: Number,
+    starts: Date,
+    sessionId: mongoose.Schema.Types.ObjectId,
     date: String,
     expires: { type: Date, expires: 0 },
   },
@@ -169,6 +171,28 @@ async function card(user) {
   };
 }
 async function issue(user, data) {
+  if (data.course) {
+    const sessionId = new mongoose.Types.ObjectId(),
+      start = Date.now(),
+      date = today();
+    const slots = Array.from({ length: 4 }, (_, i) => ({
+      token: randomBytes(24).toString("base64url"),
+      starts: new Date(start + i * 30000),
+      expires: new Date(start + (i + 1) * 30000),
+    }));
+    await Ticket.insertMany(
+      slots.map(({ token, starts, expires }) => ({
+        ...data,
+        sessionId,
+        date,
+        starts,
+        expires,
+        owner: user._id,
+        digest: digest(token),
+      })),
+    );
+    return { ...slots[0], slots, sessionId, date, ...data };
+  }
   const token = randomBytes(24).toString("base64url");
   const expires = new Date(Date.now() + 120000);
   await Ticket.create({ ...data, owner: user._id, digest: digest(token), expires, date: today() });
@@ -290,15 +314,21 @@ export function desk() {
       ok(res, await issue(req.user, req.body));
     },
   );
+  router.post("/close", permit("issue"), body({ sessionId: id }), async (req, res) => {
+    await Ticket.deleteMany({ owner: req.user._id, sessionId: req.body.sessionId });
+    ok(res, { closed: true });
+  });
   for (const action of ["verify", "checkin"])
     router.post(
       "/" + action,
       permit(action),
       body({ token: z.string().regex(/^[\w-]{32}$/) }),
       async (req, res) => {
+        const now = new Date();
         const t = await Ticket.findOne({
+          ...(action === "checkin" ? { starts: { $lte: now } } : {}),
           digest: digest(req.body.token),
-          expires: { $gt: new Date() },
+          expires: { $gt: now },
           date: today(),
         });
         if (!t || !!t.course !== (action === "checkin"))

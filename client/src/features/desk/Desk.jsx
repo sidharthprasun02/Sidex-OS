@@ -316,11 +316,35 @@ function Panel({ tab, allow, announce, student, link, setLink }) {
         )}
         {tab === "courses" && (
           <p>
-            Share the code in class for two minutes. Refresh the{" "}
-            <Link to="/attendance">attendance register</Link> after check-in to review records.
+            Codes rotate every 30 seconds for two minutes. Scans mark students present immediately.
+            Verify the <Link to="/attendance">attendance register</Link> after check-in to review
+            records.
           </p>
         )}
-        {ticket && <Code ticket={ticket} />}
+        {ticket && !ticket.closed && <Code ticket={ticket} />}
+        {ticket?.sessionId && (
+          <div className="flex flex-wrap gap-4 items-center my-4">
+            {!ticket.closed && (
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  submit("close", { sessionId: ticket.sessionId }, "Check-in closed", () =>
+                    display({ ...ticket, closed: true }),
+                  )
+                }
+              >
+                End check-in
+              </Button>
+            )}
+            <Link
+              className="underline"
+              to="/attendance"
+              state={{ course: ticket.course, date: ticket.date, period: ticket.period }}
+            >
+              Verify register · {ticket.label}
+            </Link>
+          </div>
+        )}
         {alert}
         {allow("review") && (load || leave) && (
           <Button disabled={busy || !list.data?.total} onClick={exportRows}>

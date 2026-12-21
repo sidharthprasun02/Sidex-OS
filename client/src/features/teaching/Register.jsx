@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Card, Button, Modal } from "../../components/ui";
 import { api, message } from "../../api/http";
 import { useAuth } from "../../hooks/useAuth";
@@ -7,7 +7,8 @@ import { useList, today } from "./data";
 import { CoursePicker, Tools, Records, History, percent, statuses } from "./Controls";
 
 export default function Register({ kind }) {
-  const [id, pick] = useState("");
+  const { state } = useLocation();
+  const [id, pick] = useState(kind === "attendance" ? state?.course || "" : "");
   const [locked, lock] = useState(false);
   return (
     <>
@@ -18,12 +19,14 @@ export default function Register({ kind }) {
 }
 
 function Sheet({ course, kind, lock }) {
+  const { state } = useLocation();
+  const session = state?.course === course ? state : null;
   const { can, announce } = useAuth();
   const attendance = kind === "attendance";
   const list = useList("/" + kind, {
     course,
     sort: "rollNumber",
-    ...(attendance ? { date: today(), period: 1 } : {}),
+    ...(attendance ? { date: session?.date || today(), period: session?.period || 1 } : {}),
   });
   const { params, change, data, reload } = list;
   const edit = can("update", kind) && !data?.exam;

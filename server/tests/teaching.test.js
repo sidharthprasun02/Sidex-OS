@@ -952,10 +952,19 @@ test("desk verifies identities and protects attendance from duplicate or unrelat
   await post("faculty2", "issue", { course: c1, period: 16 }).expect(404);
   const e = await Enrollment.findOne({ student: users.student });
   const course = e.semester === 1 ? c1 : c5;
-  const { token } = (await post("faculty", "issue", { course, period: 16 }).expect(200)).body.data;
+  const { token, slots, sessionId } = (
+    await post("faculty", "issue", { course, period: 16 }).expect(200)
+  ).body.data;
+  expect(slots).toHaveLength(4);
+  expect(Date.parse(slots[3].expires) - Date.parse(slots[0].starts)).toBe(120000);
+  await post("student", "checkin", { token: slots[1].token }).expect(400);
+  await post("faculty2", "close", { sessionId }).expect(200);
   await post("student", "checkin", { token }).expect(200);
   await post("student", "checkin", { token }).expect(409);
   await post("faculty", "verify", { token }).expect(400);
+  await post("faculty", "close", { sessionId }).expect(200);
+  await post("student", "checkin", { token }).expect(400);
+  expect(await mongoose.model("ScanTicket").countDocuments({ sessionId })).toBe(0);
   await mongoose.model("ScanTicket").updateMany({}, { $set: { expires: new Date(0) } });
   await post("faculty", "verify", { token: card.token }).expect(400);
 });

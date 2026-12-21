@@ -15,21 +15,31 @@ export function Identity({ record }) {
   );
 }
 export function Code({ ticket }) {
-  const [left, set] = useState(120);
+  const [now, set] = useState(Date.now);
   useEffect(() => {
-    const tick = () => set(Math.ceil((Date.parse(ticket.expires) - Date.now()) / 1000));
+    const tick = () => set(Date.now());
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [ticket]);
-  const url = location.origin + "/desk#" + ticket.token;
+  const active = ticket.slots
+    ? ticket.slots.find((s) => Date.parse(s.starts) <= now && now < Date.parse(s.expires))
+    : ticket;
+  const left = active ? Math.ceil((Date.parse(active.expires) - now) / 1000) : 0;
+  const url = location.origin + "/desk#" + active?.token;
   return (
     <section className="desk-code">
       {ticket.roll ? <Identity record={ticket} /> : <h3>{ticket.label}</h3>}
       {left > 0 ? (
         <>
           <QRCodeSVG size={216} value={url} marginSize={4} title="Time-limited campus code" />
-          <p>Scan with your phone camera · {left}s remaining</p>
+          <p>Scan with your phone camera · {left}s remaining on this code</p>
+          {ticket.slots && (
+            <p>
+              Code {ticket.slots.indexOf(active) + 1} of {ticket.slots.length} · Session ends in{" "}
+              {Math.ceil((Date.parse(ticket.slots.at(-1).expires) - now) / 1000)}s
+            </p>
+          )}
           <input
             aria-label="Shareable scan link"
             readOnly
