@@ -64,6 +64,14 @@ async function check([role, email, password]) {
     step = "dashboard";
     await nav.waitFor({ timeout: 30000 });
     await p.waitForLoadState("networkidle");
+    step = "daily briefing";
+    await p.getByRole("region", { name: "Daily briefing" }).getByText(/unread/).first().waitFor();
+    step = "search";
+    await p.keyboard.press("Control+k");
+    const response = p.waitForResponse((r) => r.url().includes("/inbox?") && r.url().includes("q=inbox"));
+    await p.getByRole("combobox", { name: "Search pages" }).fill("inbox");
+    assert((await response).ok());
+    await p.keyboard.press("Escape");
     const links = await nav.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
     assert(links.includes("/profile") && links.includes("/inbox"));
     const denied = role === "super_admin" ? "/documents" : "/settings";

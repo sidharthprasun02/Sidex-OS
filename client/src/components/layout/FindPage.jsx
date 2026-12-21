@@ -1,6 +1,7 @@
 import { createElement, useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowUpRight, Search } from "lucide-react";
+import { useMessages } from "./Briefing";
+import { Mail, ArrowUpRight, Search } from "lucide-react";
 import { Modal } from "../ui";
 import { matches } from "./navigation";
 import { useAuth } from "../../hooks/useAuth";
@@ -10,7 +11,18 @@ export default function FindPage({ links, close }) {
   const input = useRef(null),
     results = useRef(null);
   const { can } = useAuth();
-  const items = matches(links, query, can);
+  const term = query.trim();
+  const searching = term.length >= 2 && can("read", "notices");
+  const response = useMessages(searching ? term : null);
+  const items = [
+    ...matches(links, query, can),
+    ...(response?.items || []).map((r) => [
+      r.path,
+      r.kind + " · " + r.title + " · " + r.date,
+      Mail,
+      r._id,
+    ]),
+  ];
   const go = useNavigate();
   function choose(path) {
     close();
@@ -34,7 +46,7 @@ export default function FindPage({ links, close }) {
     }
   }
   return (
-    <Modal title="Find a page" onClose={close}>
+    <Modal title="Search Sidex OS" onClose={close}>
       <div className="page-search">
         <Search size={18} />
         <input
@@ -44,7 +56,8 @@ export default function FindPage({ links, close }) {
           aria-controls="page-options"
           aria-activedescendant={items.length ? "page-" + index : undefined}
           aria-label="Search pages"
-          placeholder="Search by page or task"
+          maxLength={80}
+          placeholder="Pages, tasks, notices and reminders"
           value={query}
           onChange={(e) => {
             change(e.target.value);
@@ -61,7 +74,7 @@ export default function FindPage({ links, close }) {
             id={"page-" + i}
             aria-selected={index === i}
             tabIndex={-1}
-            key={url}
+            key={url + "-" + i}
             onClick={() => choose(url)}
           >
             {createElement(Icon, { size: 18 })}
@@ -70,7 +83,11 @@ export default function FindPage({ links, close }) {
           </button>
         ))}
       </div>
-      {!items.length && <p role="status">No matching pages. Try a different word.</p>}
+      {searching && !response && <p role="status">Searching inbox…</p>}{" "}
+      {response?.error && <p role="alert">Inbox search unavailable.</p>}{" "}
+      {!items.length && (!searching || response?.items) && (
+        <p role="status">No matches. Try a different word.</p>
+      )}
     </Modal>
   );
 }
