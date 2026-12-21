@@ -59,6 +59,11 @@ test.each(journeys)(
     expect(login.body.data.user.role).toBe(role);
     const summary = (await get("dashboard", token).expect(200)).body.data;
     expect(summary.role).toBe(role);
+    expect(Array.isArray(summary.cohorts)).toBe(["super_admin", "admin"].includes(role));
+    expect("CGPA" in summary.metrics).toBe(role === "student");
+    expect("Transfer requests" in summary.metrics).toBe(role === "accountant");
+    expect("Awaiting enrollment" in summary.metrics).toBe(role === "super_admin");
+    if (role === "super_admin") expect(summary.metrics["Awaiting enrollment"]).toBe(1);
     expect("Net today" in summary.metrics).toBe(
       ["super_admin", "admin", "accountant"].includes(role),
     );

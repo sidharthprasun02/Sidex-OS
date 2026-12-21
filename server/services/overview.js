@@ -4,9 +4,10 @@ import { studentDay } from "./student.js";
 import { Allocation, Facility } from "../models/Campus.js";
 import { Admission } from "../models/Registry.js";
 import { Session } from "../models/Session.js";
-import { Slot } from "../models/Teaching.js";
+import { Slot, Exam } from "../models/Teaching.js";
+import { transcript } from "./teaching.js";
 import { Opening, Application } from "../models/Careers.js";
-import { AcademicTerm, Enrollment } from "../models/Academic.js";
+import { AcademicTerm, Enrollment, Program, Department } from "../models/Academic.js";
 import { User } from "../models/User.js";
 import { policy } from "../config/grading.js";
 import { Assignment, Invoice, Notice, Submission } from "../models/Operations.js";
@@ -19,6 +20,46 @@ export async function overview(user) {
   const student = user.role === "student";
   const counters = {};
   const now = today();
+  if (student)
+    counters["Upcoming exams"] = Exam.countDocuments({
+      "candidates.student": user._id,
+      phase: "Scheduled",
+      date: { $gte: now },
+    });
+  if (user.role === "accountant") {
+    for (const kind of ["Transfer", "Scholarship"]) {
+      counters[kind + " requests"] = Invoice.aggregate([
+        { $match: { requests: { $elemMatch: { kind, status: "Pending" } } } },
+        { $unwind: "$requests" },
+        { $match: { "requests.kind": kind, "requests.status": "Pending" } },
+        { $count: "total" },
+      ]).then(([row]) => row?.total ?? 0);
+    }
+  }
+  if (allowed("settings")) {
+    counters["Registered students"] = User.countDocuments({ role: "student" });
+    counters["Active students"] = User.countDocuments({ role: "student", active: true });
+    counters["Awaiting enrollment"] = User.aggregate([
+      { $match: { role: "student", active: true } },
+      {
+        $lookup: {
+          from: Enrollment.collection.name,
+          localField: "_id",
+          foreignField: "student",
+          as: "enrollment",
+        },
+      },
+      { $match: { "enrollment.0": { $exists: false } } },
+      { $count: "total" },
+    ]).then(([row]) => row?.total ?? 0);
+    counters["Programs"] = Program.countDocuments();
+    counters["Attendance today"] = Attendance.aggregate([
+      { $match: { date: now, status: { $in: ["Present", "Absent"] } } },
+      {
+        $group: { _id: null, rate: { $avg: { $cond: [{ $eq: ["$status", "Present"] }, 100, 0] } } },
+      },
+    ]).then(([row]) => (row ? Math.round(row.rate) + "%" : "—"));
+  }
   if (allowed("settings"))
     counters["Unexpired sessions"] = Session.countDocuments({ expiresAt: { $gt: new Date() } });
   if (allowed("administration")) {
@@ -104,6 +145,22 @@ export async function overview(user) {
     }
     if (student) {
       day = await studentDay(user, ids);
+      const totals = day.attendance.reduce(
+        (sum, row) => ({ held: sum.held + row.held, present: sum.present + row.present }),
+        { held: 0, present: 0 },
+      );
+      metrics.Attendance = totals.held
+        ? Math.round((100 * totals.present) / totals.held) + "%"
+        : "—";
+      const report = await transcript(user, "marks", {
+        page: 1,
+        size: 1,
+        q: "",
+        sort: "code",
+        order: "asc",
+      });
+      metrics.CGPA =
+        report.totals.find((row) => row.program === day.enrollment?.program?.code)?.gpa ?? "—";
       metrics["Due work"] = day.due;
     } else {
       const tasks = await Assignment.distinct("_id", { course: { $in: ids } });
@@ -185,5 +242,44 @@ export async function overview(user) {
     });
   }
   metrics.Notices = await Notice.countDocuments(await noticesFor(user));
-  return { metrics, charts, deadlines, currentTerm, day };
+  const cohorts = allowed("administration")
+    ? await Enrollment.aggregate([
+        {
+          $group: {
+            _id: {
+              department: "$department",
+              program: "$program",
+              term: "$term",
+              semester: "$semester",
+              batch: "$batch",
+            },
+            count: { $sum: 1 },
+          },
+        },
+        ...[
+          ["department", Department],
+          ["program", Program],
+          ["term", AcademicTerm],
+        ].map(([name, model]) => ({
+          $lookup: {
+            from: model.collection.name,
+            localField: "_id." + name,
+            foreignField: "_id",
+            as: name,
+          },
+        })),
+        {
+          $project: {
+            _id: 0,
+            count: 1,
+            batch: "$_id.batch",
+            semester: "$_id.semester",
+            department: { $arrayElemAt: ["$department.code", 0] },
+            program: { $arrayElemAt: ["$program.code", 0] },
+            session: { $ifNull: [{ $arrayElemAt: ["$term.name", 0] }, "Unassigned"] },
+          },
+        },
+      ])
+    : undefined;
+  return { metrics, charts, deadlines, currentTerm, day, cohorts };
 }
