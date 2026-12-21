@@ -20,6 +20,26 @@ Sidharth Prasun (@sidharthprasun02) maintains the project.
 
 ## Feature guide
 
+### Course library
+
+Open **Assignments → Course library → Select a course**. Faculty can publish
+lecture notes with an optional HTTPS resource link. Choose zero questions for
+a reading or add up to five three-option questions with answer explanations.
+Review carefully before publishing. Published lessons are fixed and lock the
+course against deletion or a change of cohort.
+
+Students can mark readings complete or submit one quiz attempt. Reopen a
+completed quiz to compare answers with the instructor's explanations.
+Progress counts completed readings and submitted quizzes equally. Faculty see
+completion counts and average scores among students who attempted each quiz.
+Practice scores do not change exam marks.
+
+Assignments and answers accept a shared HTTPS file link. Set access at the
+file provider for the intended recipients. Sidex OS does not copy the file
+or change its sharing permissions.
+
+### Other workflows
+
 | Area | How it works |
 | --- | --- |
 | Admissions and enrollment | Staff create departments and programs, preview a CSV import, then enroll students by batch, semester and section. Promotion preserves previous academic records. |

@@ -1,3 +1,4 @@
+import Learning, { Attachment } from "./Learning";
 import { useState } from "react";
 import { Card, Button, Badge, Modal } from "../../components/ui";
 import { useAuth } from "../../hooks/useAuth";
@@ -147,7 +148,12 @@ export default function Operations({ kind, task, onBack, refresh }) {
           </small>
         </>
       ),
-      Answer: (r) => <div className="op-body">{r.body}</div>,
+      Answer: (r) => (
+        <div className="op-body">
+          {r.body}
+          <Attachment url={r.attachment} />
+        </div>
+      ),
       Review: (r) =>
         r.score != null ? (
           <>
@@ -282,10 +288,12 @@ export default function Operations({ kind, task, onBack, refresh }) {
           </Button>
         )}
       </div>
+      {kind === "assignments" && <Learning />}
       {task ? (
         <Card>
           <Badge>{audience(task)}</Badge>
           <p className="op-body">{task.body}</p>
+          <Attachment url={task.attachment} />
           <p>
             Due {date(task.due)} · End of day IST · {task.maximum} points
           </p>

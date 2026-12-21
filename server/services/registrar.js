@@ -1,3 +1,4 @@
+import { Lesson } from "../models/Learning.js";
 import mongoose from "mongoose";
 import { Assignment, Notice, Family, Subscription } from "../models/Operations.js";
 import { logMutation } from "./audit.js";
@@ -57,7 +58,9 @@ export async function unused(key, id) {
     fail(409, "This enrollment has promotion history.");
   if (
     key === "courses" &&
-    ((await Assignment.exists({ course: id })) || (await Notice.exists({ course: id })))
+    ((await Lesson.exists({ course: id })) ||
+      (await Assignment.exists({ course: id })) ||
+      (await Notice.exists({ course: id })))
   )
     conflict();
   if (key === "departments" && (await Notice.exists({ department: id }))) conflict();
@@ -125,6 +128,7 @@ export async function prepare(key, input, actor, current) {
       if (
         changed(["program", "batch", "semester", "section", "credits", "code"]) &&
         ((await Exam.exists({ course: current._id })) ||
+          (await Lesson.exists({ course: current._id })) ||
           (await Assignment.exists({ course: current._id })) ||
           (await Notice.exists({ course: current._id })) ||
           (await Mark.exists({ course: current._id })) ||

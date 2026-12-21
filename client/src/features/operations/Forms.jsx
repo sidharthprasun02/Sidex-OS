@@ -38,8 +38,14 @@ const schemas = {
     batch: z.union([z.literal(""), z.coerce.number().int().min(1900).max(2200)]).optional(),
     department: z.string().optional(),
   },
-  assignments: { title, body, due, maximum: z.coerce.number().int().min(1).max(1000) },
-  submit: { body },
+  assignments: {
+    title,
+    body,
+    attachment: z.string().max(1000).optional(),
+    due,
+    maximum: z.coerce.number().int().min(1).max(1000),
+  },
+  submit: { body, attachment: z.string().max(1000).optional() },
   review: { score: z.coerce.number().int().min(0), feedback: body },
   deadline: { due },
   remove: {},
@@ -233,6 +239,13 @@ export default function Form({ mode, path, row, task, done }) {
             {input("due", "New deadline (IST)", { type: "date", min: today() })}
           </>
         )}
+        {["assignments", "submit"].includes(mode) &&
+          input("attachment", "Shared file link (optional, HTTPS)", {
+            type: "url",
+            required: false,
+            maxLength: 1000,
+            pattern: "https://.*",
+          })}{" "}
         {["fees", "assignments"].includes(mode) &&
           input("due", "Due date (IST)", {
             type: "date",

@@ -170,6 +170,35 @@ test("weekly timetable rejects room, cohort and faculty overlaps but allows adja
   await call("hod", "delete", "timetable/" + first.id, { version: 0 }).expect(409);
   await call("hod", "delete", "timetable/" + first.id, { version: 1 }).expect(200);
 });
+test("course lessons protect solutions, grade once and keep student progress private", async () => {
+  const data = {
+    course: c1,
+    title: "Practice",
+    notes: "Read chapter one",
+    questions: [
+      { prompt: "Two plus two?", options: ["3", "4", "5"], correct: 1, feedback: "Add two pairs." },
+    ],
+  };
+  await call("faculty2", "post", "lessons", data).expect(404);
+  await call("student", "post", "lessons", data).expect(403);
+  await call("faculty", "post", "lessons", { ...data, attachment: "javascript:alert(1)" }).expect(
+    400,
+  );
+  const lesson = (await call("faculty", "post", "lessons", data).expect(201)).body.data.id;
+  const path = "lessons?course=" + c1 + "&page=1&size=5&q=&sort=createdAt&order=desc";
+  const before = await get("student", path);
+  expect(before.items[0].questions[0]).toEqual({
+    prompt: "Two plus two?",
+    options: ["3", "4", "5"],
+  });
+  const send = (answers) => call("student", "post", "lessons/complete", { lesson, answers });
+  await send([]).expect(400);
+  expect((await send([1]).expect(201)).body.data.score).toBe(1);
+  await send([0]).expect(409);
+  expect((await get("student", path)).done).toBe(1);
+  expect((await get("student2", path)).done).toBe(0);
+  expect((await get("faculty", path)).items[0].mean).toBe(1);
+});
 test("submission privacy, course ownership, bounded grades and optimistic review", async () => {
   const task = {
     course: c1,

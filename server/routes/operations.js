@@ -1,3 +1,4 @@
+import { attachment, learning } from "./learning.js";
 import { Router } from "express";
 import { broadcast } from "../services/push.js";
 import {
@@ -19,6 +20,7 @@ import { User } from "../models/User.js";
 import { mutate, target } from "../services/registrar.js";
 import { assignmentFor, list, today, statuses } from "../services/operations.js";
 export const operations = Router();
+operations.use(learning);
 const resources = {
   fees: [statuses, ["due", "amount", "title"]],
   notices: [["Course", "General", "Important"], ["title"]],
@@ -203,7 +205,7 @@ write(
   "post",
   "/assignments",
   "create",
-  { course: id, title, body, due, maximum: z.number().int().min(1).max(1000) },
+  { course: id, title, body, attachment, due, maximum: z.number().int().min(1).max(1000) },
   async (user, data) => {
     await target("courses", data.course, user);
     if (data.due < today()) fail(400, "Choose today or a later date.");
@@ -216,11 +218,17 @@ write("delete", "/assignments/:id", "delete", {}, async (user, data, key) => {
     fail(409, "Assignments with submissions must be retained.");
   return row.deleteOne().then(() => row);
 });
-write("post", "/assignments/:id/submit", "submit", { body }, async (user, data, key) => {
-  const task = await assignmentFor(user, key);
-  if (task.due < today()) fail(409, "The submission deadline has passed.");
-  return Submission.create({ ...data, assignment: key, student: user._id });
-});
+write(
+  "post",
+  "/assignments/:id/submit",
+  "submit",
+  { body, attachment },
+  async (user, data, key) => {
+    const task = await assignmentFor(user, key);
+    if (task.due < today()) fail(409, "The submission deadline has passed.");
+    return Submission.create({ ...data, assignment: key, student: user._id });
+  },
+);
 write(
   "patch",
   "/submissions/:id/review",

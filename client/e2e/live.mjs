@@ -88,6 +88,18 @@ async function check([role, email, password]) {
       await p.waitForURL(site + path);
       await p.waitForLoadState("networkidle", { timeout: 25000 });
       const main = p.locator("main");
+      if (path === "/assignments") {
+        await main.getByText("Course library · Notes and quizzes", { exact: true }).click();
+        const picker = main.locator("details .course-pick select");
+        await picker.waitFor();
+        await p.waitForLoadState("networkidle");
+        if ((await picker.locator("option").count()) > 1) {
+          const loaded = p.waitForResponse((r) => r.url().includes("/lessons?"));
+          await picker.selectOption({ index: 1 });
+          assert((await loaded).ok());
+          console.log("Course library loaded", role);
+        } else console.log("Course library opened without courses", role);
+      }
       if (path === "/insights" || path === "/performance") {
         const picker = main.locator(".course-pick select");
         if ((await picker.locator("option").count()) > 1) {
