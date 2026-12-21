@@ -2,14 +2,44 @@
 
 # Sidex OS
 
-## Project history and credits
+Sidex OS helps colleges manage classes, exams, fees and campus services.
+Sidharth Prasun (@sidharthprasun02) maintains the project.
+[Open Sidex OS](https://sidex-os-erp.vercel.app) · [Project history and credits](CREDITS.md)
 
-Sidharth Prasun (@sidharthprasun02) maintains Sidex OS. This repository
-continues the earlier ERP project, with contributions from Arpit Kaushik
-(@arpit-ka), Aditya Singh (@aditya-2441), and Shivam Singh (@sikarwarshivam).
-The initial snapshot carries forward their work. The maintainer archived
-the original 67 commits through `efa4d044fe563ebe6ad66ff133720df2674417fc`
-with their original authorship intact.
+## How the seven roles work
+
+| Role | Typical workflow |
+| --- | --- |
+| Super Admin | Configure the institution, create privileged accounts, review audit events and revoke sessions. |
+| Office Admin | Register a batch, enroll students, assign subjects and manage office requests. |
+| HOD | Review department workload and arrange cover when a lecturer is on leave. |
+| Faculty | Select an assigned class, record attendance, review submissions and enter marks. |
+| Student | Check the agenda, submit coursework, review results and download receipts. |
+| Accountant | Record payments, reconcile references and handle corrections. |
+| Parent | Open the family portal to review linked students. An unlinked account has no student records. |
+
+## Feature guide
+
+| Area | How it works |
+| --- | --- |
+| Admissions and enrollment | Staff create departments and programs, preview a CSV import, then enroll students by batch, semester and section. Promotion preserves previous academic records. |
+| Timetable and cover | Weekly periods feed the lecture register. Approved leave exposes uncovered classes. The system checks substitutes against teaching periods, exams and other bookings. |
+| Attendance | Faculty select a date and period, fill unmarked rows and correct individual entries. Students see subject percentages and warnings below 75%. |
+| Assignments | Faculty set deadlines and review student submissions. Extending a deadline can reopen work. Assignment scores remain separate from exam marks. |
+| Exams and results | Staff schedule exams, allocate seating and duties, enter internal and external marks and publish results. Students can check results and request revaluation. |
+| Performance | Teachers compare attendance, coursework completion and result trends. Missing submissions count toward incomplete work, including assignments still open. |
+| Fees | Staff issue invoices, record payments with references and review scholarship applications. Approved corrections preserve the original receipt. Bank transfers and refunds happen separately. |
+| Hostel and transport | Students request a bed or route and pickup stop. Transfers keep the current allocation until approval. Staff recheck capacity before assigning a place. Pickup times are scheduled. |
+| Library | Students reserve titles. Staff manage lending and returns against the catalogue. |
+| Communication | Staff target notices to audiences. Users check their inbox and opt into supported alerts. Email and browser push depend on deployment configuration. |
+| Student support | Students submit requests and follow their status. Staff handle support cases, document requests and verification. |
+| Placements | Staff publish openings and manage applications, interviews and offers. Students follow progress without access to private recruiter contacts. |
+| Institutional operations | Staff manage leave, assets, events and alumni records. Authorized users review reports and export occupancy data. |
+| Account security | Users change temporary passwords on first login. The API checks roles and record ownership. Administrators can revoke sessions and review logged changes. |
+
+For a practical demo, use the disposable installation below. Mark one student absent,
+sign in as that student to check the subject percentage, then correct the mark
+as faculty and refresh the student's view. Avoid using real records for demonstrations.
 
 ## Documentation
 
@@ -179,7 +209,7 @@ Lists use page, size, q, sort, order and resource-specific filters. Amounts use 
 
 ## Checks and future work
 
-Run `npm run lint` in each application, `npm test` in server and `npm run build` in client with VITE_API_URL set. Tests use a disposable database. Before using real student data, review dependency advisories, institutional privacy requirements, backup and recovery procedures and load limits. Future work includes payment reversals, assignment attachments and browser regression tests.
+Run `npm run lint` in each application, `npm test` in server and `npm run build` in client with VITE_API_URL set. Tests use a disposable database. Before using real student data, review dependency advisories, institutional privacy requirements, backup and recovery procedures and load limits. Future work includes assignment attachments and expanded browser regression coverage.
 
 ## Gmail delivery without a custom domain
 
