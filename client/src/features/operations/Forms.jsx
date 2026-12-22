@@ -49,7 +49,10 @@ const schemas = {
     maximum: z.coerce.number().int().min(1).max(1000),
   },
   submit: { body, attachment: z.string().max(1000).optional() },
-  review: { score: z.coerce.number().int().min(0), feedback: body },
+  review: { score: z.coerce.number().int().min(0).optional(), feedback: body },
+  revision: { feedback: body },
+  recheck: { reason: body },
+  exemption: { email: z.email(), reason: body.max(300), restore: z.boolean() },
   deadline: { due },
   remove: {},
 };
@@ -60,6 +63,9 @@ const verbs = {
   notices: "Publish notice",
   submit: "Submit answer",
   review: "Save review",
+  revision: "Request resubmission",
+  recheck: "Request re-evaluation",
+  exemption: "Save exemption decision",
   deadline: "Extend deadline",
   remove: "Remove",
 };
@@ -121,6 +127,8 @@ export default function Form({ mode, path, row, task, done }) {
     shouldUnregister: true,
     defaultValues: mode === "fees" ? { lines: [{ label: "Tuition", amount: "" }] } : {},
   });
+  const [criteria, setCriteria] = useState([]);
+  const fileRef = useRef(null);
   const [template, setTemplate] = useState([]);
   useEffect(() => {
     if (mode !== "fees") return;
@@ -151,7 +159,7 @@ export default function Form({ mode, path, row, task, done }) {
     </label>
   );
   const saving = useRef(false);
-  async function save(fields) {
+  async function save(fields, form) {
     if (saving.current) return;
     setError("");
     const data = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== ""));
@@ -159,20 +167,60 @@ export default function Form({ mode, path, row, task, done }) {
     if (mode === "fees") data.amount = data.lines.reduce((sum, l) => sum + l.amount, 0);
     if (mode === "assignments" || (mode === "notices" && audience === "course"))
       data.course = course;
-    if (mode === "review") data.version = row.__v;
+    if (["review", "revision", "recheck"].includes(mode) || (mode === "submit" && row))
+      data.version = row.__v;
+    if (mode === "revision") data.revision = true;
+
+    if (mode === "assignments") {
+      data.allowLate = form.has("allowLate");
+      if (form.get("opens")) data.opens = form.get("opens");
+      data.rubric = criteria.map((_, i) => ({
+        label: form.get("criterion" + i),
+        points: Number(form.get("points" + i)),
+      }));
+      if (criteria.length && data.rubric.reduce((sum, r) => sum + r.points, 0) !== data.maximum)
+        return setError("Rubric points must equal the maximum score.");
+    }
+    if (mode === "review" && task.rubric?.length)
+      data.marks = task.rubric.map((_, i) => Number(form.get("mark" + i)));
+    const upload = fileRef.current?.files?.[0];
+    if (upload) {
+      if (
+        upload.size > 16384 ||
+        !upload.size ||
+        upload.name.length > 80 ||
+        !/^\w[\w .-]*\.txt$/i.test(upload.name)
+      )
+        return setError("Use a non-empty .txt file up to 16 KiB with a simple filename.");
+      try {
+        data.file = {
+          name: upload.name,
+          text: new TextDecoder("utf-8", { fatal: true }).decode(await upload.arrayBuffer()),
+        };
+      } catch {
+        return setError("Choose a UTF-8 plain text file.");
+      }
+    }
     if (mode === "deadline") data.previous = row.due;
     try {
       saving.current = true;
       await api.request({
         url: path,
         method:
-          mode === "remove" ? "delete" : ["review", "deadline"].includes(mode) ? "patch" : "post",
+          mode === "remove"
+            ? "delete"
+            : ["review", "revision", "deadline"].includes(mode)
+              ? "patch"
+              : "post",
         data,
       });
       announce(
         {
           remove: "Record removed",
           review: "Review saved",
+          revision: "Revision requested",
+          recheck: "Re-evaluation requested",
+          exemption: "Exemption updated",
           deadline: "Deadline extended.",
           submit: "Answer submitted",
           payments: "Payment recorded",
@@ -189,7 +237,12 @@ export default function Form({ mode, path, row, task, done }) {
     }
   }
   return (
-    <form onSubmit={handleSubmit(save)}>
+    <form
+      onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return handleSubmit((fields) => save(fields, form))(event);
+      }}
+    >
       <fieldset disabled={isSubmitting} className="op-form">
         {mode === "remove" && <p>Remove “{row.title}”? This cannot be undone.</p>}
         {mode === "fees" && <StudentNeed />}
@@ -254,12 +307,71 @@ export default function Form({ mode, path, row, task, done }) {
         {["notices", "assignments", "submit"].includes(mode) &&
           area(
             "body",
-            mode === "assignments"
-              ? "Instructions"
-              : mode === "submit"
-                ? "Your answer · one submission only"
-                : "Message",
+            mode === "assignments" ? "Instructions" : mode === "submit" ? "Your answer" : "Message",
           )}
+        {["assignments", "submit"].includes(mode) && (
+          <label className="field">
+            Private attachment · UTF-8 text, up to 16 KiB
+            <input type="file" accept=".txt" ref={fileRef} />
+          </label>
+        )}
+        {mode === "assignments" && (
+          <>
+            <label className="field">
+              Opens on (IST, optional)
+              <input name="opens" type="date" />
+            </label>
+            <label>
+              <input type="checkbox" name="allowLate" style={{ width: "auto" }} /> Accept late
+              submissions
+            </label>
+            <strong>Grading rubric · optional</strong>
+            {criteria.map((_, i) => (
+              <div className="flex gap-2" key={i}>
+                <label>
+                  Criterion {i + 1}
+                  <input required maxLength={80} name={"criterion" + i} />
+                </label>
+                <label>
+                  Points
+                  <input required type="number" min="1" max="1000" name={"points" + i} />
+                </label>
+              </div>
+            ))}
+            <div className="flex flex-wrap gap-3">
+              {criteria.length < 12 && (
+                <button
+                  type="button"
+                  className="op-link"
+                  onClick={() => setCriteria([...criteria, true])}
+                >
+                  Add criterion
+                </button>
+              )}
+              {!!criteria.length && (
+                <button
+                  type="button"
+                  className="op-link"
+                  onClick={() => setCriteria(criteria.slice(0, -1))}
+                >
+                  Remove last criterion
+                </button>
+              )}
+            </div>
+          </>
+        )}
+        {mode === "exemption" && (
+          <>
+            {input("email", "Enrolled student email", { type: "email" })}
+            {input("reason", "Reason", { maxLength: 300 })}
+            <label>
+              <input type="checkbox" style={{ width: "auto" }} {...register("restore")} /> Restore
+              assignment requirement
+            </label>
+          </>
+        )}
+        {mode === "recheck" && area("reason", "What should be reviewed again?")}
+        {mode === "revision" && area("feedback", "Changes required")}
         {mode === "deadline" && (
           <>
             <p>
@@ -356,12 +468,26 @@ export default function Form({ mode, path, row, task, done }) {
         {mode === "review" && (
           <>
             <p className="whitespace-pre-wrap">{row.body}</p>
-            {input("score", "Score out of " + task.maximum, {
-              type: "number",
-              min: 0,
-              max: task.maximum,
-              defaultValue: row.score,
-            })}
+            {task.rubric?.length
+              ? task.rubric.map((r, i) => (
+                  <label className="field" key={i}>
+                    {r.label} / {r.points}
+                    <input
+                      required
+                      type="number"
+                      name={"mark" + i}
+                      min="0"
+                      max={r.points}
+                      defaultValue={row.marks?.[i]}
+                    />
+                  </label>
+                ))
+              : input("score", "Score out of " + task.maximum, {
+                  type: "number",
+                  min: 0,
+                  max: task.maximum,
+                  defaultValue: row.score,
+                })}
             {area("feedback", "Feedback")}
           </>
         )}

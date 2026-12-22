@@ -161,14 +161,24 @@ export async function overview(user) {
       metrics["Courses without register today"] = scheduled.length - recorded.length;
     }
     if (allowed("performance")) {
-      deadlines = await Assignment.find({ course: { $in: ids }, due: { $gte: today() } })
+      deadlines = await Assignment.find({
+        ...(student ? { "exemptions.student": { $ne: user._id } } : {}),
+        course: { $in: ids },
+        due: { $gte: today() },
+      })
         .sort({ due: 1, _id: 1 })
         .limit(5)
         .select("title due course")
         .populate("course", "code section semester")
         .lean();
       const work = await Submission.aggregate([
-        { $match: { assignment: { $in: deadlines.map((t) => t._id) } } },
+        {
+          $match: {
+            ...(student ? { student: user._id } : {}),
+            revision: { $ne: true },
+            assignment: { $in: deadlines.map((t) => t._id) },
+          },
+        },
         {
           $group: {
             _id: "$assignment",
@@ -209,7 +219,8 @@ export async function overview(user) {
       const tasks = await Assignment.distinct("_id", { course: { $in: ids } });
       metrics["Awaiting review"] = await Submission.countDocuments({
         assignment: { $in: tasks },
-        score: { $exists: false },
+        revision: { $ne: true },
+        $or: [{ score: { $exists: false } }, { request: { $exists: true } }],
       });
     }
     const trendQuery = Attendance.aggregate([

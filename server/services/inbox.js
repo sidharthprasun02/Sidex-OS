@@ -87,13 +87,18 @@ export async function inboxItems(user, remindersOnly = false) {
             );
         }
       }
-    const work = await Assignment.find({ course: { $in: await courseIds(user) }, due: upcoming })
+    const work = await Assignment.find({
+      "exemptions.student": { $ne: student },
+      course: { $in: await courseIds(user) },
+      due: upcoming,
+    })
       .select("title due")
       .lean();
     const done = new Set(
       (
         await Submission.distinct("assignment", {
           student,
+          revision: { $ne: true },
           assignment: { $in: work.map((w) => w._id) },
         })
       ).map(String),

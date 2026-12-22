@@ -21,6 +21,23 @@ function model(name, fields, unique) {
   if (unique) schema.index(unique, { unique: true });
   return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
+const file = new Schema(
+  { name: line(80), text: { type: String, required: true, maxlength: 16384 } },
+  { _id: false },
+);
+const attempt = {
+  body: line(3000),
+  attachment: String,
+  file,
+  submittedAt: Date,
+  late: Boolean,
+  feedback: String,
+  score: { type: Number, min: 0, max: 1000 },
+  marks: { type: [Number], default: undefined },
+  reviewer: ref("User", false),
+  request: String,
+  revision: Boolean,
+};
 export const Assignment = model(
   "Assignment",
   {
@@ -28,6 +45,11 @@ export const Assignment = model(
     course: ref("Course"),
     due: line(10),
     attachment: String,
+    opens: String,
+    allowLate: Boolean,
+    file,
+    rubric: [{ _id: false, label: line(80), points: { type: Number, min: 1, max: 1000 } }],
+    exemptions: [{ _id: false, student: ref("User"), reason: line(300) }],
     maximum: { type: Number, required: true, min: 1, max: 1000 },
   },
   { course: 1, title: 1 },
@@ -37,11 +59,8 @@ export const Submission = model(
   {
     assignment: ref("Assignment"),
     student: ref("User"),
-    body: line(3000),
-    score: { type: Number, min: 0, max: 1000 },
-    attachment: String,
-    feedback: String,
-    reviewer: ref("User", false),
+    ...attempt,
+    history: [{ ...attempt, at: Date, event: String, _id: false }],
   },
   { assignment: 1, student: 1 },
 );

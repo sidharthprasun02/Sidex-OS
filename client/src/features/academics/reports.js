@@ -27,6 +27,11 @@ export function performanceCSV({ items, course, asOf, stats }) {
       "Grade",
       "Submitted",
       "Assigned",
+      "Open",
+      "Upcoming",
+      "Exempt",
+      "Late",
+      "Past deadlines complete %",
       "Overdue",
       "Reviewed",
       "Coursework %",
@@ -52,7 +57,12 @@ export function performanceCSV({ items, course, asOf, stats }) {
       r.total,
       r.letter,
       r.submitted,
-      stats.tasks,
+      stats.tasks - (r.exempt || 0),
+      r.open,
+      r.upcoming,
+      r.exempt,
+      r.late,
+      r.progress,
       r.overdue,
       r.reviewed,
       r.coursework,
@@ -118,7 +128,17 @@ export async function performancePDF({ items, course, asOf, stats }, personal) {
     if (personal) {
       const r = items[0];
       line("Coursework", 690, 36);
-      line(r.submitted + " submitted out of " + stats.tasks + " assignments", 755);
+      line(
+        r.submitted +
+          " submitted, " +
+          r.open +
+          " open, " +
+          r.overdue +
+          " overdue, " +
+          r.exempt +
+          " exempt",
+        755,
+      );
       line(
         "Recent reviewed scores   ·   " + (r.recent.map(percentage).join("   /   ") || "—"),
         825,

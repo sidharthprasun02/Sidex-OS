@@ -59,6 +59,12 @@ export function createApp(config) {
       inflate: false,
       type: (req) => req.method === "PATCH" && req.originalUrl === "/api/settings/institution",
     }),
+    express.json({
+      limit: "64kb",
+      inflate: false,
+      type: (req) =>
+        req.method === "POST" && /^\/assignments(\/[a-f0-9]{24}\/submit)?$/i.test(req.path),
+    }),
     express.json({ limit: "12kb", inflate: false }),
     validatePayload,
     cookieParser(),

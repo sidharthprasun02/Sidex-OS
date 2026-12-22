@@ -7,7 +7,7 @@ export const opsMenu = [
 ];
 export const options = {
   assignments: {
-    filters: ["Open", "Closed"],
+    filters: ["Upcoming","Open", "Closed"],
     sorts: { due: "Deadline", title: "Title" },
     hint: "Classwork, submissions and feedback.",
   },
@@ -46,7 +46,7 @@ export const options = {
     sorts: { resource: "Area", name: "Person" },
     hint: "Changes to college records.",
   },
-  submissions: { filters: ["Pending", "Reviewed"], sorts: { score: "Score" } },
+  submissions: { filters: ["Pending", "Reviewed","Re-evaluation requested","Resubmission required","Late submitted"], sorts: { score: "Score" } },
 };
 export const money = (n) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(n / 100);

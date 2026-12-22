@@ -7,6 +7,7 @@ import { roles } from "../../utils/roles";
 import { Records, Tools } from "../teaching/Controls";
 import { today, useList } from "../teaching/data";
 import { date, money, options, opsMenu } from "./menu";
+import { WorkHistory, WorkFile, Rubric } from "./Work";
 import Form from "./Forms";
 import Alerts from "../family/Alerts";
 import { Applications, Reports, DemoCheckout } from "./FinancePanel";
@@ -123,18 +124,25 @@ export default function Operations({ kind, task, onBack, refresh }) {
         <>
           {date(r.due)}
           <small>
-            {r.due < today() ? "Closed" : "Open"} · {r.maximum} points
+            {r.opens > today()
+              ? "Upcoming"
+              : r.due < today()
+                ? r.allowLate
+                  ? "Late work accepted"
+                  : "Closed"
+                : "Open"}{" "}
+            · {r.maximum} points
           </small>
         </>
       ),
       Progress: (r) =>
         student
-          ? r.reviewed
-            ? "Reviewed"
-            : r.submitted
-              ? "Submitted"
-              : "Not submitted"
-          : r.reviewed + " of " + r.submitted + " reviewed",
+          ? r.status + (r.recheck ? " · Re-evaluation requested" : "")
+          : r.reviewed +
+            " of " +
+            r.submitted +
+            " reviewed" +
+            (r.rechecks ? " · " + r.rechecks + " re-evaluation requests" : ""),
       Actions: (r) => (
         <div className="op-actions">
           <button className="op-link" onClick={() => select(r)}>
@@ -151,7 +159,7 @@ export default function Operations({ kind, task, onBack, refresh }) {
         <>
           {r.student.name}
           <small>
-            {r.student.email} · {date(r.createdAt)}
+            {r.student.email} · {date(r.submittedAt || r.createdAt)} {r.late ? " · Late" : ""}
           </small>
         </>
       ),
@@ -159,30 +167,51 @@ export default function Operations({ kind, task, onBack, refresh }) {
         <div className="op-body">
           {r.body}
           <Attachment url={r.attachment} />
+          <WorkFile file={r.file} />
+          {action("Submission history", "history", "", r)}
         </div>
       ),
-      Review: (r) =>
-        r.score != null ? (
-          <>
-            <Badge>
-              {r.score} / {task.maximum}
-            </Badge>
-            <div className="op-body">{r.feedback}</div>
-          </>
-        ) : (
-          "Pending"
-        ),
-      ...(can("update", "assignments")
-        ? {
-            Actions: (r) =>
-              action(
-                r.score == null ? "Review" : "Edit review",
+      Review: (r) => (
+        <>
+          {r.revision ? (
+            "Resubmission required"
+          ) : r.score == null ? (
+            "Pending"
+          ) : (
+            <>
+              <Badge>
+                {r.score} / {task.maximum}
+              </Badge>
+              <Rubric task={task} row={r} />
+            </>
+          )}
+          <div className="op-body">{r.feedback}</div>
+          {r.request && <p>Re-evaluation requested · {r.request}</p>}
+        </>
+      ),
+      Actions: (r) => (
+        <div className="op-actions">
+          {student &&
+            r.revision &&
+            (task.due >= today() || task.allowLate) &&
+            action("Resubmit", "submit", "/assignments/" + task._id + "/submit", r)}
+          {student &&
+            r.score != null &&
+            !r.request &&
+            action("Request re-evaluation", "recheck", "/submissions/" + r._id + "/recheck", r)}
+          {can("update", "assignments") && !r.revision && (
+            <>
+              {action(
+                r.request ? "Re-evaluate" : r.score == null ? "Review" : "Edit review",
                 "review",
                 "/submissions/" + r._id + "/review",
                 r,
-              ),
-          }
-        : {}),
+              )}
+              {action("Request resubmission", "revision", "/submissions/" + r._id + "/review", r)}
+            </>
+          )}
+        </div>
+      ),
     },
     notices: {
       Announcement: (r) => (
@@ -304,13 +333,35 @@ export default function Operations({ kind, task, onBack, refresh }) {
           <Badge>{audience(task)}</Badge>
           <p className="op-body">{task.body}</p>
           <Attachment url={task.attachment} />
+          <WorkFile file={task.file} />
+          <Rubric task={task} />
+          {task.opens && <p>Opens {date(task.opens)} IST</p>}
+          {task.allowLate && <p>Late submissions accepted</p>}
+          {task.exemption && <p>Exempted · {task.exemption}</p>}
+          {can("update", "assignments") && (
+            <>
+              {action(
+                "Manage exemption",
+                "exemption",
+                "/assignments/" + task._id + "/exemption",
+                task,
+              )}
+              {task.exemptions?.map((x) => (
+                <p key={x.student?._id}>
+                  {x.student?.email} · {x.reason}
+                </p>
+              ))}
+            </>
+          )}
           <p>
             Due {date(task.due)} · End of day IST · {task.maximum} points
           </p>
           {student &&
             list.data &&
             !list.data.total &&
-            task.due >= today() &&
+            !task.exemption &&
+            (!task.opens || task.opens <= today()) &&
+            (task.due >= today() || task.allowLate) &&
             action("Submit answer", "submit", "/assignments/" + task._id + "/submit")}
         </Card>
       ) : (
@@ -322,9 +373,20 @@ export default function Operations({ kind, task, onBack, refresh }) {
           <Tools
             list={list}
             filters={
-              kind === "fees" && can("reverse", "fees")
-                ? [...config.filters, "Reversals"]
-                : config.filters
+              kind === "assignments" && student
+                ? [
+                    "Upcoming",
+                    "Pending",
+                    "Submitted",
+                    "Overdue",
+                    "Late submitted",
+                    "Evaluated",
+                    "Resubmission required",
+                    "Exempted",
+                  ]
+                : kind === "fees" && can("reverse", "fees")
+                  ? [...config.filters, "Reversals"]
+                  : config.filters
             }
             sorts={{ createdAt: "Created", ...config.sorts }}
           />
@@ -338,7 +400,9 @@ export default function Operations({ kind, task, onBack, refresh }) {
       </Card>
       {editor && (
         <Modal title={editor.label} onClose={() => set(null)}>
-          {editor.mode === "checkout" ? (
+          {editor.mode === "history" ? (
+            <WorkHistory row={editor.row} task={task} />
+          ) : editor.mode === "checkout" ? (
             <DemoCheckout
               row={editor.row}
               done={() => {

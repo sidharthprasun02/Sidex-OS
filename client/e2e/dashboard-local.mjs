@@ -270,6 +270,71 @@ try {
       await p.getByText("Forgot password?").click();
       await p.getByText("Recover access").waitFor();
     }
+    if (["faculty", "student"].includes(role)) {
+      const task = {
+        _id: "task",
+        author: { name: "Test" },
+        course: { code: "CS", name: "Computing" },
+        title: "Notes",
+        body: "Explain",
+        due: "2099-01-01",
+        maximum: 5,
+        status: "Pending",
+        rubric: [{ label: "Accuracy", points: 5 }],
+      };
+      const work = {
+        _id: "answer",
+        __v: 0,
+        body: "My answer",
+        student: { name: "Test", email: "student@example.test" },
+        createdAt: "2026-01-01",
+      };
+      const data = (items) => ({
+        json: { success: true, data: { items, page: 1, total: items.length, size: 20 } },
+      });
+      await p.route("**/api/assignments?*", (route) => route.fulfill(data([task])));
+      await p.route("**/api/submissions?*", (route) =>
+        route.fulfill(data(role === "faculty" ? [work] : [])),
+      );
+      await p.route("**/api/assignments/task/submit", (route) =>
+        route.fulfill({ json: { success: true, data: {} } }),
+      );
+      await p.route("**/api/submissions/answer/review", (route) =>
+        route.fulfill({ json: { success: true, data: {} } }),
+      );
+      await p.goto(host + "/assignments");
+      const click = (name) => p.getByRole("button", { name, exact: true }).first().click();
+      if (role === "faculty") {
+        await click("View submissions");
+        await click("Review");
+        await p.getByLabel("Accuracy / 5").fill("4");
+        await p.getByLabel("Feedback").fill("Good");
+        const pending = p.waitForRequest("**/api/submissions/answer/review");
+        await click("Save review");
+        assert.deepEqual((await pending).postDataJSON(), {
+          feedback: "Good",
+          marks: [4],
+          version: 0,
+        });
+      } else {
+        await click("View work");
+        await click("Submit answer");
+        await p.getByLabel("Your answer").fill("Answer");
+        await p
+          .locator("input[type=file]")
+          .setInputFiles({
+            name: "notes.txt",
+            mimeType: "text/plain",
+            buffer: globalThis.Buffer.from("Example"),
+          });
+        const pending = p.waitForRequest("**/api/assignments/task/submit");
+        await p.locator("form").getByRole("button", { name: "Submit answer" }).click();
+        assert.deepEqual((await pending).postDataJSON().file, {
+          name: "notes.txt",
+          text: "Example",
+        });
+      }
+    }
     if (role === "student") {
       await p.goto(host + "/attendance");
       await p.getByLabel("Warn me below").selectOption("80");

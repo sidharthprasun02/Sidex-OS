@@ -13,7 +13,7 @@ import { dispatch, dispatchReminders } from "../services/notifications.js";
 import { today } from "../services/operations.js";
 import { forecast } from "../services/analytics.js";
 import { fitScores } from "../services/analytics.js";
-import { Subscription, Notice } from "../models/Operations.js";
+import { Assignment, Submission, Subscription, Notice } from "../models/Operations.js";
 const config = {
   CLIENT_ORIGIN: "http://127.0.0.1:5174",
   JWT_SECRET: randomToken(),
@@ -244,6 +244,75 @@ test("submission privacy, course ownership, bounded grades and optimistic review
   await review("faculty", 9).expect(409);
   expect((await get("student", view)).items[0].score).toBe(0);
   await call("faculty", "delete", "assignments/" + id, {}).expect(409);
+});
+test("assignment lifecycle protects history, files, scoring and deadline analytics", async () => {
+  const task = {
+    course: c1,
+    title: "Field notes",
+    body: "Write notes",
+    due: "2099-02-01",
+    opens: "2099-01-01",
+    maximum: 5,
+    allowLate: true,
+    rubric: [{ label: "Accuracy", points: 5 }],
+  };
+  const create = (data) => call("faculty", "post", "assignments", { ...task, ...data });
+  await create({ maximum: 7 }).expect(400);
+  const { id } = (await create({}).expect(201)).body.data;
+  const status = async (role = "student") =>
+    (await get(role, "assignments?q=Field")).items.find((t) => t._id === id);
+  const path = "assignments/" + id;
+  const answer = { body: "Notes", file: { name: "notes.txt", text: "x".repeat(14000) } };
+  const submit = (data) => call("student", "post", path + "/submit", data);
+  expect((await status()).status).toBe("Upcoming");
+  await submit(answer).expect(409);
+  await Assignment.updateOne({ _id: id }, { $unset: { opens: 1 } });
+  expect((await status()).status).toBe("Pending");
+  expect((await get("faculty", "performance?course=" + c1 + "&filter=Missing%20work")).total).toBe(
+    0,
+  );
+  const exempt = { email: "student2@college.test", reason: "Medical", restore: false };
+  await call("faculty2", "post", path + "/exemption", exempt).expect(404);
+  await call("faculty", "post", path + "/exemption", exempt).expect(201);
+  expect((await status("student2")).status).toBe("Exempted");
+  expect((await status()).exemptions).toBeUndefined();
+  await call("student2", "post", path + "/submit", answer).expect(409);
+  await Assignment.updateOne({ _id: id }, { due: "2020-01-01" });
+  expect((await status()).status).toBe("Overdue");
+  expect((await get("student", "insights?course=" + c1)).items[0].overdue).toBe(1);
+  expect((await get("student2", "insights?course=" + c1)).items[0].overdue).toBe(0);
+  await submit({ body: "test", file: { name: "attack.html", text: "bad" } }).expect(400);
+  const work = "submissions/" + (await submit(answer).expect(201)).body.data.id;
+  expect((await status()).status).toBe("Late submitted");
+  expect((await get("student", "assignments?filter=Late%20submitted&q=Field")).total).toBe(1);
+  expect((await get("student2", "assignments?filter=Exempted&q=Field")).total).toBe(1);
+  expect((await get("student", "insights?course=" + c1)).items[0]).toMatchObject({
+    progress: 100,
+    late: 1,
+    overdue: 0,
+  });
+  const review = (data) =>
+    call("faculty", "patch", work + "/review", { feedback: "Check details", ...data });
+  await review({ marks: [6], version: 0 }).expect(400);
+  await review({ revision: true, version: 0 }).expect(200);
+  expect((await status()).status).toBe("Resubmission required");
+  await submit({ body: "Revised", version: 1 }).expect(201);
+  await review({ marks: [4], version: 2 }).expect(200);
+  expect((await status()).status).toBe("Evaluated");
+  const ask = (role) =>
+    call(role, "post", work + "/recheck", { version: 3, reason: "Check criterion" });
+  await ask("student2").expect(404);
+  await ask("student").expect(201);
+  await ask("student").expect(409);
+  await review({ marks: [5], version: 4 }).expect(200);
+  await call("student2", "get", work + "/history").expect(404);
+  await call("faculty2", "get", work + "/history").expect(404);
+  const history = await get("student", work + "/history");
+  expect(history[0].file.text).toHaveLength(14000);
+  expect(history.at(-1).request).toBe("Check criterion");
+  expect((await get("student", "submissions?assignment=" + id)).items[0].score).toBe(5);
+  await Submission.deleteMany({ assignment: id });
+  await Assignment.deleteOne({ _id: id });
 });
 test("receipts, overpayment, duplicate protection and private fee balances", async () => {
   const invoice = {

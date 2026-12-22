@@ -201,8 +201,15 @@ function Roster({ course, personal }) {
             Exam: (r) => (r.total == null ? "Pending" : r.total + " · " + r.letter),
             Submitted: (r) => (
               <>
-                {r.submitted} / {stats.tasks}
-                <small>{r.overdue} overdue</small>
+                {r.submitted} submitted
+                <small>
+                  {r.open} open · {r.overdue} overdue · {r.upcoming} upcoming · {r.exempt} exempt
+                </small>
+                <small>
+                  {r.progress == null
+                    ? "No deadlines passed"
+                    : r.progress + "% complete for past deadlines"}
+                </small>
               </>
             ),
             Estimate: (r) => <Estimate row={r} />,

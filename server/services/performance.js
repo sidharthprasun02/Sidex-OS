@@ -23,17 +23,17 @@ export async function performance(actor, query) {
       .select("student internal external scale")
       .lean(),
     summaries({ ...where, student: { $in: ids } }, "student"),
-    Assignment.find({ course: course._id }).select("maximum due").lean(),
+    Assignment.find({ course: course._id }).select("maximum due opens exemptions.student").lean(),
     attendanceTrend(course._id, ids),
   ]);
   const lookup = new Map(marks.map((m) => [String(m.student), m]));
   const maximum = new Map(tasks.map((t) => [String(t._id), t.maximum]));
-  const past = new Set(tasks.filter((t) => t.due < date).map((t) => String(t._id)));
+
   const work = await Submission.find({
     student: { $in: ids },
     assignment: { $in: tasks.map((t) => t._id) },
   })
-    .select("student assignment score")
+    .select("student assignment score revision late")
     .sort({ createdAt: 1, _id: 1 })
     .lean();
   const scores = new Map();
@@ -44,11 +44,14 @@ export async function performance(actor, query) {
         reviewed: 0,
         points: 0,
         possible: 0,
-        overdue: past.size,
+        done: new Set(),
+        late: 0,
         values: [],
       };
+    if (w.revision) continue;
     s.submitted++;
-    if (past.has(String(w.assignment))) s.overdue--;
+    s.done.add(String(w.assignment));
+    if (w.late) s.late++;
     if (w.score != null) {
       s.values.push((w.score * 100) / maximum.get(String(w.assignment)));
       s.reviewed++;
@@ -59,6 +62,13 @@ export async function performance(actor, query) {
   }
   const rows = students.map(({ student, rollNumber }) => {
     const s = scores.get(String(student._id));
+    const eligible = tasks.filter(
+      (t) => !t.exemptions?.some((x) => String(x.student) === String(student._id)),
+    );
+    const active = eligible.filter((t) => !t.opens || t.opens <= date);
+    const missing = active.filter((t) => !s?.done.has(String(t._id)));
+    const overdue = missing.filter((t) => t.due < date).length;
+    const dueCount = active.filter((t) => t.due < date).length;
     return {
       _id: student._id,
       name: student.name,
@@ -67,7 +77,13 @@ export async function performance(actor, query) {
       ...grade(lookup.get(String(student._id))),
       submitted: s?.submitted || 0,
       reviewed: s?.reviewed || 0,
-      overdue: s?.overdue ?? past.size,
+      overdue,
+      open: missing.length - overdue,
+      upcoming: eligible.length - active.length,
+      exempt: tasks.length - eligible.length,
+      late: s?.late || 0,
+      dueCount,
+      progress: dueCount ? Math.round((100 * (dueCount - overdue)) / dueCount) : null,
       ...forecast(s?.values || []),
       model: fitScores(s?.values || []),
       coursework: s?.possible ? Math.round((s.points * 100) / s.possible) : null,
@@ -92,7 +108,7 @@ export async function performance(actor, query) {
   };
   const match = {
     "Low attendance": (r) => r.low,
-    "Missing work": (r) => r.submitted < tasks.length,
+    "Missing work": (r) => r.overdue > 0,
     Failing: (r) => r.points === 0,
     "Pending marks": (r) => r.total === null,
     "Overdue work": (r) => r.overdue > 0,

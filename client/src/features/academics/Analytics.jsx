@@ -90,7 +90,11 @@ export function Analytics({ data, personal }) {
       ? [
           ["Attendance", percentage(row.percent)],
           ["Released exam", row.total ?? "—"],
-          ["Submitted", row.submitted + " / " + stats.tasks],
+          ["Submitted", row.submitted],
+          ["Open", row.open],
+          ["Upcoming", row.upcoming],
+          ["Exempt", row.exempt],
+          ["Past deadlines", row.progress == null ? "None" : row.progress + "% complete"],
           ["Overdue", row.overdue],
           ["Coursework", percentage(row.coursework)],
         ]

@@ -77,8 +77,48 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
         where.due = filter === "Overdue" ? { $lt: today() } : { $gte: today() };
     }
     if (key === "audit") where.resource = filter;
-    if (key === "assignments") where.due = filter === "Open" ? { $gte: today() } : { $lt: today() };
-    if (key === "submissions") where.score = { $exists: filter === "Reviewed" };
+    if (key === "assignments") {
+      const day = today();
+      const started = [{ opens: null }, { opens: { $lte: day } }];
+      if (filter === "Open") {
+        where.$or = started;
+        where.$and = [{ $or: [{ due: { $gte: day } }, { allowLate: true }] }];
+      } else if (filter === "Closed") {
+        where.due = { $lt: day };
+        where.allowLate = { $ne: true };
+      } else if (filter === "Upcoming") {
+        where.opens = { $gt: day };
+        if (user.role === "student") where["exemptions.student"] = { $ne: user._id };
+      } else {
+        if (user.role !== "student") fail(403, "Personal assignment filter.");
+        if (filter === "Exempted") where["exemptions.student"] = user._id;
+        else {
+          where["exemptions.student"] = { $ne: user._id };
+          const state = {
+            Submitted: { score: null, revision: { $ne: true }, late: { $ne: true } },
+            "Late submitted": { score: null, revision: { $ne: true }, late: true },
+            Evaluated: { score: { $ne: null } },
+            "Resubmission required": { revision: true },
+          }[filter];
+          const ids = await Submission.distinct("assignment", { student: user._id, ...state });
+          if (state) where._id = { $in: ids };
+          else {
+            where._id = { $nin: ids };
+            where.$or = started;
+            where.due = filter === "Overdue" ? { $lt: day } : { $gte: day };
+          }
+        }
+      }
+    }
+    if (key === "submissions") {
+      if (filter === "Re-evaluation requested") where.request = { $exists: true };
+      else if (filter === "Resubmission required") where.revision = true;
+      else if (filter === "Late submitted") where.late = true;
+      else {
+        where.score = { $exists: filter === "Reviewed" };
+        where.revision = { $ne: true };
+      }
+    }
     if (key === "notices" && filter === "Important") where.important = true;
     else if (key === "notices") where.course = { $exists: filter === "Course" };
   }
@@ -94,13 +134,16 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
           }),
         },
       });
-    where.$and = [{ $or: options }];
+    where.$and = [...(where.$and || []), { $or: options }];
   }
   const direction = order === "asc" ? 1 : -1;
   const cursor = Model.find(where)
     .sort({ ...(key === "notices" ? { important: -1 } : {}), [sort]: direction, _id: direction })
     .skip((page - 1) * size)
     .limit(size);
+  if (key === "submissions") cursor.select("-history");
+  if (key === "assignments" && user.role !== "student")
+    cursor.populate("exemptions.student", "name email");
   if (["fees", "submissions"].includes(key)) cursor.populate("student", "name email");
   if (["assignments", "notices"].includes(key))
     cursor.populate("course", "code name section batch semester").populate("author", "name");
@@ -123,13 +166,40 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
     }
   if (key === "assignments") {
     const match = { assignment: { $in: items.map((r) => r._id) } };
-    if (user.role === "student") match.student = user._id;
+    if (user.role === "student") {
+      match.student = user._id;
+      const work = await Submission.find(match)
+        .select("assignment revision score late request")
+        .lean();
+      for (const row of items) {
+        const w = work.find((x) => String(x.assignment) === String(row._id));
+        row.exemption = row.exemptions?.find((x) => String(x.student) === String(user._id))?.reason;
+        delete row.exemptions;
+        row.status = row.exemption
+          ? "Exempted"
+          : w?.revision
+            ? "Resubmission required"
+            : w?.score != null
+              ? "Evaluated"
+              : w?.late
+                ? "Late submitted"
+                : w
+                  ? "Submitted"
+                  : row.opens > today()
+                    ? "Upcoming"
+                    : row.due < today()
+                      ? "Overdue"
+                      : "Pending";
+        row.recheck = !!w?.request;
+      }
+    }
     const counts = await Submission.aggregate([
       { $match: match },
       {
         $group: {
           _id: "$assignment",
           count: { $sum: 1 },
+          rechecks: { $sum: { $cond: [{ $ifNull: ["$request", false] }, 1, 0] } },
           reviewed: { $sum: { $cond: [{ $isNumber: "$score" }, 1, 0] } },
         },
       },
@@ -138,6 +208,7 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
     for (const row of items) {
       const c = byAssignment.get(String(row._id));
       row.submitted = c?.count || 0;
+      row.rechecks = c?.rechecks || 0;
       row.reviewed = c?.reviewed || 0;
     }
   }

@@ -34,6 +34,14 @@ Progress counts completed readings and submitted quizzes equally. Faculty see
 completion counts and average scores among students who attempted each quiz.
 Practice scores do not change exam marks.
 
+### Assignment lifecycle
+
+Faculty can set an opening date and a deadline inclusive through the end of the day in India. Late submissions require explicit opt-in. Use **View submissions → Manage exemption** with the enrolled student's email to excuse or restore an unsubmitted task. A rubric supports up to 12 criteria whose points must equal the assignment maximum. Without a rubric, enter one overall score.
+
+Students can filter by Upcoming, Pending, Submitted, Overdue, Late submitted, Evaluated, Resubmission required or Exempted. Use **View work** to submit, check feedback, download previous answers or request re-evaluation with a reason. A re-evaluation keeps the current score until faculty review it. A revision request returns the work for another attempt. Extend a closed deadline first if late work is disabled. Submission history stores up to 25 changes per answer.
+
+Each assignment or answer can include one UTF-8 plain text upload (.txt, 16 KiB maximum). Files are stored with the record in MongoDB and downloaded as plain text through the signed-in interface. Use simple filenames up to 80 characters. Other formats can be shared by link.
+
 Assignments and answers accept a shared HTTPS file link. Set access at the
 file provider for the intended recipients. Sidex OS does not copy the file
 or change its sharing permissions.
@@ -47,7 +55,7 @@ or change its sharing permissions.
 | Attendance | Faculty select a date and period, fill unmarked rows and correct individual entries. Students see subject percentages and warnings below 75%. |
 | Assignments | Faculty set deadlines and review student submissions. Extending a deadline can reopen work. Assignment scores remain separate from exam marks. |
 | Exams and results | Staff schedule exams, allocate seating and duties, enter internal and external marks and publish results. Students can check results and request revaluation. |
-| Performance | Teachers compare attendance, coursework completion and result trends. Missing submissions count toward incomplete work, including assignments still open. |
+| Performance | Teachers compare attendance, coursework completion and result trends. Only missed deadlines count as missing work. Open and exempt work are reported separately. |
 | Fees | Staff issue invoices, record payments with references and review scholarship applications. Approved corrections preserve the original receipt. Bank transfers and refunds happen separately. |
 | Hostel and transport | Students request a bed or route and pickup stop. Transfers keep the current allocation until approval. Staff recheck capacity before assigning a place. Pickup times are scheduled. |
 | Library | Students reserve titles. Staff manage lending and returns against the catalogue. |
@@ -186,9 +194,9 @@ All roles can view their dashboard and profile. See [central permissions](server
 
 ### Teacher and academic office workflows
 
-Faculty, HODs and administrators can open Performance for a current roster. The summary covers the whole class even when the table is filtered. Reviewed coursework is weighted by possible points. Missing work counts all posted assignments, including those still open. Attendance uses the existing 75% policy. In Attendance, clear search and filters to fill all unmarked rows for the selected date and period. This saves immediately after confirmation and never replaces an existing mark. Use the page controls to correct individual rows.
+Faculty, HODs and administrators can open Performance for a current roster. The summary covers the whole class even when the table is filtered. Reviewed coursework is weighted by possible points. Progress measures completed work among non-exempt assignments with past deadlines. Until the first deadline passes there is no percentage. Open assignments never count as missed. Attendance uses the institution's configured minimum. In Attendance, clear search and filters to fill all unmarked rows for the selected date and period. This saves immediately after confirmation and never replaces an existing mark. Use the page controls to correct individual rows.
 
-Faculty and super admins can extend a deadline, including reopening a closed assignment. Students still have one submission per task. The overview shows the next five deadlines and pending review counts.
+Faculty and super admins can extend a deadline, including reopening a closed assignment. Students have one current answer per task and can replace it when faculty request a revision. The overview shows the next five deadlines and pending review counts.
 
 Office admins and super admins can create campus-wide sessions in Academic office. Use one non-overlapping range per teaching term. Session dates follow India time. The portal permits new enrollments for current and upcoming sessions. Access starts immediately. Create the program first, then select Import students. Paste tab-separated rows or choose a UTF-8 CSV with the following column order and optional header.
 
@@ -208,6 +216,8 @@ The Accounts sign-out action revokes sessions and pending reset links for manage
 | GET | /performance?course=ID, /terms |
 | POST | /terms, /attendance/fill, /users/:id/revoke |
 | POST | /administration/import, /administration/promote (preview first, then include the returned digest in confirm) |
+| GET | /submissions/:id/history |
+| POST | /submissions/:id/recheck, /assignments/:id/exemption |
 | PATCH | /assignments/:id/deadline (previous and due dates) |
 
 ### Core endpoints

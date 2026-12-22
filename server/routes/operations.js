@@ -15,7 +15,8 @@ import { id } from "../config/academicValidation.js";
 import { checkPermission } from "../middleware/auth.js";
 import { validate, fail, ok } from "../utils/http.js";
 import { Assignment, Invoice, Submission, Notice } from "../models/Operations.js";
-import { Department } from "../models/Academic.js";
+import { Department, Enrollment } from "../models/Academic.js";
+import { cohort } from "../services/teaching.js";
 import { User } from "../models/User.js";
 import { mutate, target } from "../services/registrar.js";
 import { assignmentFor, list, today, statuses } from "../services/operations.js";
@@ -25,10 +26,24 @@ const resources = {
   fees: [statuses, ["due", "amount", "title"]],
   notices: [["Course", "General", "Important"], ["title"]],
   assignments: [
-    ["Open", "Closed"],
+    [
+      "Open",
+      "Closed",
+      "Upcoming",
+      "Pending",
+      "Submitted",
+      "Overdue",
+      "Late submitted",
+      "Evaluated",
+      "Resubmission required",
+      "Exempted",
+    ],
     ["due", "title"],
   ],
-  submissions: [["Pending", "Reviewed"], ["score"]],
+  submissions: [
+    ["Pending", "Reviewed", "Re-evaluation requested", "Resubmission required", "Late submitted"],
+    ["score"],
+  ],
   audit: [
     [
       "fees",
@@ -201,14 +216,81 @@ write(
 operations.get("/fees/report", checkPermission("fees", "report"), async (req, res) =>
   ok(res, await financialReport()),
 );
+const file = z
+  .strictObject({
+    name: z
+      .string()
+      .max(80)
+      .regex(/^[\w][\w .-]*\.txt$/i),
+    text: z
+      .string()
+      .min(1)
+      .max(16384)
+      .refine(
+        (s) => Buffer.byteLength(s) <= 16384 && !/[\p{Cc}\uFFFD]/u.test(s.replace(/[\n\r\t]/g, "")),
+      ),
+  })
+  .optional();
+operations.get(
+  "/submissions/:id/history",
+  checkPermission("assignments", "read"),
+  async (req, res) => {
+    if (!id.safeParse(req.params.id).success) fail(400, "Invalid submission.");
+    const row = await Submission.findOne({
+      _id: req.params.id,
+      ...(req.user.role === "student" ? { student: req.user._id } : {}),
+    })
+      .select("assignment history")
+      .lean();
+    if (!row) fail(404, "Submission unavailable.");
+    await assignmentFor(req.user, String(row.assignment));
+    ok(res, row.history || []);
+  },
+);
+const version = z.number().int().min(0);
+function archive(row, event) {
+  if (row.history.length >= 25) fail(409, "History limit reached. Contact the office.");
+  const snapshot = row.toObject();
+  for (const key of ["history", "student", "assignment", "createdAt", "updatedAt", "__v", "_id"])
+    delete snapshot[key];
+  row.history.push({
+    ...snapshot,
+    submittedAt: row.submittedAt || row.createdAt,
+    event,
+    at: new Date(),
+  });
+  row.increment();
+}
 write(
   "post",
   "/assignments",
   "create",
-  { course: id, title, body, attachment, due, maximum: z.number().int().min(1).max(1000) },
+  {
+    course: id,
+    title,
+    body,
+    attachment,
+    file,
+    due,
+    opens: due.optional(),
+    allowLate: z.boolean().optional(),
+    rubric: z
+      .array(
+        z.strictObject({
+          label: z.string().trim().min(1).max(80),
+          points: z.number().int().min(1).max(1000),
+        }),
+      )
+      .max(12)
+      .optional(),
+    maximum: z.number().int().min(1).max(1000),
+  },
   async (user, data) => {
     await target("courses", data.course, user);
     if (data.due < today()) fail(400, "Choose today or a later date.");
+    if (data.opens > data.due) fail(400, "Opening date must not follow the deadline.");
+    if (data.rubric?.length && data.rubric.reduce((s, r) => s + r.points, 0) !== data.maximum)
+      fail(400, "Rubric points must add up to the maximum.");
     return Assignment.create({ ...data, author: user._id });
   },
 );
@@ -222,27 +304,105 @@ write(
   "post",
   "/assignments/:id/submit",
   "submit",
-  { body, attachment },
+  { body, attachment, file, version: version.optional() },
   async (user, data, key) => {
     const task = await assignmentFor(user, key);
-    if (task.due < today()) fail(409, "The submission deadline has passed.");
-    return Submission.create({ ...data, assignment: key, student: user._id });
+    if (task.exemptions.some((x) => x.student.equals(user._id)) || task.opens > today())
+      fail(409, "This assignment is not open for you.");
+    const late = task.due < today();
+    if (late && !task.allowLate) fail(409, "The submission deadline has passed.");
+    const existing = await Submission.findOne({ assignment: key, student: user._id });
+    const answer = {
+      body: data.body,
+      attachment: data.attachment,
+      file: data.file,
+      late,
+      submittedAt: new Date(),
+    };
+    if (!existing) return Submission.create({ ...answer, assignment: key, student: user._id });
+    if (!existing.revision || data.version !== existing.__v)
+      fail(409, "Submission changed or already received.");
+    archive(existing, "Resubmitted");
+    existing.set({ ...answer, revision: false, feedback: undefined, reviewer: undefined });
+    return existing.save();
   },
 );
 write(
   "patch",
   "/submissions/:id/review",
   "update",
-  { score: z.number().int().min(0), feedback: body, version: z.number().int().min(0) },
+  {
+    score: z.number().int().min(0).optional(),
+    marks: z.array(z.number().int().min(0)).max(12).optional(),
+    revision: z.boolean().optional(),
+    feedback: body,
+    version,
+  },
   async (user, data, key) => {
     const row = await Submission.findById(key);
     if (!row) fail(404, "Submission unavailable.");
     const task = await assignmentFor(user, String(row.assignment));
-    if (data.score > task.maximum) fail(400, "Score exceeds the assignment maximum.");
+    if (row.revision) fail(409, "Awaiting a new answer.");
+    if (data.revision) {
+      if (task.due < today() && !task.allowLate)
+        fail(409, "Extend the deadline before requesting a revision.");
+      if (data.score != null || data.marks) fail(400, "Request a revision without a grade.");
+    } else if (task.rubric.length) {
+      if (
+        data.marks?.length !== task.rubric.length ||
+        task.rubric.some((r, i) => data.marks[i] > r.points)
+      )
+        fail(400, "Check each rubric score.");
+      data.score = data.marks.reduce((a, b) => a + b, 0);
+    } else if (data.marks || data.score == null || data.score > task.maximum)
+      fail(400, "Enter a valid score within the assignment maximum.");
     if (data.version !== row.__v) fail(409, "Review changed. Reload before saving.");
-    row.set({ score: data.score, feedback: data.feedback, reviewer: user._id });
-    row.increment();
+    archive(row, data.revision ? "Revision requested" : "Evaluated");
+    row.set({
+      score: data.score,
+      marks: data.marks,
+      revision: !!data.revision,
+      request: undefined,
+      feedback: data.feedback,
+      reviewer: user._id,
+    });
     return row.save();
+  },
+);
+write(
+  "post",
+  "/submissions/:id/recheck",
+  "submit",
+  { reason: body, version },
+  async (user, data, key) => {
+    const row = await Submission.findOne({ _id: key, student: user._id });
+    if (!row) fail(404, "Submission unavailable.");
+    await assignmentFor(user, String(row.assignment));
+    if (row.score == null || row.request || row.__v !== data.version)
+      fail(409, "A current evaluation is required.");
+    archive(row, "Re-evaluation requested");
+    row.request = data.reason;
+    return row.save();
+  },
+);
+write(
+  "post",
+  "/assignments/:id/exemption",
+  "update",
+  { email: z.email(), reason: z.string().trim().min(1).max(300), restore: z.boolean() },
+  async (user, data, key) => {
+    const task = await assignmentFor(user, key);
+    const course = await target("courses", String(task.course), user);
+    const student = await User.findOne({ email: data.email.toLowerCase(), role: "student" });
+    if (!student || !(await Enrollment.exists({ ...cohort(course), student: student._id })))
+      fail(404, "Student not enrolled in this course.");
+    if (await Submission.exists({ assignment: key, student: student._id }))
+      fail(409, "This student has already submitted.");
+    const i = task.exemptions.findIndex((x) => x.student.equals(student._id));
+    if (data.restore !== i >= 0) fail(409, "Check the current exemption status.");
+    if (data.restore) task.exemptions.splice(i, 1);
+    else task.exemptions.push({ student: student._id, reason: data.reason });
+    return task.save();
   },
 );
 write(

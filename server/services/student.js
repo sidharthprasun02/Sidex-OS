@@ -50,9 +50,15 @@ export async function studentDay(user, ids) {
       .lean(),
     Course.find({ _id: course }).select("name code").sort({ code: 1 }).lean(),
     summaries({ student, course }, "course"),
-    Submission.distinct("assignment", { student }),
+    Submission.distinct("assignment", { student, revision: { $ne: true } }),
   ]);
-  const pending = { course, due: { $gte: date }, _id: { $nin: submitted } };
+  const pending = {
+    course,
+    "exemptions.student": { $ne: student },
+    $or: [{ opens: null }, { opens: { $lte: date } }],
+    due: { $gte: date },
+    _id: { $nin: submitted },
+  };
   const [due, tasks] = await Promise.all([
     Assignment.countDocuments(pending),
     Assignment.find(pending)
