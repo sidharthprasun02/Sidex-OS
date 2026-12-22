@@ -1,7 +1,7 @@
 import { enabled } from "../config/tenant.js";
 import { createHash } from "node:crypto";
 import { Assignment, Submission, Invoice, Notice, InboxRead } from "../models/Operations.js";
-import { Exam } from "../models/Teaching.js";
+import { scheduledExams } from "../models/Teaching.js";
 import { Application } from "../models/Careers.js";
 import { readyBooks } from "./campus.js";
 import { Allocation } from "../models/Campus.js";
@@ -121,19 +121,15 @@ export async function inboxItems(user, remindersOnly = false) {
           a.due,
           a.kind + (a.due < day ? " overdue" : " due"),
         );
-    for (const e of await Exam.find({
+    for (const e of await scheduledExams({
       "candidates.student": student,
       phase: "Scheduled",
       date: upcoming,
-    })
-      .select("title date start")
-      .lean())
+    }))
       scheduled(e, "Exam", "/exams");
   }
   if (user.role === "faculty")
-    for (const e of await Exam.find({ invigilator: student, phase: "Scheduled", date: upcoming })
-      .select("title date start room")
-      .lean()) {
+    for (const e of await scheduledExams({ invigilator: student, date: upcoming })) {
       scheduled(
         { ...e, title: "Invigilation · " + e.title + " · " + e.room },
         "Exam",

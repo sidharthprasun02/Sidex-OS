@@ -11,12 +11,27 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
     [error, fail] = useState("");
   const options = useAcademicOptions();
   const { announce } = useAuth();
-  const scheduling = action === "schedule",
+  const repeat = action === "supplement",
+    scheduling = action === "schedule" || repeat,
     scoring = ["resolve", "score"].includes(action);
   async function save(event) {
     event.preventDefault();
     const payload = Object.fromEntries(new FormData(event.currentTarget));
+    if (action === "release")
+      payload.publishAt = payload.publishAt
+        ? new Date(payload.publishAt + ":00+05:30").toISOString()
+        : null;
+    if (!payload.note) delete payload.note;
     if (scheduling) {
+      if (repeat) payload.source = e._id;
+      else if (e?.source) {
+        payload.source = e.source;
+        payload.supplement = e._id;
+      } else {
+        payload.checkAttendance = !!payload.checkAttendance;
+        if (payload.internalMax) payload.internalMax = Number(payload.internalMax);
+        else delete payload.internalMax;
+      }
       if (!payload.examType) delete payload.examType;
       if (!payload.invigilatorEmail) payload.invigilatorEmail = null;
       if (payload.start >= payload.end) return fail("End time must follow start time.");
@@ -34,7 +49,7 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
     try {
       await api.post(scheduling ? "/exams" : "/exams/" + e._id + "/" + action, {
         ...payload,
-        version: e?.version ?? null,
+        version: repeat ? null : (e?.version ?? null),
       });
       announce("Examination updated");
       done();
@@ -85,8 +100,26 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
                 </select>
               </label>
             )}
+            {!repeat && !e?.source && (
+              <>
+                {input("Internal maximum (optional)", "internalMax", "number", {
+                  required: false,
+                  min: 1,
+                  max: 99,
+                  defaultValue: e?.scale?.internal ?? "",
+                })}
+                <small>
+                  External marks make up the rest of 100. Leave blank for the course policy.
+                  Existing scores lock this split.
+                </small>
+                <label>
+                  <input type="checkbox" name="checkAttendance" defaultChecked={!!e?.minimum} />{" "}
+                  Require the institution’s attendance minimum for every seat
+                </label>
+              </>
+            )}
             {input("Exam title", "title", "text", { maxLength: 90 })}
-            {input("Exam date", "date", "date")}
+            {input("Exam date", "date", "date", repeat ? { defaultValue: "" } : {})}
             <div className="flex gap-3">
               {input("Start · IST", "start", "time")}
               {input("End · IST", "end", "time")}
@@ -101,8 +134,9 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
               Use an active faculty account in this department. Clear the email to remove a duty.
             </small>
             <p>
-              Saving assigns seats from current enrollment in roll number order. Existing marks for
-              these students become private until publication. Edit the schedule to refresh seating.
+              {repeat || e?.source
+                ? "Only registered backlog candidates are seated. Earlier results remain available until publication."
+                : "Seats follow enrollment in roll number order. Saving hides course marks until publication. Refresh seating by editing the schedule."}
             </p>
           </>
         )}
@@ -117,6 +151,32 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
               max: e?.scale?.external ?? 70,
             })}
           </>
+        )}
+        {["approve", "return"].includes(action) &&
+          input("Moderation note", "note", "text", {
+            maxLength: 500,
+            required: action === "return",
+          })}
+        {action === "release" && (
+          <>
+            {input("Publication time · IST", "publishAt", "datetime-local", {
+              required: !e.publishAt,
+              defaultValue: "",
+            })}
+            <small>
+              Results become available on the first academic request at or after this time. Held
+              results stay private. {e.publishAt && "Leave blank to cancel the scheduled release."}
+            </small>
+          </>
+        )}
+        {action === "backlog" && (
+          <p>
+            Register this failed attempt for the next supplementary examination. You can withdraw
+            until a seat is assigned.
+          </p>
+        )}
+        {action === "withdraw" && (
+          <p>Remove this registration from the supplementary waiting list?</p>
         )}
         {action === "resolve" && <p>{c.request}</p>}
         {["resolve", "request"].includes(action) &&

@@ -5,7 +5,7 @@ import { studentDay } from "./student.js";
 import { Allocation, Facility } from "../models/Campus.js";
 import { Admission } from "../models/Registry.js";
 import { Session } from "../models/Session.js";
-import { Slot, Exam } from "../models/Teaching.js";
+import { Slot, Exam, Supplement } from "../models/Teaching.js";
 import { transcript } from "./teaching.js";
 import { Opening, Application } from "../models/Careers.js";
 import { AcademicTerm, Enrollment, Program, Department } from "../models/Academic.js";
@@ -25,11 +25,15 @@ export async function overview(user) {
     yesterday = new Date(Date.parse(now) - 86400000).toISOString().slice(0, 10),
     trends = {};
   if (student)
-    counters["Upcoming exams"] = Exam.countDocuments({
-      "candidates.student": user._id,
-      phase: "Scheduled",
-      date: { $gte: now },
-    });
+    counters["Upcoming exams"] = Promise.all(
+      [Exam, Supplement].map((Model) =>
+        Model.countDocuments({
+          "candidates.student": user._id,
+          phase: "Scheduled",
+          date: { $gte: now },
+        }),
+      ),
+    ).then(([a, b]) => a + b);
   if (user.role === "accountant") {
     for (const kind of ["Transfer", "Scholarship"]) {
       counters[kind + " requests"] = Invoice.aggregate([

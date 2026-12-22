@@ -36,6 +36,10 @@ exams.post(
     z
       .strictObject({
         course: id,
+        source: id.optional(),
+        supplement: id.optional(),
+        checkAttendance: z.boolean().optional(),
+        internalMax: z.number().int().min(1).max(99).optional(),
         version: version.nullable(),
         examType: text(48).optional(),
         title: text(90),
@@ -68,8 +72,11 @@ const scores = {
 const actions = {
   score: scores,
   submit: {},
-  approve: {},
-  return: {},
+  approve: { note: text(500).optional() },
+  return: { note: text(500).optional() },
+  backlog: {},
+  withdraw: {},
+  release: { publishAt: z.iso.datetime().nullable() },
   publish: {},
   hold: { student: id, held: z.boolean() },
   request: { note: text(500) },
@@ -79,7 +86,15 @@ const actions = {
 for (const [action, fields] of Object.entries(actions)) {
   exams.post(
     "/exams/:id/" + action,
-    allow({ return: "approve", cancel: "schedule" }[action] || action),
+    allow(
+      {
+        backlog: "request",
+        withdraw: "request",
+        release: "publish",
+        return: "approve",
+        cancel: "schedule",
+      }[action] || action,
+    ),
     validate(z.strictObject({ version, ...fields })),
     async (req, res) => ok(res, await changeExam(req.user, req.params.id, action, req.body)),
   );

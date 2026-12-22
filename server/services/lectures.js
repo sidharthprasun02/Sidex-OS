@@ -1,7 +1,7 @@
 import { working } from "../config/rules.js";
 import { Lecture } from "../models/Lecture.js";
 import { Course, Department } from "../models/Academic.js";
-import { Slot, Exam } from "../models/Teaching.js";
+import { Slot, Exam, Supplement } from "../models/Teaching.js";
 import { StaffLeave } from "../models/Institution.js";
 import { User } from "../models/User.js";
 import { rowScope } from "../middleware/auth.js";
@@ -172,11 +172,17 @@ export function updateLecture(actor, p, assign) {
       if (
         (await StaffLeave.exists(leave(teacher, p.date))) ||
         (await Slot.exists({ course: { $in: courses }, day: s.day, ...overlap })) ||
-        (await Exam.exists({
-          date: p.date,
-          ...overlap,
-          $or: [{ invigilator: teacher }, { course: { $in: courses } }],
-        })) ||
+        (
+          await Promise.all(
+            [Exam, Supplement].map((Model) =>
+              Model.exists({
+                date: p.date,
+                ...overlap,
+                $or: [{ invigilator: teacher }, { course: { $in: courses } }],
+              }),
+            ),
+          )
+        ).some(Boolean) ||
         (await Lecture.exists({
           date: p.date,
           slot: { $ne: s._id },

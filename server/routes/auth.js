@@ -1,5 +1,6 @@
 import { support as platformSupport } from "./platform.js";
 import { customize, publicBrand } from "./customization.js";
+import { publishDue } from "../services/exams.js";
 import { academicContext } from "../config/rules.js";
 import { setup } from "./setup.js";
 import { daily, comparison } from "../services/dashboard.js";
@@ -104,7 +105,7 @@ export function routes(config) {
   });
   if (config.MULTI_TENANT) platformSupport(router);
   customize(router, config);
-  router.use(academicContext);
+  router.use(academicContext, publishDue);
   setup(router);
   router.use("/inbox", inbox);
   router.use("/institution", institution);

@@ -4,7 +4,7 @@ import mongoose from "mongoose";
 import request from "supertest";
 import { createApp } from "../app.js";
 import { User } from "../models/User.js";
-import { Slot } from "../models/Teaching.js";
+import { Slot, Exam, Supplement, Mark } from "../models/Teaching.js";
 import { Allocation } from "../models/Campus.js";
 import { Course, Enrollment, Department, Program, initAcademic } from "../models/Academic.js";
 import { issue, randomToken } from "../services/session.js";
@@ -608,6 +608,65 @@ test("exam seating, publication, per-student holds and revaluation", async () =>
     course: c1,
     rows: [{ student, version: 0, internal: 1, external: 1 }],
   }).expect(409);
+});
+test("moderated results release on time and supplementary grades preserve the original attempt", async () => {
+  const copy = await Course.findById(c1).select("-_id -__v -createdAt -updatedAt").lean();
+  const course = await Course.create({ ...copy, code: "CS198" });
+  const plan = {
+    course: course.id,
+    version: null,
+    title: "Regular",
+    room: "West",
+    capacity: 2,
+    date: "2025-06-04",
+    start: "10:00",
+    end: "12:00",
+    internalMax: 40,
+  };
+  const post = (body) => call("admin", "post", "exams", body);
+  await post({ ...plan, checkAttendance: true }).expect(409);
+  const id = (await post(plan).expect(200)).body.data.id;
+  const act = (role, exam, a, version, body = {}) =>
+    call(role, "post", "exams/" + exam + "/" + a, { version, ...body });
+  const score = (exam, v, student, external) =>
+    act("faculty", exam, "score", v, { student, internal: 10, external });
+  await score(id, 0, users.student, 61).expect(400);
+  await score(id, 0, users.student, 20).expect(200);
+  await score(id, 1, users.student2, 50).expect(200);
+  await act("faculty", id, "submit", 2).expect(200);
+  await act("hod", id, "return", 3, { note: "Verify first row" }).expect(200);
+  await act("faculty", id, "submit", 4).expect(200);
+  await act("hod", id, "approve", 5, { note: "Verified" }).expect(200);
+  const publishAt = new Date(Date.now() + 3600000).toISOString();
+  await act("faculty", id, "release", 6, { publishAt }).expect(403);
+  await act("admin", id, "release", 6, { publishAt }).expect(200);
+  const rows = async (role = "student") => (await get(role, "exams?q=CS198&order=desc")).items;
+  expect((await rows())[0].total).toBeUndefined();
+  expect((await rows())[0].moderation).toBeUndefined();
+  const result = async () =>
+    (await get("student", "documents")).courses.find((r) => r._id === course.id).total;
+  expect(await result()).toBeNull();
+  await Exam.updateOne({ _id: id }, { publishAt: new Date(Date.now() - 1000) });
+  expect(await result()).toBe(30);
+  const v = (await rows())[0].version;
+  await act("student2", id, "backlog", v).expect(409);
+  await act("student", id, "backlog", v).expect(200);
+  const next = { ...plan, source: id, title: "Repeat", date: "2025-06-05" };
+  const retake = (await post(next).expect(200)).body.data.id;
+  await post(next).expect(409);
+  expect(await rows("student2")).toHaveLength(1);
+  await score(retake, 0, users.student, 56).expect(200);
+  expect(await result()).toBe(30);
+  expect((await rows()).find((x) => x.source).total).toBeUndefined();
+  await act("faculty", retake, "submit", 1).expect(200);
+  await act("hod", retake, "approve", 2).expect(200);
+  await act("admin", retake, "publish", 3).expect(200);
+  expect(await result()).toBe(66);
+  expect((await rows()).map((r) => r.total)).toEqual([66, 30]);
+  await Supplement.deleteMany({ course: course.id });
+  await Mark.deleteMany({ course: course.id });
+  await Exam.deleteMany({ course: course.id });
+  await course.deleteOne();
 });
 test("forecast requires three reviews and compares independent three-score windows", () => {
   expect(forecast([90, 50]).prediction).toBeNull();

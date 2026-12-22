@@ -18,7 +18,8 @@ function model(name, fields, index) {
     optimisticConcurrency: true,
   });
   schema.index(index, { unique: true });
-  if (name === "Exam") {
+  if (name === "Exam" || name === "Supplement") {
+    schema.index({ phase: 1, publishAt: 1 });
     schema.index({ date: 1, room: 1 });
     schema.index({ invigilator: 1, date: 1 });
     schema.index({ "candidates.student": 1, date: 1 });
@@ -69,26 +70,47 @@ const candidate = new Schema(
     request: { type: String, maxlength: 500 },
     decision: { type: String, maxlength: 500 },
     original: Number,
+    previousResult: Schema.Types.Mixed,
+    result: Schema.Types.Mixed,
+    attendance: Number,
+    backlog: Boolean,
+    nextExam: Schema.Types.ObjectId,
   },
   { _id: false, strict: "throw" },
 );
-export const Exam = model(
-  "Exam",
-  {
-    course: ref("Course"),
-    examType: String,
-    title: { type: String, required: true, maxlength: 90 },
-    date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
-    start: { type: String, required: true },
-    end: { type: String, required: true },
-    room: { type: String, required: true, maxlength: 48 },
-    capacity: { type: Number, min: 1, max: 2000, required: true },
-    phase: { type: String, enum: phases, default: "Scheduled" },
-    candidates: [candidate],
-    invigilator: { type: Schema.Types.ObjectId, ref: "User" },
-    updatedBy: ref("User"),
-  },
-  { course: 1 },
-);
+const examFields = {
+  source: Schema.Types.ObjectId,
+  scale: Schema.Types.Mixed,
+  minimum: Number,
+  publishAt: Date,
+  publishedAt: Date,
+  moderation: [{ _id: false, action: String, note: String, by: String, at: Date }],
+  course: ref("Course"),
+  examType: String,
+  title: { type: String, required: true, maxlength: 90 },
+  date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  start: { type: String, required: true },
+  end: { type: String, required: true },
+  room: { type: String, required: true, maxlength: 48 },
+  capacity: { type: Number, min: 1, max: 2000, required: true },
+  phase: { type: String, enum: phases, default: "Scheduled" },
+  candidates: [candidate],
+  invigilator: { type: Schema.Types.ObjectId, ref: "User" },
+  updatedBy: ref("User"),
+};
+export const Exam = model("Exam", examFields, { course: 1 });
+export const Supplement = model("Supplement", examFields, { course: 1, source: 1, createdAt: 1 });
+export async function scheduledExams(filter, limit = 0) {
+  const load = (Model) =>
+    Model.find({ ...filter, phase: "Scheduled" })
+      .sort({ date: 1, start: 1 })
+      .limit(limit)
+      .select("title date start room")
+      .lean();
+  const rows = [...(await load(Exam)), ...(await load(Supplement))].sort((a, b) =>
+    (a.date + a.start).localeCompare(b.date + b.start),
+  );
+  return limit ? rows.slice(0, limit) : rows;
+}
 export const initTeaching = () =>
-  Promise.all([Attendance.init(), Mark.init(), Slot.init(), Exam.init()]);
+  Promise.all([Attendance.init(), Mark.init(), Slot.init(), Exam.init(), Supplement.init()]);

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import mongoose from "mongoose";
 import { AcademicTerm, Course, Department, Program, Enrollment } from "../models/Academic.js";
-import { Attendance, Exam, Mark } from "../models/Teaching.js";
+import { Attendance, scheduledExams, Mark } from "../models/Teaching.js";
 import { Admission } from "../models/Registry.js";
 import { StaffLeave, Event } from "../models/Institution.js";
 import { Invoice } from "../models/Operations.js";
@@ -115,14 +115,7 @@ export async function daily(actor, config) {
           : role === "hod"
             ? { course: { $in: await Course.distinct("_id", rowScope(actor, "courses")) } }
             : {};
-    add(
-      "exams",
-      Exam.find({ ...scope, phase: "Scheduled", date: { $gte: date } })
-        .sort({ date: 1, start: 1 })
-        .limit(5)
-        .select("title date start room")
-        .lean(),
-    );
+    add("exams", scheduledExams({ ...scope, date: { $gte: date } }, 5));
   }
   if (allowed("institution", "events"))
     add(

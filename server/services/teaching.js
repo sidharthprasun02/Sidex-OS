@@ -87,10 +87,10 @@ export async function register(actor, kind, query) {
   );
   const exam = attendance
     ? null
-    : await Exam.findOne({ course: course._id }).select("title phase").lean();
+    : await Exam.findOne({ course: course._id }).select("title phase scale").lean();
   return {
     ...pageOf(matches, query),
-    policy: attendance ? policy : { ...policy, ...(await scaleFor(course._id)) },
+    policy: attendance ? policy : { ...policy, ...(exam?.scale || (await scaleFor(course._id))) },
     roster: enrolled.length,
     exam,
   };

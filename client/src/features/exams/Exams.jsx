@@ -6,10 +6,13 @@ import { Tools, Records } from "../teaching/Controls";
 import { useList } from "../teaching/data";
 import ExamDialog from "./ExamDialog";
 import { admit, download, report, calendar, seating } from "./files";
+import { Link } from "react-router-dom";
 import { useSearchParams } from "react-router-dom";
 import "./exams.css";
 import { saveExam } from "../../mobile";
 
+const stamp = (value) =>
+  new Date(value).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) + " IST";
 export default function Exams() {
   const { user, can, announce } = useAuth();
   const allowed = (action) => can(action, "exams");
@@ -81,6 +84,7 @@ export default function Exams() {
     Exam: (r) => (
       <>
         <strong>
+          {r.source && "Supplementary · "}
           {r.examType && r.examType + " · "}
           {r.title}
         </strong>
@@ -110,6 +114,17 @@ export default function Exams() {
     Status: (r) => (
       <>
         <Badge>{r.held ? "Withheld" : r.phase}</Badge>
+        {r.publishAt && <p>Release · {stamp(r.publishAt)}</p>}
+        {!student && r.backlog > 0 && <p>{r.backlog} awaiting a supplementary seat</p>}
+        {student && r.backlog && (
+          <p>{r.transferred ? "Supplementary seat assigned" : "Backlog registered"}</p>
+        )}
+        {r.previousResult && (
+          <p>
+            Before review · {r.previousResult.internal} + {r.previousResult.external} ={" "}
+            {r.previousResult.total}
+          </p>
+        )}
         {r.pending > 0 && <p>{r.pending} reviews pending</p>}
         {student && r.total != null && (
           <p>
@@ -126,7 +141,21 @@ export default function Exams() {
         {student && fileButton(r, "card", "Admit card PDF")}
         {fileButton(r, "calendar", "Add to calendar")}
         {fileButton(r, "offline", "Save offline")}
-        {student && r.total != null && !r.request && action(r, "request", "Request revaluation")}
+        {student &&
+          r.points === 0 &&
+          !r.transferred &&
+          (!r.request || r.decision) &&
+          action(
+            r,
+            r.backlog ? "withdraw" : "backlog",
+            r.backlog ? "Withdraw registration" : "Register backlog",
+          )}
+        {student &&
+          r.total != null &&
+          !r.request &&
+          !r.backlog &&
+          !r.transferred &&
+          action(r, "request", "Request revaluation")}
       </div>
     ),
   };
@@ -136,6 +165,8 @@ export default function Exams() {
       <>
         <strong>{r.name}</strong>
         <p>{r.rollNumber}</p>
+        {r.attendance != null && <small>Eligible · {r.attendance}%</small>}
+        {r.backlog && <p>{r.transferred ? "Seat assigned" : "Backlog registered"}</p>}
       </>
     ),
     ["Internal / " + (e?.scale?.internal ?? 30)]: (r) => r.internal ?? "—",
@@ -164,6 +195,8 @@ export default function Exams() {
         {e.phase === "Scheduled" && allowed("score") && action(e, "score", "Save marks", r)}
         {["Approved", "Published"].includes(e.phase) &&
           allowed("hold") &&
+          !r.backlog &&
+          !r.transferred &&
           action(e, "hold", r.held ? "Release hold" : "Withhold", r)}
         {allowed("resolve") &&
           r.request &&
@@ -186,6 +219,11 @@ export default function Exams() {
                 ? "Your exam calendar, seat assignments and results."
                 : "Schedule exams and manage results from submission through publication."}
             </p>
+            {student && (
+              <Link className="student-link" to="/documents">
+                Semester grade cards · SGPA and CGPA
+              </Link>
+            )}
             {user.role === "faculty" && (
               <button
                 aria-pressed={list.params.filter === "Duties"}
@@ -241,6 +279,21 @@ export default function Exams() {
                 {e.date} · {e.start} – {e.end} IST · {e.room}
               </p>
               <p>Invigilator · {e.invigilator || "Unassigned"}</p>
+              {e.minimum && <p>Attendance checked at seating · {e.minimum}% minimum</p>}
+              {e.publishAt && <p>Scheduled release · {stamp(e.publishAt)}</p>}
+              {e.publishedAt && <p>Published · {stamp(e.publishedAt)}</p>}
+              {e.moderation?.length > 0 && (
+                <details>
+                  <summary>Moderation history ({e.moderation.length})</summary>
+                  {e.moderation.map((m, i) => (
+                    <p key={i}>
+                      {m.action === "approve" ? "Approved" : "Returned"} · {m.by} · {stamp(m.at)}{" "}
+                      {m.note && "· " + m.note}
+                    </p>
+                  ))}
+                </details>
+              )}
+              {e.backlog > 0 && <p>{e.backlog} registered for a supplementary seat</p>}
               <Results stats={roster.data.stats} missing={roster.data.missing} />
               <div className="exam-actions">
                 {fileButton(e, "report", "Download report CSV")}
@@ -260,6 +313,17 @@ export default function Exams() {
                     {action(e, "approve", "Approve results")}
                   </>
                 )}
+                {e.phase === "Published" &&
+                  e.backlog > 0 &&
+                  allowed("schedule") &&
+                  action(e, "supplement", "Schedule supplementary")}
+                {e.phase === "Approved" &&
+                  allowed("publish") &&
+                  action(
+                    e,
+                    "release",
+                    e.publishAt ? "Change or cancel release" : "Schedule publication",
+                  )}
                 {e.phase === "Approved" &&
                   allowed("publish") &&
                   action(e, "publish", "Publish results")}

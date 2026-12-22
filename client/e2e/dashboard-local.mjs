@@ -320,13 +320,11 @@ try {
         await click("View work");
         await click("Submit answer");
         await p.getByLabel("Your answer").fill("Answer");
-        await p
-          .locator("input[type=file]")
-          .setInputFiles({
-            name: "notes.txt",
-            mimeType: "text/plain",
-            buffer: globalThis.Buffer.from("Example"),
-          });
+        await p.locator("input[type=file]").setInputFiles({
+          name: "notes.txt",
+          mimeType: "text/plain",
+          buffer: globalThis.Buffer.from("Example"),
+        });
         const pending = p.waitForRequest("**/api/assignments/task/submit");
         await p.locator("form").getByRole("button", { name: "Submit answer" }).click();
         assert.deepEqual((await pending).postDataJSON().file, {
@@ -334,6 +332,51 @@ try {
           text: "Example",
         });
       }
+    }
+    if (["student", "admin"].includes(role)) {
+      const personal = role === "student";
+      const exam = {
+        _id: "sample",
+        course: "course",
+        code: "CS198",
+        name: "Algorithms",
+        title: "Final",
+        version: 7,
+        date: "2026-01-01",
+        start: "09:00",
+        end: "12:00",
+        capacity: 4,
+        room: "North",
+        phase: personal ? "Published" : "Approved",
+        ...(personal
+          ? { seat: 1, points: 0, internal: 10, external: 20, total: 30, letter: "F" }
+          : { count: 1 }),
+      };
+      const page = { items: [exam], total: 1, page: 1, size: 20 };
+      await p.route("**/api/exams?*", (route) =>
+        route.fulfill({
+          json: {
+            success: true,
+            data: route.request().url().includes("exam=sample")
+              ? { ...page, items: [], total: 0, exam, stats: { graded: 0 }, missing: 0 }
+              : page,
+          },
+        }),
+      );
+      await p.route("**/api/exams/sample/*", (route) =>
+        route.fulfill({ json: { success: true, data: { id: "sample" } } }),
+      );
+      await p.goto(host + "/exams");
+      if (!personal) await p.getByRole("button", { name: "Open register" }).click();
+      const name = personal ? "Register backlog" : "Schedule publication";
+      await p.getByRole("button", { name, exact: true }).click();
+      if (!personal) await p.getByLabel("Publication time · IST").fill("2099-03-01T12:30");
+      const pending = p.waitForRequest("**/api/exams/sample/" + (personal ? "backlog" : "release"));
+      await p.locator(".exam-form button[type=submit]").click();
+      assert.deepEqual(
+        (await pending).postDataJSON(),
+        personal ? { version: 7 } : { version: 7, publishAt: "2099-03-01T07:00:00.000Z" },
+      );
     }
     if (role === "student") {
       await p.goto(host + "/attendance");

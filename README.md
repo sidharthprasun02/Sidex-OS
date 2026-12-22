@@ -129,7 +129,7 @@ See [Phase 10](PHASE-10.md) for reporting transfers, scholarship applications, s
 
 ## Examination management
 
-See [Phase 9](PHASE-9.md) for scheduling, seating, admit cards, result approval, publication, holds, revaluation and the exam API. Scheduling an exam makes existing marks for that course private until publication.
+See [Examinations](PHASE-9.md) for seating, eligibility, invigilation, moderation, timed publication, revaluation and supplementary attempts. Scheduling a regular exam makes course marks private until publication. Supplementary drafts leave the earlier published grade available.
 
 ## Student workspace
 

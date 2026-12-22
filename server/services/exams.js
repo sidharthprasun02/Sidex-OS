@@ -1,5 +1,5 @@
 import { active, working, scaleFor, checkScore } from "../config/rules.js";
-import { Exam, Mark } from "../models/Teaching.js";
+import { Exam, Mark, Supplement } from "../models/Teaching.js";
 import { Enrollment } from "../models/Academic.js";
 import { User } from "../models/User.js";
 import { Lecture } from "../models/Lecture.js";
@@ -7,8 +7,10 @@ import { grade } from "../config/grading.js";
 import { fail } from "../utils/http.js";
 import { target, mutate } from "./registrar.js";
 import { courseIds, today } from "./operations.js";
-import { cohort, pageOf } from "./teaching.js";
+import { cohort, pageOf, summaries } from "./teaching.js";
 
+const both = async (fn) => [...(await fn(Exam)), ...(await fn(Supplement))];
+const one = async (filter) => (await Exam.findOne(filter)) || (await Supplement.findOne(filter));
 const same = (a, b) => String(a) === String(b);
 const match = (q, ...values) => values.join(" ").toLowerCase().includes(q.toLowerCase());
 const requireState = (ok, text = "Refresh the exam and check its current status.") => {
@@ -30,10 +32,14 @@ function summary(e, c) {
     room: e.room,
     capacity: e.capacity,
     phase: e.phase,
+    source: e.source,
+    minimum: e.minimum,
+    publishAt: e.publishAt,
+    publishedAt: e.publishedAt,
   };
 }
 async function find(actor, id) {
-  const exam = await Exam.findOne({
+  const exam = await one({
     _id: id,
     ...(actor.role === "student"
       ? { "candidates.student": actor._id }
@@ -51,10 +57,12 @@ export async function examList(actor, q) {
       ? { "candidates.student": actor._id }
       : { course: { $in: await courseIds(actor) } };
   if (q.filter && !duty) where.phase = q.filter;
-  const exams = await Exam.find(where)
-    .populate("invigilator", "name")
-    .populate("course", "code name batch section semester")
-    .lean();
+  const exams = await both((Model) =>
+    Model.find(where)
+      .populate("invigilator", "name")
+      .populate("course", "code name batch section semester")
+      .lean(),
+  );
   const marks = student
     ? await Mark.find({
         student: actor._id,
@@ -70,6 +78,7 @@ export async function examList(actor, q) {
           ...row,
           duty,
           invigilator: e.invigilator?.name,
+          backlog: e.candidates.filter((c) => c.backlog && !c.nextExam).length,
           count: e.candidates.length,
           pending: e.candidates.filter((c) => c.request && !c.decision).length,
         };
@@ -77,13 +86,21 @@ export async function examList(actor, q) {
       return {
         ...row,
         seat: c.seat,
+        attendance: c.attendance,
         rollNumber: c.rollNumber,
         ...(e.phase === "Published"
           ? {
               held: c.held,
               request: c.request,
               decision: c.decision,
-              ...(!c.held ? grade(marks.find((m) => same(m.course, e.course._id))) : {}),
+              ...(!c.held
+                ? {
+                    ...grade(c.result || marks.find((m) => same(m.course, e.course._id))),
+                    backlog: c.backlog,
+                    transferred: !!c.nextExam,
+                    previousResult: c.previousResult,
+                  }
+                : {}),
             }
           : {}),
       };
@@ -94,7 +111,7 @@ export async function examList(actor, q) {
 export async function seating(actor, id) {
   const duty =
     actor.role === "faculty"
-      ? await Exam.findOne({ _id: id, invigilator: actor._id, phase: "Scheduled" })
+      ? await one({ _id: id, invigilator: actor._id, phase: "Scheduled" })
       : null;
   const e = duty || (await find(actor, id));
   await e.populate("course", "code name batch section semester");
@@ -124,10 +141,15 @@ export async function roster(actor, id, q) {
     request: c.request,
     decision: c.decision,
     original: c.original,
-    ...grade(index.get(c.student.id)),
+    attendance: c.attendance,
+    backlog: c.backlog,
+    transferred: !!c.nextExam,
+    ...grade(c.result || (e.source ? null : index.get(c.student.id))),
   }));
   const exam = summary(e, course);
-  exam.scale = await scaleFor(course._id);
+  exam.moderation = e.moderation;
+  exam.backlog = e.candidates.filter((c) => c.backlog && !c.nextExam).length;
+  exam.scale = e.scale || (await scaleFor(course._id));
   if (e.invigilator) {
     const person = await User.findById(e.invigilator).select("name email active");
     exam.invigilator = person?.name;
@@ -162,9 +184,39 @@ export async function roster(actor, id, q) {
 }
 export function schedule(actor, input) {
   return mutate(async () => {
-    const { course: id, version, invigilatorEmail, ...fields } = input;
+    const {
+      course: id,
+      version,
+      invigilatorEmail,
+      source,
+      supplement,
+      internalMax,
+      checkAttendance,
+      ...fields
+    } = input;
     const course = await target("courses", id, actor);
-    const old = await Exam.findOne({ course: id });
+    const parent = source ? await find(actor, source) : null;
+    if (supplement && !parent) fail(400, "Select a source exam.");
+    const old = parent
+      ? supplement
+        ? await Supplement.findOne({ _id: supplement, source, course: id })
+        : null
+      : await Exam.findOne({ course: id });
+    if (supplement && !old) fail(404, "Supplementary schedule unavailable.");
+    if (parent)
+      requireState(
+        same(parent.course, id) && parent.phase === "Published" && fields.date > parent.date,
+        "Choose a date after the published exam.",
+      );
+    const scale = old?.scale || parent?.scale || (await scaleFor(id));
+    if (internalMax != null && internalMax !== scale.internal) {
+      requireState(
+        !parent && !(await Mark.exists({ course: id })),
+        "Existing marks lock the examination pattern.",
+      );
+      scale.internal = internalMax;
+      scale.external = 100 - internalMax;
+    }
     if (!working(fields.date)) fail(400, "Choose an academic working day.");
     if (
       fields.examType &&
@@ -174,7 +226,7 @@ export function schedule(actor, input) {
       fail(400, "Choose a configured examination type.");
     requireState(
       old ? old.phase === "Scheduled" && old.__v === version : version === null,
-      "Only one exam per course is supported. Refresh before editing.",
+      "Refresh the schedule. Use a published register for supplementary exams.",
     );
     let invigilator = old?.invigilator;
     if (invigilatorEmail === null) invigilator = null;
@@ -198,7 +250,31 @@ export function schedule(actor, input) {
       })
     )
       fail(409, "A faculty member has a substitute assignment at this time.");
-    const enrolled = await Enrollment.find(cohort(course)).sort({ rollNumber: 1 }).lean();
+    const enrolled = parent
+      ? parent.candidates.filter((c) => (old ? same(c.nextExam, old.id) : c.backlog && !c.nextExam))
+      : await Enrollment.find(cohort(course)).sort({ rollNumber: 1 }).lean();
+    const minimum = parent ? null : checkAttendance ? active().attendanceMinimum : null;
+    const attendance = minimum ? await summaries({ course: course._id }, "student") : null;
+    if (minimum) {
+      const blocked = enrolled.filter((r) => {
+        const a = attendance(r.student);
+        return !a.held || a.low;
+      });
+      if (blocked.length)
+        fail(
+          409,
+          "Attendance must reach " +
+            minimum +
+            "% before seating. Check " +
+            blocked
+              .slice(0, 8)
+              .map((r) => r.rollNumber)
+              .join(", ") +
+            " (" +
+            blocked.length +
+            " blocked).",
+        );
+    }
     requireState(
       enrolled.length > 0 && enrolled.length <= fields.capacity,
       "Check enrollment and room capacity. Every candidate needs a seat.",
@@ -207,20 +283,24 @@ export function schedule(actor, input) {
       student,
       rollNumber,
       seat: i + 1,
+      attendance: attendance?.(student).percent,
+      result: old?.candidates.find((c) => same(c.student, student))?.result,
     }));
     const marks = await Mark.find({ course: id }).lean();
     requireState(
-      marks.every((m) => candidates.some((c) => same(c.student, m.student))),
+      parent || marks.every((m) => candidates.some((c) => same(c.student, m.student))),
       "A graded student is outside the current roster.",
     );
-    const overlaps = await Exam.find({
-      course: { $ne: id },
-      date: fields.date,
-      start: { $lt: fields.end },
-      end: { $gt: fields.start },
-    })
-      .populate("course", "faculty")
-      .lean();
+    const overlaps = await both((Model) =>
+      Model.find({
+        ...(old ? { _id: { $ne: old._id } } : {}),
+        date: fields.date,
+        start: { $lt: fields.end },
+        end: { $gt: fields.start },
+      })
+        .populate("course", "faculty")
+        .lean(),
+    );
     const ids = new Set(candidates.map((c) => String(c.student)));
     requireState(
       !overlaps.some(
@@ -234,13 +314,74 @@ export function schedule(actor, input) {
       ),
       "Room, teacher, invigilator or student timetable conflict.",
     );
-    const exam = old || new Exam({ course: id });
-    exam.set({ ...fields, invigilator, candidates, updatedBy: actor._id });
+    const exam =
+      old || (parent ? new Supplement({ course: id, source }) : new Exam({ course: id }));
+    if (parent && !old) {
+      for (const c of enrolled) c.nextExam = exam._id;
+      await parent.save();
+    }
+    exam.set({ ...fields, scale, minimum, invigilator, candidates, updatedBy: actor._id });
     if (old) exam.increment();
     await exam.save();
-    await Mark.updateMany({ course: id }, { $set: { withheld: true } });
+    if (!parent) await Mark.updateMany({ course: id }, { $set: { withheld: true } });
     return { id: exam.id };
   });
+}
+async function publish(e) {
+  requireState(e.phase === "Approved");
+  const marks = await Mark.find({ course: e.course }).lean();
+  const index = new Map(marks.map((m) => [String(m.student), m]));
+  const writes = [];
+  for (const c of e.candidates) {
+    const current = index.get(String(c.student));
+    const score = e.source ? c.result : current;
+    requireState(score && grade(score).total != null, "Incomplete candidate marks.");
+    c.result = {
+      internal: score.internal,
+      external: score.external,
+      scale: score.scale || e.scale,
+    };
+    if (c.held) continue;
+    writes.push({
+      updateOne: {
+        filter: { course: e.course, student: c.student },
+        update: {
+          $set: { ...c.result, updatedBy: e.updatedBy, withheld: false },
+          $inc: { __v: 1 },
+        },
+        upsert: true,
+      },
+    });
+  }
+  if (writes.length) await Mark.bulkWrite(writes);
+  e.phase = "Published";
+  e.publishedAt = new Date();
+  e.publishAt = undefined;
+}
+// Release on the first authenticated academic read after the deadline, including after a cold start.
+export async function publishDue(req, res, next) {
+  if (
+    req.method !== "GET" ||
+    !/^\/(dashboard|exams|marks|performance|insights|documents|family|administration|support|desk)(\/|$)/.test(
+      req.path,
+    )
+  )
+    return next();
+  const due = { phase: "Approved", publishAt: { $lte: new Date() } };
+  for (const Model of [Exam, Supplement]) {
+    const pending = await Model.find(due).select("_id").lean();
+    for (const { _id } of pending)
+      await mutate(async () => {
+        const e = await Model.findOne({ ...due, _id });
+        if (e) {
+          await publish(e);
+          e.increment();
+          await e.save();
+        }
+        return { id: _id };
+      });
+  }
+  next();
 }
 export function changeExam(actor, id, action, input) {
   return mutate(async () => {
@@ -252,8 +393,11 @@ export function changeExam(actor, id, action, input) {
     );
     if (input.student && !c) fail(404, "Candidate unavailable.");
     const write = async (withheld) => {
-      const scale = await scaleFor(e.course);
+      const scale = e.scale || (await scaleFor(e.course));
       checkScore(scale, input);
+      if (e.source || action === "resolve")
+        c.result = { internal: input.internal, external: input.external, scale };
+      if (e.source && action === "score") return;
       return Mark.findOneAndUpdate(
         { ...key, student: c.student },
         {
@@ -272,9 +416,15 @@ export function changeExam(actor, id, action, input) {
     switch (action) {
       case "cancel":
         requireState(
-          e.phase === "Scheduled" && !(await Mark.exists(key)),
+          e.phase === "Scheduled" &&
+            (e.source ? !e.candidates.some((x) => x.result) : !(await Mark.exists(key))),
           "Only an ungraded schedule can be cancelled.",
         );
+        if (e.source) {
+          const parent = await find(actor, e.source);
+          for (const r of parent.candidates) if (same(r.nextExam, e.id)) r.nextExam = undefined;
+          await parent.save();
+        }
         await e.deleteOne();
         return { id: e.id };
       case "score":
@@ -286,12 +436,14 @@ export function changeExam(actor, id, action, input) {
           e.phase === "Scheduled" && e.date <= today(),
           "Submit results on or after the exam date.",
         );
-        const graded = await Mark.countDocuments({
-          ...key,
-          student: { $in: e.candidates.map((c) => c.student) },
-          internal: { $ne: null },
-          external: { $ne: null },
-        });
+        const graded = e.source
+          ? e.candidates.filter((r) => grade(r.result).total != null).length
+          : await Mark.countDocuments({
+              ...key,
+              student: { $in: e.candidates.map((c) => c.student) },
+              internal: { $ne: null },
+              external: { $ne: null },
+            });
         requireState(
           graded === e.candidates.length,
           "Complete all candidate marks before submission.",
@@ -302,32 +454,55 @@ export function changeExam(actor, id, action, input) {
       case "approve":
       case "return":
         requireState(e.phase === "Submitted");
+        e.moderation.push({ action, note: input.note, by: actor.name, at: new Date() });
         e.phase = action === "approve" ? "Approved" : "Scheduled";
         break;
-      case "publish":
+      case "release":
         requireState(e.phase === "Approved");
-        await Mark.updateMany(
-          { ...key, student: { $in: e.candidates.filter((r) => !r.held).map((r) => r.student) } },
-          { $set: { withheld: false } },
-        );
-        e.phase = "Published";
+        if (input.publishAt && Date.parse(input.publishAt) <= Date.now())
+          fail(400, "Choose a future release time.");
+        e.publishAt = input.publishAt || undefined;
         break;
+      case "publish":
+        e.updatedBy = actor._id;
+        await publish(e);
+        break;
+      case "backlog":
+      case "withdraw": {
+        requireState(
+          e.phase === "Published" && c && !c.held && !c.nextExam && (!c.request || c.decision),
+          "Only released results without a pending review can be registered.",
+        );
+        const m =
+          c.result || (await Mark.findOne({ ...key, student: c.student, withheld: { $ne: true } }));
+        requireState(
+          grade(m).points === 0 && !!c.backlog === (action === "withdraw"),
+          "Only a failed attempt can be registered once.",
+        );
+        if (!c.result) c.result = { internal: m.internal, external: m.external, scale: m.scale };
+        c.backlog = action === "backlog";
+        break;
+      }
       case "hold":
-        requireState(["Approved", "Published"].includes(e.phase));
+        requireState(["Approved", "Published"].includes(e.phase) && !c.nextExam && !c.backlog);
         c.held = input.held;
         if (e.phase === "Published")
-          await Mark.updateOne({ ...key, student: c.student }, { $set: { withheld: c.held } });
+          await Mark.updateOne(
+            { ...key, student: c.student },
+            { $set: { withheld: c.held, ...(!c.held && c.result ? c.result : {}) } },
+          );
         break;
       case "request":
         requireState(
-          e.phase === "Published" && !c.held && !c.request,
+          e.phase === "Published" && !c.held && !c.request && !c.backlog && !c.nextExam,
           "A released result can be reviewed once.",
         );
         c.request = input.note;
         break;
       case "resolve":
         requireState(e.phase === "Published" && c.request && !c.decision && !c.held);
-        c.original = grade(await Mark.findOne({ ...key, student: c.student })).total;
+        c.previousResult = grade(c.result || (await Mark.findOne({ ...key, student: c.student })));
+        c.original = c.previousResult.total;
         c.decision = input.note;
         await write(false);
         break;
@@ -335,6 +510,7 @@ export function changeExam(actor, id, action, input) {
         fail(400, "Unknown action.");
     }
     e.updatedBy = actor._id;
+    e.markModified("updatedBy");
     e.increment();
     await e.save();
     return { id: e.id };
