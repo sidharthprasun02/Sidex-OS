@@ -9,17 +9,7 @@ const int = (a, b) => z.number().int().min(a).max(b);
 const text = (n) => z.string().trim().max(n);
 const unique = (items) => new Set(items).size === items.length;
 const colour = z.string().regex(/^#[a-fA-F0-9]{6}$/);
-const image = z
-  .string()
-  .max(95000)
-  .regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/)
-  .refine((value) => {
-    const bytes = Buffer.from(value.slice(22), "base64");
-    if (bytes.length < 33 || bytes.length > 70000 || bytes.toString("ascii", 12, 16) !== "IHDR")
-      return false;
-    return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)].every((n) => n > 0 && n <= 1024);
-  }, "Choose a PNG up to 70 KB and 1024 pixels per side.")
-  .or(z.literal(""));
+import { image } from "../utils/png.js";
 const profile = z.strictObject({
   name: text(100).min(2),
   code: z.string().regex(/^[a-zA-Z0-9_-]{2,20}$/),

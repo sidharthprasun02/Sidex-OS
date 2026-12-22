@@ -26,23 +26,47 @@ export function sheet(height) {
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Export failed"))), type, 0.94),
     );
   }
-  return { line, label, rule, blob };
+  return { line, label, rule, blob, ctx };
 }
 
-export function idCard({ name, enrollment: e, issued }) {
-  const { line, label, rule, blob } = sheet(782);
-  line("Sidex OS", 105, 44, 70, 500, "#0071e3", 700);
+export async function idCard({ name, enrollment: e, issued, brand = {}, identity = {} }) {
+  const { line, label, rule, blob, ctx } = sheet(782);
+  const draw = async (src, x, y, size) => {
+    if (!src) return;
+    const image = document.createElement("img");
+    image.src = src;
+    await image.decode();
+    const ratio = size / Math.max(image.naturalWidth, image.naturalHeight);
+    ctx.drawImage(image, x, y, image.naturalWidth * ratio, image.naturalHeight * ratio);
+  };
+  await draw(brand.logo, 70, 45, 84);
+  await draw(identity.photo, 930, 179, 210);
+  line(
+    brand.name || "Sidex OS",
+    105,
+    44,
+    brand.logo ? 175 : 70,
+    670,
+    brand.accent || "#0071e3",
+    700,
+  );
   label("STUDENT  /  DIGITAL ID", 100, 875, 295);
   rule(155);
-  line(name, 272, 65, 70, 1100, "#1d1d1f", 650);
-  line(e.program.name, 343, 38);
-  label("ROLL NUMBER", 463);
+  line(name, 272, 65, 70, 810, "#1d1d1f", 650);
+  line(e.program.name, 343, 38, 70, 810);
+  label(identity.department, 396, 70, 810);
+  label("ENROLLMENT NUMBER", 463);
   line(e.rollNumber, 522, 42, 70, 540);
   label("BATCH", 463, 700);
   line(e.batch, 522, 42, 700, 470);
   rule(590);
   line("Semester " + e.semester + "   ·   Section " + e.section, 655);
-  label("Student copy   /   Generated " + issued + " IST", 730);
+  label(
+    identity.start
+      ? "Valid " + identity.start + " to " + identity.end + " IST   /   Verify with a live QR code"
+      : "Student copy   /   Generated " + issued + " IST",
+    730,
+  );
   return blob("image/png");
 }
 export async function marksheet({ name, enrollment: e, issued, policy }, program, term, rows) {

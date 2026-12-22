@@ -18,8 +18,8 @@ export async function logMutation(result) {
   await Audit.create({
     actor: req.user._id,
     name: req.user.name,
-    resource: req.auditCourse ? "attendance" : resource,
-    action: req.auditCourse ? "checkin" : action,
+    resource: req.identityAction ? "desk" : req.auditCourse ? "attendance" : resource,
+    action: req.identityAction || (req.auditCourse ? "checkin" : action),
     target: req.auditCourse || result?.id || id || req.body.course,
     count: result?.saved || 1,
   });

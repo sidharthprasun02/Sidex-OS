@@ -1,16 +1,38 @@
 import { useState, useEffect } from "react";
+import { useBrand } from "../../hooks/branding";
 import { QRCodeSVG } from "qrcode.react";
 import "./desk.css";
 export function Identity({ record }) {
+  const brand = useBrand();
   return (
     <div>
+      <div className="flex items-center justify-center gap-2 font-semibold mb-4">
+        {brand.logo && <img alt="" className="h-9 w-9 object-contain" src={brand.logo} />}
+        {brand.name || "Sidex OS"}
+      </div>
+      {record.photo ? (
+        <img
+          src={record.photo}
+          alt="Official student portrait"
+          className="mx-auto rounded-xl w-24 h-24"
+        />
+      ) : (
+        <small>No photograph on file</small>
+      )}
       <h3>{record.name}</h3>
+      <p>{record.department}</p>
       <strong>
-        {record.roll} · {record.program}
+        Enrollment {record.roll} · {record.program}
       </strong>
       <p>
         Batch {record.batch} · Semester {record.semester} · Section {record.section}
       </p>
+      {record.start && (
+        <small>
+          {record.temporary ? "Temporary · " : ""}
+          {record.status} · {record.start} – {record.end} IST
+        </small>
+      )}
     </div>
   );
 }

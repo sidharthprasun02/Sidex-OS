@@ -389,6 +389,96 @@ try {
       await p.getByRole("button", { name: "Forecast" }).click();
       await p.getByText(/Attend at least 4 of the remaining 5/).waitFor();
     }
+    if (["admin", "student"].includes(role)) {
+      const token = "a".repeat(32);
+      const identity = {
+        name: "Sample User",
+        roll: "CS17",
+        department: "Computing",
+        program: "BTech",
+        batch: 2026,
+        semester: 1,
+        section: "A",
+        status: "Valid",
+        start: "2026-01-01",
+        end: "2099-01-01",
+        purpose: "Entry",
+        photo:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      };
+      const reply = (data) => ({ json: { success: true, data } });
+      if (role === "student") {
+        await p.route("**/api/documents", (route) =>
+          route.fulfill(
+            reply({
+              name: identity.name,
+              identity,
+              issued: identity.start,
+              enrollment: {
+                ...identity,
+                program: { name: "BTech", code: "BT" },
+                rollNumber: "CS17",
+              },
+              courses: [],
+              programs: [],
+            }),
+          ),
+        );
+        await p.route("**/api/desk/card", (route) =>
+          route.fulfill(
+            reply({ ...identity, token, expires: new Date(Date.now() + 120000).toISOString() }),
+          ),
+        );
+        await p.setViewportSize({ width: 390, height: 840 });
+        await p.goto(host + "/documents");
+        await p.getByText("Enrollment CS17 · BTech").waitFor();
+        await p.getByLabel("Show ID for").selectOption("Entry");
+        const req = p.waitForRequest("**/api/desk/card");
+        await p.getByRole("button", { name: "Show my ID" }).click();
+        assert.deepEqual((await req).postDataJSON(), { purpose: "Entry" });
+        assert.equal(
+          await p.getByLabel("Shareable scan link").inputValue(),
+          host + "/desk#" + token,
+        );
+        const download = p.waitForEvent("download");
+        await p.getByRole("button", { name: "Download PNG" }).click();
+        assert.equal((await download).suggestedFilename(), "Sidex-OS-ID.png");
+        assert(
+          await p.evaluate(() => globalThis.document.documentElement.scrollWidth <= 391),
+          "digital ID overflow",
+        );
+      } else {
+        await p.route("**/api/desk/verify", (route) => route.fulfill(reply(identity)));
+        await p.route("**/api/desk/identity/entry", (route) =>
+          route.fulfill(reply({ confirmed: true })),
+        );
+        await p.goto(host + "/desk#" + token);
+        await p.locator("form").getByRole("button", { name: "Verify ID" }).click();
+        const req = p.waitForRequest("**/api/desk/identity/entry");
+        await p.getByRole("button", { name: "Record campus entry" }).click();
+        assert.deepEqual((await req).postDataJSON(), { token });
+        await p.route("**/api/desk/identity", (route) => route.fulfill(reply({ id: "example" })));
+        await p.getByText("Issue or revoke a student ID").click();
+        await p.getByLabel("Student email").fill("student@example.test");
+        await p.getByLabel("Enrollment number (roll number)").fill("CS17");
+        await p.getByLabel("Valid through").fill("2099-01-01");
+        await p
+          .getByLabel("Official portrait")
+          .setInputFiles({
+            name: "portrait.png",
+            mimeType: "image/png",
+            buffer: globalThis.Buffer.from(identity.photo.split(",")[1], "base64"),
+          });
+        await p.getByAltText("Cropped portrait preview").waitFor();
+        p.once("dialog", (dialog) => dialog.accept());
+        const update = p.waitForRequest("**/api/desk/identity");
+        await p.getByRole("button", { name: "Save ID decision" }).click();
+        const body = (await update).postDataJSON();
+        assert.equal(body.roll, "CS17");
+        assert.match(body.photo, /^data:image\/png;base64,/);
+        assert.equal(body.revoked, false);
+      }
+    }
     assert.deepEqual(errors, []);
     console.log(role, "passed");
     await p.close();

@@ -57,7 +57,9 @@ export function createApp(config) {
     express.json({
       limit: "210kb",
       inflate: false,
-      type: (req) => req.method === "PATCH" && req.originalUrl === "/api/settings/institution",
+      type: (req) =>
+        req.method === "PATCH" &&
+        ["/api/settings/institution", "/api/desk/identity"].includes(req.originalUrl),
     }),
     express.json({
       limit: "64kb",

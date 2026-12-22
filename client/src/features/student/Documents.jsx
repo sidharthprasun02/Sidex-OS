@@ -1,10 +1,14 @@
 import { useState } from "react";
-import { Brand, Card, Button, Select } from "../../components/ui";
+import { useBrand } from "../../hooks/branding";
+import { Identity } from "../desk/Code";
+import { StudentCode } from "../desk/IdentityTools";
+import { Card, Button, Select } from "../../components/ui";
 import { useAuth } from "../../hooks/useAuth";
 import { Download } from "lucide-react";
 import { idCard, marksheet } from "./exports";
 export default function Documents(props) {
-  const { enrollment: e, name, programs, courses, issued } = props;
+  const brand = useBrand();
+  const { enrollment: e, identity, programs, courses, issued } = props;
   const { announce } = useAuth();
   const [choice, select] = useState(""),
     [busy, setBusy] = useState(""),
@@ -26,7 +30,7 @@ export default function Documents(props) {
     fail("");
     try {
       const file = id
-        ? await idCard(props)
+        ? await idCard({ ...props, brand })
         : await marksheet(
             props,
             current.program,
@@ -59,21 +63,29 @@ export default function Documents(props) {
           <h2>Digital student ID</h2>
           {e ? (
             <>
-              <div className="student-id">
-                <h2>
-                  <Brand />
-                </h2>
-                <strong>{name}</strong>
-                <p>{e.program.name}</p>
-                <p>Roll number · {e.rollNumber}</p>
-                <p>
-                  Batch {e.batch} · Semester {e.semester} · Section {e.section}
-                </p>
-                <small>Student copy · {issued}</small>
+              <div className="student-id text-center">
+                <Identity
+                  record={
+                    identity || {
+                      name: props.name,
+                      roll: e.rollNumber,
+                      ...e,
+                      program: e.program.name,
+                    }
+                  }
+                />
               </div>
-              <Button disabled={!!busy} busy={busy === "id"} onClick={() => save(true)}>
-                <Download size={17} /> Download PNG
-              </Button>
+              {identity?.status === "Valid" ? (
+                <>
+                  <StudentCode compact />
+                  <Button disabled={!!busy} busy={busy === "id"} onClick={() => save(true)}>
+                    <Download size={17} /> Download PNG
+                  </Button>
+                  <p>Downloaded copies do not include a live QR code.</p>
+                </>
+              ) : (
+                <p>Contact the college office to activate your ID.</p>
+              )}
             </>
           ) : (
             <p>Your ID will be available after enrollment.</p>

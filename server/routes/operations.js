@@ -62,6 +62,7 @@ const resources = {
       "programs",
       "courses",
       "enrollments",
+      "desk",
       "attendance",
       "marks",
       "timetable",

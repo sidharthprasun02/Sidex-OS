@@ -67,6 +67,19 @@ export const Enrollment = model(
   },
   [{ rollNumber: 1 }, { student: 1 }],
 );
+export const StudentIdentity = model(
+  "StudentIdentity",
+  {
+    student: ref("User"),
+    enrollment: ref("Enrollment"),
+    photo: { type: String, maxlength: 95000 },
+    start: text,
+    end: text,
+    revoked: Boolean,
+    updatedBy: ref("User"),
+  },
+  [{ student: 1 }],
+);
 const common = { user: ref("User"), phone: { type: String, default: "", maxlength: 20 } };
 export const StudentProfile = model(
   "StudentProfile",
@@ -99,8 +112,13 @@ export const initAcademic = async () => {
   await Promise.all([Company.init(), Opening.init(), Application.init()]);
   await Promise.all([Facility.init(), Allocation.init()]);
   return Promise.all(
-    [...Object.values(resources), AcademicTerm, StudentProfile, FacultyProfile, AdminProfile].map(
-      (M) => M.init(),
-    ),
+    [
+      ...Object.values(resources),
+      AcademicTerm,
+      StudentIdentity,
+      StudentProfile,
+      FacultyProfile,
+      AdminProfile,
+    ].map((M) => M.init()),
   );
 };

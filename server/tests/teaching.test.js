@@ -1151,6 +1151,72 @@ test("desk verifies identities and protects attendance from duplicate or unrelat
   await mongoose.model("ScanTicket").updateMany({}, { $set: { expires: new Date(0) } });
   await post("faculty", "verify", { token: card.token }).expect(400);
 });
+test("student ID controls validity, purpose, event capacity and single-use access", async () => {
+  const post = (role, p, data) => call(role, "post", "desk/" + p, data);
+  const save = (role, data) =>
+    call(role, "patch", "desk/identity", {
+      email: "student@college.test",
+      roll: "STUDENT",
+      start: "2020-01-01",
+      end: "2099-12-31",
+      revoked: false,
+      ...data,
+    });
+  await save("student", {}).expect(403);
+  await save("admin", { roll: "OTHER" }).expect(404);
+  await save("admin", { photo: "data:image/svg+xml;base64,abcd" }).expect(400);
+  const photo =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await save("admin", {
+    photo: photo.replace("42mNk+A8AAQUBAScY42Y", "42mP8/x8AAwMCAO+jRZk"),
+  }).expect(400);
+  await save("admin", { photo }).expect(200);
+  const issue = async (purpose, event) =>
+    (await post("student", "card", { purpose, event }).expect(200)).body.data.token;
+  const token = await issue("Entry");
+  expect(token).toMatch(/^[\w-]{32}$/);
+  await post("faculty", "verify", { token }).expect(403);
+  const record = (await post("admin", "verify", { token }).expect(200)).body.data;
+  expect(record).toMatchObject({
+    purpose: "Entry",
+    roll: "STUDENT",
+    department: "Computing",
+    photo,
+    status: "Valid",
+  });
+  expect(record.email).toBeUndefined();
+  await post("admin", "identity/event", { token }).expect(409);
+  await post("admin", "identity/entry", { token }).expect(200);
+  await post("admin", "identity/entry", { token }).expect(409);
+  expect(
+    (await get("admin", "audit?filter=desk")).items.some((x) => x.action === "campus-entry"),
+  ).toBe(true);
+  const library = await issue("Library");
+  expect(
+    (await post("admin", "verify", { token: library }).expect(200)).body.data.loans,
+  ).toBeDefined();
+  const Event = mongoose.model("CollegeEvent");
+  const event = await Event.create({
+    name: "Science fair",
+    date: "2099-01-01",
+    start: "12:00",
+    venue: "Hall",
+    capacity: 1,
+    organizer: users.admin,
+  });
+  const registration = await issue("Event", event.id);
+  await post("admin", "identity/event", { token: registration }).expect(200);
+  expect((await Event.findById(event.id)).attendees.map(String)).toEqual([users.student]);
+  await post("student2", "card", { purpose: "Event", event: event.id }).expect(409);
+  await event.deleteOne();
+  await save("admin", { revoked: true }).expect(200);
+  await post("admin", "verify", { token: library }).expect(400);
+  await post("student", "card", {}).expect(409);
+  await save("admin", { end: "2020-01-02" }).expect(200);
+  await post("student", "card", {}).expect(409);
+  await save("admin", { photo: "" }).expect(200);
+  expect((await get("student", "documents")).identity.photo).toBe("");
+});
 test("leave review is scoped and final, workload limits require management", async () => {
   const data = { start: "2099-01-01", end: "2099-01-02", reason: "Family event" };
   const row = (await call("student", "post", "desk/leave", data).expect(201)).body.data;

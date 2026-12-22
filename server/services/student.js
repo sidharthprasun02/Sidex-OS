@@ -1,3 +1,4 @@
+import { identityFor } from "./identity.js";
 import { working } from "../config/rules.js";
 import { Enrollment, Course } from "../models/Academic.js";
 import { Slot } from "../models/Teaching.js";
@@ -27,6 +28,7 @@ export async function documents(user) {
     name: user.name,
     enrollment,
     issued: today(),
+    identity: enrollment ? await identityFor(user) : null,
     courses: report.items,
     programs: report.totals,
     policy,

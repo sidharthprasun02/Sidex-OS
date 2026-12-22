@@ -99,6 +99,20 @@ as faculty and refresh the student's view. Avoid using real records for demonstr
 
 [Phase 17 academic desk, QR check-in, leave and workload reports](PHASE-17.md)
 
+### Phase 35.4 · Digital student identity
+
+Students can open **My documents** or **Academic desk → ID & check-in**. The card uses the institution name and logo, enrollment roll number, department, program, batch, semester and section. The downloadable PNG is a personal copy. Verify current status online using a fresh code.
+
+**Admin and Super Admin** can open **Academic desk → Verify ID → Issue or revoke a student ID**. Match the student's email and roll number, choose inclusive validity dates in India time and optionally select a JPEG or PNG up to 4 MB. Check the cropped portrait before saving. Only the resized PNG is stored in MongoDB. Leaving the portrait untouched retains it for the current enrollment. A decision invalidates outstanding student codes. Without an office decision the enrollment term supplies validity dates. An active enrollment without a term gets a daily temporary card. Revocation blocks verification until the office restores access.
+
+**Verification** uses a two-minute random token in the URL fragment. No personal fields are encoded. The server stores the digest and checks the account, enrollment, validity and staff scope. Codes also expire at the change of date in India. HODs and faculty can check general IDs within their department. Office staff handle the other purposes.
+
+- **Library identification** displays the number of active library loans. Borrowing and returns stay in Campus services.
+- **Campus entry** records one office-confirmed entry per code in the audit log under desk. This is a software entry log without physical gate integration.
+- **Event registration** binds the code to the event selected by the student. Staff confirm the event after checking the identity. The server checks capacity, event time, cancellation and duplicate registration again before updating the attendee list.
+
+Use POST /api/desk/card with purpose ID, Library, Entry or Event and supply event for Event. POST /api/desk/verify accepts the token. POST /api/desk/identity/entry and /api/desk/identity/event consume a matching token transactionally. PATCH /api/desk/identity manages the official card. No new environment variables or external storage services are needed.
+
 [Phase 16 mobile installation, offline exams and campus alerts](PHASE-16.md)
 
 [Phase 15 checks, encrypted backups and recovery](PHASE-15.md)

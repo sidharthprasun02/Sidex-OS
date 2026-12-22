@@ -6,7 +6,11 @@ import { randomBytes, createHash } from "node:crypto";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { User } from "../models/User.js";
-import { Enrollment, Course } from "../models/Academic.js";
+import { portrait } from "../utils/png.js";
+import { identityFor, availableEvent } from "../services/identity.js";
+import { Allocation } from "../models/Campus.js";
+import { enabled } from "../config/tenant.js";
+import { Enrollment, Course, StudentIdentity } from "../models/Academic.js";
 import { Slot } from "../models/Teaching.js";
 import { checkPermission, rowScope } from "../middleware/auth.js";
 import { can } from "../config/permissions.js";
@@ -48,6 +52,9 @@ const Limit = model(
 const Ticket = model(
   "ScanTicket",
   {
+    purpose: String,
+    event: mongoose.Schema.Types.ObjectId,
+    enrollment: mongoose.Schema.Types.ObjectId,
     digest: { type: String, unique: true, required: true },
     owner: ref("User"),
     course: { type: mongoose.Schema.Types.ObjectId, ref: "Course" },
@@ -161,16 +168,42 @@ async function enrollment(student) {
   if (!e) fail(404, "No current enrollment.");
   return e;
 }
-async function card(user) {
-  const e = await enrollment(user._id);
-  return {
-    name: user.name,
-    roll: e.rollNumber,
-    program: e.program?.name,
-    batch: e.batch,
-    semester: e.semester,
-    section: e.section,
-  };
+const token = z.string().regex(/^[\w-]{32}$/);
+async function inspect(ticket, staff) {
+  const actor = await User.findOne({
+    _id: ticket.owner,
+    role: "student",
+    active: true,
+    mustChangePassword: false,
+  });
+  if (!actor) fail(404, "Account unavailable.");
+  if (
+    ["hod", "faculty"].includes(staff.role) &&
+    (!staff.department || !staff.department.equals(actor.department))
+  )
+    fail(403, "Outside your department.");
+  if (ticket.purpose !== "ID" && !can(staff.role, "desk", "identity"))
+    fail(403, "Office verification required.");
+  if (
+    !ticket.enrollment ||
+    !(await Enrollment.exists({ _id: ticket.enrollment, student: actor._id }))
+  )
+    fail(409, "Enrollment changed. Generate a new code.");
+  const record = await identityFor(actor, true);
+  record.purpose = ticket.purpose;
+  if (ticket.purpose === "Library") {
+    if (!enabled("campus")) fail(403, "Campus services unavailable.");
+    record.loans = await Allocation.countDocuments({
+      student: actor._id,
+      kind: "Library",
+      status: "Active",
+    });
+  }
+  if (ticket.purpose === "Event") {
+    const event = await availableEvent(ticket.event, actor._id);
+    record.event = event.name + " · " + event.date + " " + event.start;
+  }
+  return record;
 }
 async function issue(user, data) {
   if (data.course) {
@@ -305,9 +338,96 @@ export function desk() {
       message: { success: false, error: { message: "Try scanning again in one minute." } },
     }),
   );
-  router.post("/card", permit("card"), body({}), async (req, res) =>
-    ok(res, { ...(await card(req.user)), ...(await issue(req.user, {})) }),
+  router.patch(
+    "/identity",
+    permit("identity"),
+    body({
+      email: z.email().toLowerCase(),
+      roll: z.string().trim().min(1).max(20).toUpperCase(),
+      start: z.iso.date(),
+      end: z.iso.date(),
+      photo: portrait.optional(),
+      revoked: z.boolean(),
+    }),
+    async (req, res) => {
+      const { email, roll, start, end, photo, revoked } = req.body;
+      req.identityAction = revoked ? "revoke-id" : "issue-id";
+      if (start > end) fail(400, "Check the validity dates.");
+      const result = await mutate(async () => {
+        const student = await User.findOne({ email, role: "student" });
+        const e = student && (await Enrollment.findOne({ student: student._id, rollNumber: roll }));
+        if (!e) fail(404, "Email and enrollment number must match a current student.");
+        const current = await StudentIdentity.findOne({ student: student._id });
+        await StudentIdentity.findOneAndUpdate(
+          { student: student._id },
+          {
+            $set: {
+              enrollment: e._id,
+              start,
+              end,
+              revoked,
+              photo: photo ?? (current?.enrollment.equals(e._id) ? current.photo : ""),
+              updatedBy: req.user._id,
+            },
+          },
+          { upsert: true, runValidators: true },
+        );
+        await Ticket.deleteMany({ owner: student._id, course: null });
+        return { id: student.id };
+      });
+      ok(res, result);
+    },
   );
+  router.post(
+    "/card",
+    permit("card"),
+    body({
+      purpose: z.enum(["ID", "Library", "Entry", "Event"]).default("ID"),
+      event: id.optional(),
+    }),
+    async (req, res) => {
+      const { purpose, event } = req.body;
+      if ((purpose === "Event") !== !!event)
+        fail(400, "Select an event for event registration only.");
+      if (event) await availableEvent(event, req.user._id);
+      if (purpose === "Library" && !enabled("campus")) fail(403, "Campus services unavailable.");
+      const record = await identityFor(req.user, true);
+      const e = await enrollment(req.user._id);
+      ok(res, {
+        ...record,
+        purpose,
+        ...(await issue(req.user, { purpose, event, enrollment: e._id })),
+      });
+    },
+  );
+  for (const purpose of ["Entry", "Event"]) {
+    router.post(
+      "/identity/" + purpose.toLowerCase(),
+      permit("identity"),
+      body({ token }),
+      async (req, res) => {
+        req.identityAction = purpose === "Entry" ? "campus-entry" : "event-registration";
+        const result = await mutate(async () => {
+          const t = await Ticket.findOneAndDelete({
+            purpose,
+            course: null,
+            digest: digest(req.body.token),
+            expires: { $gt: new Date() },
+            date: today(),
+          });
+          if (!t) fail(409, "Wrong, expired or already used code.");
+          await inspect(t, req.user);
+          if (purpose === "Event") {
+            const event = await availableEvent(t.event, t.owner);
+            event.attendees.push(t.owner);
+            await event.save();
+          }
+          return { id: String(t.owner) };
+        });
+        ok(res, { confirmed: !!result.id });
+      },
+    );
+  }
   router.post(
     "/issue",
     permit("issue"),
@@ -336,17 +456,9 @@ export function desk() {
         });
         if (!t || !!t.course !== (action === "checkin"))
           fail(400, "Wrong or expired code. Request a new one.");
+        if (action === "verify") return ok(res, await inspect(t, req.user));
         const actor = await User.findOne({ _id: t.owner, active: true, mustChangePassword: false });
         if (!actor) fail(404, "Account unavailable.");
-        if (action === "verify") {
-          if (
-            actor.role !== "student" ||
-            (["hod", "faculty"].includes(req.user.role) &&
-              (!req.user.department || !req.user.department.equals(actor.department)))
-          )
-            fail(403, "Outside your department.");
-          return ok(res, await card(actor));
-        }
         req.auditCourse = String(t.course);
         if (!["faculty", "super_admin"].includes(actor.role)) fail(403, "Issuer unavailable.");
         ok(

@@ -16,7 +16,7 @@ const office = {
   institution: [...employee, "review", "assets", "organize", "moderate", "report"],
   registry: ["read", "review", "documents", "issue", "fund"],
   support: ["read", "report", "resolve", "summary"],
-  desk: ["read", "verify", "review", "report", "capacity", "cover"],
+  desk: ["read", "verify", "review", "report", "capacity", "cover", "identity"],
   careers: ["read", "manage", "review"],
   family: ["read", "link", "revoke"],
   campus: ["read", "manage", "allocate"],

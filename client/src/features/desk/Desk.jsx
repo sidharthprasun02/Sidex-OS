@@ -1,5 +1,6 @@
 import { useLocation } from "react-router-dom";
 import { useState, useEffect } from "react";
+import { StudentCode, IdentityOffice } from "./IdentityTools";
 import { Identity, Code } from "./Code";
 import { Link } from "react-router-dom";
 import { api, message } from "../../api/http";
@@ -112,7 +113,7 @@ function Panel({ tab, allow, announce, student, link, setLink }) {
       student ? "Attendance recorded" : "Enrollment verified",
       (r) => {
         setLink("");
-        show(r);
+        show(student ? r : { ...r, token });
       },
     );
   }
@@ -123,13 +124,10 @@ function Panel({ tab, allow, announce, student, link, setLink }) {
         {student && (
           <>
             <h2>Digital student ID</h2>
-            <p>Show a fresh code to staff in your department. Keep the link private.</p>
-            <Button disabled={busy} onClick={() => submit("card", {}, "ID ready", display)}>
-              Show my ID
-            </Button>
-            {ticket && <Code ticket={ticket} />}
+            <StudentCode />
           </>
         )}
+        {allow("identity") && <IdentityOffice />}
         <h2>{student ? "Class check-in" : "Verify a student"}</h2>
         <p>
           Scan a {student ? "class" : "student ID"} code with your phone camera or paste the link
@@ -159,6 +157,24 @@ function Panel({ tab, allow, announce, student, link, setLink }) {
             <>
               <Badge>Current enrollment verified</Badge>
               <Identity record={verified} />
+              {verified.purpose === "Library" && (
+                <p>Library identification · {verified.loans} active loans</p>
+              )}
+              {verified.event && <p>{verified.event}</p>}
+              {allow("identity") && ["Entry", "Event"].includes(verified.purpose) && (
+                <Button
+                  busy={busy}
+                  onClick={() =>
+                    submit(
+                      "identity/" + verified.purpose.toLowerCase(),
+                      { token: verified.token },
+                      verified.event ? "Student registered" : "Campus entry recorded",
+                    )
+                  }
+                >
+                  {verified.event ? "Confirm event registration" : "Record campus entry"}
+                </Button>
+              )}
             </>
           ))}
       </Card>
