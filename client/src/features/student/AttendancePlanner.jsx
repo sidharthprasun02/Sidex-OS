@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Modal, Input } from "../../components/ui";
-import { forecast } from "./forecast";
+import { forecast, semesterPlan } from "./forecast";
 
 export function guidance(row, min) {
   const { needed, allowance, percent } = forecast(row, min);
   if (percent === null) return "No classes recorded yet.";
+  if (allowance === null) return "Attendance policy unavailable.";
+  if (needed === null) return "A previous absence prevents reaching 100%.";
   if (needed)
     return (
       "Attend the next " +
@@ -31,6 +33,8 @@ export default function Forecast({ course, minimum }) {
     [miss, setMiss] = useState("0");
   const valid = [attend, miss].every((v) => /^\d{1,3}$/.test(v) && Number(v) <= 100);
   const projected = valid && forecast(course, minimum, Number(attend), Number(miss));
+  const remaining = Number(attend) + Number(miss);
+  const plan = valid && semesterPlan(course, minimum, remaining);
   return (
     <>
       <button className="student-link" onClick={() => setOpen(true)}>
@@ -42,6 +46,8 @@ export default function Forecast({ course, minimum }) {
             {course.name} · {course.present} of {course.held} attended
           </p>
           <p>{guidance(course, minimum)}</p>
+          <h3>Semester-end projection</h3>
+          <p>Split all remaining classes between attendance and absences.</p>
           <div className="student-grid">
             {[
               ["Classes to attend", attend, setAttend],
@@ -65,9 +71,21 @@ export default function Forecast({ course, minimum }) {
                 : "Projected attendance " +
                   projected.percent +
                   "% · " +
-                  (projected.needed ? "Below target" : "On target")
+                  (projected.allowance === null
+                    ? "Policy unavailable"
+                    : projected.needed === 0
+                      ? "On target"
+                      : "Below target")
               : "Enter whole numbers from 0 to 100."}
           </p>
+          {plan && remaining > 0 && (
+            <p>
+              {plan.required === null
+                ? "Even with perfect attendance for the remaining classes, the target is out of reach."
+                : `Attend at least ${plan.required} of the remaining ${remaining} to finish at or above ${minimum}%.`}{" "}
+              Best possible attendance: {plan.best}%.
+            </p>
+          )}
           <small>Estimate only. Excused classes are excluded. Your record stays unchanged.</small>
         </Modal>
       )}

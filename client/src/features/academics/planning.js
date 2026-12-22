@@ -17,7 +17,13 @@ export function targetScore(internal, target) {
 export function signals(row, minimum) {
   const { needed, allowance } = forecast(row, minimum);
   const notes = [];
-  if (needed)
+  if (needed === null && allowance === 0)
+    notes.push([
+      "Low attendance",
+      "A previous absence prevents reaching 100%. Review your attendance record.",
+      "/attendance",
+    ]);
+  else if (needed)
     notes.push([
       "Low attendance",
       "Attend the next " +

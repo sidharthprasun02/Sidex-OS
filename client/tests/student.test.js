@@ -48,7 +48,20 @@ test("semester export includes all courses and ID requires only enrollment detai
   }
 });
 import assert from "node:assert/strict";
-import { forecast } from "../src/features/student/forecast.js";
+import { forecast, semesterPlan } from "../src/features/student/forecast.js";
+test("semester projections use eligible sessions and exact policy boundaries", () => {
+  const row = { present: 3, held: 4, excused: 2 };
+  assert.deepEqual(semesterPlan(row, 75, 4), { required: 3, best: 87.5 });
+  assert.deepEqual(semesterPlan(row, 80, 1), { required: 1, best: 80 });
+  assert.equal(semesterPlan(row, 81, 1).required, null);
+  assert.equal(forecast(row, 100).needed, null);
+  assert.equal(forecast({ present: 4, held: 4 }, 100).needed, 0);
+  assert.equal(semesterPlan({ present: 0, held: 0 }, 75, 0), null);
+  for (const minimum of [0, 101, NaN, undefined]) {
+    assert.equal(semesterPlan(row, minimum, 4), null);
+    assert.equal(forecast(row, minimum).allowance, null);
+  }
+});
 import { pagesToPdf } from "../src/features/student/pdf.js";
 test("attendance handles no history, exact limits and recovery", () => {
   assert.equal(forecast({ present: 0, held: 0 }, 75).percent, null);
