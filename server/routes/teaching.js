@@ -55,7 +55,7 @@ for (const kind of ["attendance", "marks"]) {
     path + "/mine",
     read,
     authorize("student"),
-    list(studentQuery, (actor, query) => transcript(actor, kind, query)),
+    list(studentQuery, (actor, query) => transcript(actor, kind, query, { calendar: true })),
   );
   teaching.get(
     path,

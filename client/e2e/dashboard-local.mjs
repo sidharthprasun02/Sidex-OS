@@ -47,6 +47,36 @@ try {
         managedRoles: ["faculty", "student"],
       };
       const reply = (data) => route.fulfill({ json: { success: true, data } });
+      if (url.pathname.endsWith("/attendance/mine"))
+        return reply({
+          policy: { attendanceMinimum: 75 },
+          totals: [],
+          low: 0,
+          total: 1,
+          page: 1,
+          size: 20,
+          items: [
+            {
+              _id: "one",
+              code: "CS",
+              name: "Computing",
+              semester: 1,
+              present: 3,
+              absent: 1,
+              held: 4,
+              excused: 1,
+              percent: 75,
+            },
+          ],
+          calendar: {
+            overall: { present: 3, held: 4, excused: 1, percent: 75 },
+            days: [
+              { date: "2026-01-10", present: 1, absent: 0, excused: 0 },
+              { date: "2026-01-11", present: 0, absent: 1, excused: 1 },
+              { date: "2026-02-05", present: 2, absent: 0, excused: 0 },
+            ],
+          },
+        });
       if (url.pathname.endsWith("/public/branding")) return reply(brand);
       if (guest && url.pathname.endsWith("/refresh"))
         return route.fulfill({ status: 401, json: { success: false } });
@@ -239,6 +269,17 @@ try {
       }
       await p.getByText("Forgot password?").click();
       await p.getByText("Recover access").waitFor();
+    }
+    if (role === "student") {
+      await p.goto(host + "/attendance");
+      await p.getByLabel("Warn me below").selectOption("80");
+      await p.reload();
+      await p.getByText(/Below your personal warning level/).waitFor();
+      await p.getByRole("button", { name: /Jan 2026/ }).click();
+      await p.getByRole("button", { name: /2026-01-10/ }).click();
+      await p.getByText(/2026-01-10 · 1 present/).waitFor();
+      await p.getByRole("button", { name: "Forecast" }).click();
+      await p.getByText(/Attend at least 4 of the remaining 5/).waitFor();
     }
     assert.deepEqual(errors, []);
     console.log(role, "passed");

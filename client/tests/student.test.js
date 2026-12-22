@@ -1,4 +1,19 @@
 import test from "node:test";
+import { monthsFor } from "../src/features/student/calendar.js";
+test("calendar weights sessions, leaves gaps empty and handles leap days", () => {
+  const months = monthsFor([
+    { date: "2023-12-12", present: 0, absent: 0, excused: 2 },
+    { date: "2024-02-01", present: 3, absent: 0, excused: 1 },
+    { date: "2024-02-29", present: 0, absent: 1, excused: 0 },
+  ]);
+  assert.deepEqual(
+    months.map((m) => m.rate),
+    [null, null, 75],
+  );
+  assert.equal(months[2].offset, 3);
+  assert.equal(months[2].length, 29);
+  assert.deepEqual(monthsFor([]), []);
+});
 import { marksheet, idCard } from "../src/features/student/exports.js";
 test("semester export includes all courses and ID requires only enrollment details", async () => {
   const rendered = [];

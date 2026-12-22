@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import Forecast, { guidance } from "../student/AttendancePlanner";
+import AttendanceCalendar from "../student/AttendanceCalendar";
 import { Card } from "../../components/ui";
 import { Tools, Records, History, percent } from "./Controls";
 import { useList } from "./data";
@@ -106,6 +107,14 @@ export default function Results({ attendance }) {
           ))}
         </select>
       </Tools>
+      {attendance && data?.calendar && (
+        <AttendanceCalendar
+          key={user.id}
+          account={user.id}
+          calendar={data.calendar}
+          minimum={data.policy.attendanceMinimum}
+        />
+      )}
       <Card>
         <Records
           list={list}

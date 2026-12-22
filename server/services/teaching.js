@@ -136,7 +136,39 @@ export async function writeRegister(actor, kind, input) {
     return { saved: students.length };
   });
 }
-export async function transcript(actor, kind, query) {
+async function attendanceCalendar(student, rows) {
+  const filter = { student, course: { $in: rows.map((r) => r._id) } };
+  const overall = attendanceSummary(
+    rows.reduce(
+      (sum, r) => ({
+        Present: sum.Present + r.present,
+        Absent: sum.Absent + r.absent,
+        Excused: sum.Excused + r.excused,
+      }),
+      { Present: 0, Absent: 0, Excused: 0 },
+    ),
+  );
+  const latest = await Attendance.findOne(filter).sort({ date: -1 }).select("date").lean();
+  if (!latest) return { overall, days: [] };
+  const start = new Date(latest.date.slice(0, 7) + "-01T00:00:00Z");
+  start.setUTCMonth(start.getUTCMonth() - 11);
+  const count = (status) => ({ $sum: { $cond: [{ $eq: ["$status", status] }, 1, 0] } });
+  const days = await Attendance.aggregate([
+    { $match: { ...filter, date: { $gte: start.toISOString().slice(0, 10), $lte: latest.date } } },
+    {
+      $group: {
+        _id: "$date",
+        present: count("Present"),
+        absent: count("Absent"),
+        excused: count("Excused"),
+      },
+    },
+    { $sort: { _id: 1 } },
+    { $project: { _id: 0, date: "$_id", present: 1, absent: 1, excused: 1 } },
+  ]);
+  return { overall, days };
+}
+export async function transcript(actor, kind, query, { calendar = false } = {}) {
   const student = actor._id;
   const attendance = kind === "attendance";
   const Model = attendance ? Attendance : Mark;
@@ -196,6 +228,7 @@ export async function transcript(actor, kind, query) {
   });
   return {
     ...pageOf(rows, query),
+    ...(attendance && calendar ? { calendar: await attendanceCalendar(student, rows) } : {}),
     policy,
     programs,
     totals: attendance ? [] : totals,

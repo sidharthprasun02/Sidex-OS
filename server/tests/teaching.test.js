@@ -132,7 +132,10 @@ test("attendance isolates students, rejects stale writes and handles corrections
     expect.objectContaining({ priorHeld: 2, priorPresent: 1, held: 0 }),
   ]);
   expect((await get("hod", "dashboard/comparison?department=OTHER")).items).toEqual([]);
-  expect((await get("student", "attendance/mine?filter=Low")).total).toBe(1);
+  const report = await get("student", "attendance/mine?filter=Low");
+  expect(report.total).toBe(1);
+  expect(report.calendar.days).toEqual([{ date: base.date, present: 0, absent: 1, excused: 0 }]);
+  expect((await get("student2", "attendance/mine?filter=Low")).calendar.days).toEqual([]);
   expect((await get("student2", "attendance/mine?filter=Low")).total).toBe(0);
   const path = "attendance?course=" + c1 + "&date=" + base.date + "&period=1";
   const roster = await get("faculty", path + "&size=1&sort=name");
@@ -141,6 +144,11 @@ test("attendance isolates students, rejects stale writes and handles corrections
   await save("faculty", { rows: [{ ...rows[0], version: 0, status: "Excused" }] }).expect(200);
   const history = await get("student", "attendance/history?course=" + c1);
   expect(history.items[0]).toMatchObject({ present: 0, absent: 0, excused: 1 });
+  expect((await get("student", "attendance/mine")).calendar.overall).toMatchObject({
+    held: 0,
+    excused: 1,
+    percent: null,
+  });
   await call("student", "get", path).expect(403);
   await call("accountant", "get", path).expect(403);
   await call("admin", "delete", "courses/" + c1, {}).expect(409);
