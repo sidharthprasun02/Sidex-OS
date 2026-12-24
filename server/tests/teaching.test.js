@@ -314,6 +314,74 @@ test("assignment lifecycle protects history, files, scoring and deadline analyti
   await Submission.deleteMany({ assignment: id });
   await Assignment.deleteOne({ _id: id });
 });
+test("fee plans preview enrolled students, issue exact instalments once and protect late fees", async () => {
+  const base = "fees/plans";
+  const post = (path, data, role = "accountant") => call(role, "post", path, data);
+  const plan = {
+    program: "BT",
+    semester: 1,
+    batch: 2026,
+    title: "Semester billing",
+    lines: [
+      { label: "Tuition", amount: 10001 },
+      { label: "Library fine", amount: 97 },
+      { label: "Transport", amount: 3 },
+    ],
+    dates: ["2020-01-01", "2099-01-01"],
+    lateFee: 201,
+  };
+  await post(base, plan, "student").expect(403);
+  await post(base, { ...plan, semester: 10 }).expect(400);
+  await post(base, { ...plan, dates: plan.dates.slice().reverse() }).expect(400);
+  const { id } = (await post(base, plan).expect(201)).body.data;
+  expect(
+    (await get("admin", base + "?q=BT&semester=1&page=1&size=10&order=desc")).items[0]._id,
+  ).toBe(id);
+  await call("faculty", "get", base).expect(403);
+  const scope = { plan: id, section: "A" };
+  const preview = async () => (await post(base + "/preview", scope).expect(200)).body.data;
+  const batch = await preview();
+  expect(batch.parts.map((p) => p.amount)).toEqual([5051, 5050]);
+  expect(batch.students).toHaveLength(2);
+  const data = {
+    ...scope,
+    revision: batch.revision,
+    students: batch.students.map(({ student }) => ({
+      student,
+      concession: 500,
+      scholarship: 1000,
+      note: "Merit award",
+    })),
+  };
+  const issue = (payload) => post(base + "/issue", payload);
+  await issue({
+    ...data,
+    students: [data.students[0], { ...data.students[1], concession: 99999 }],
+  }).expect(400);
+  expect((await preview()).students.every((r) => !r.issued)).toBe(true);
+  await issue({ ...data, section: "B" }).expect(409);
+  data.students[1].concession = 10101;
+  data.students[1].scholarship = 0;
+  expect((await issue(data).expect(201)).body.data.saved).toBe(4);
+  const waived = await get("student2", "fees?q=Semester%20billing");
+  expect(waived.items.map((r) => r.amount)).toEqual([0, 0]);
+  await issue(data).expect(409);
+  const mine = await get("student", "fees?q=Semester%20billing&sort=due&order=asc");
+  expect(mine.total).toBe(2);
+  const [first, last] = mine.items;
+  expect(first).toMatchObject({ amount: 4551, aid: 1000, concession: 500, status: "Overdue" });
+  expect(last.amount).toBe(5050);
+  const late = (r) => "fees/" + r._id + "/late-fee";
+  await post(late(first), {}, "student").expect(403);
+  await post(late(last), {}).expect(409);
+  await post(late(first), {}).expect(200);
+  await post(late(first), {}).expect(409);
+  await call("admin", "delete", "fees/" + first._id, {}).expect(409);
+  const invoices = mongoose.model("Invoice");
+  expect((await invoices.findById(first._id)).amount).toBe(4752);
+  await invoices.deleteMany({ plan: id });
+  await mongoose.model("FeePlan").deleteOne({ _id: id });
+});
 test("receipts, overpayment, duplicate protection and private fee balances", async () => {
   const invoice = {
     email: "student@college.test",

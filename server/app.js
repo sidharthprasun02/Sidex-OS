@@ -40,7 +40,7 @@ export function createApp(config) {
         req.originalUrl.includes("?") &&
         !(
           req.method === "GET" &&
-          /^\/(dashboard\/comparison|lessons|lectures|inbox|institution|registry|support|desk|insights|careers|family|campus|exams|performance|terms|fees|notices|audit|assignments|submissions|users|departments|programs|courses|enrollments|attendance(\/mine|\/history)?|marks(\/mine)?|timetable)$/.test(
+          /^\/(dashboard\/comparison|lessons|lectures|inbox|institution|registry|support|desk|insights|careers|family|campus|exams|performance|terms|fees(\/plans)?|notices|audit|assignments|submissions|users|departments|programs|courses|enrollments|attendance(\/mine|\/history)?|marks(\/mine)?|timetable)$/.test(
             req.path,
           )
         )
@@ -58,8 +58,9 @@ export function createApp(config) {
       limit: "210kb",
       inflate: false,
       type: (req) =>
-        req.method === "PATCH" &&
-        ["/api/settings/institution", "/api/desk/identity"].includes(req.originalUrl),
+        (req.method === "POST" && req.path === "/fees/plans/issue") ||
+        (req.method === "PATCH" &&
+          ["/api/settings/institution", "/api/desk/identity"].includes(req.originalUrl)),
     }),
     express.json({
       limit: "64kb",

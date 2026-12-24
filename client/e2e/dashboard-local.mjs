@@ -511,6 +511,56 @@ try {
         await p.locator(".finance select").first().selectOption(mode);
         await p.getByRole("rowheader", { name: label }).waitFor();
       }
+      await p.getByRole("dialog").getByLabel("Close").click();
+      const plans = [];
+      const reply = (data) => ({ json: { success: true, data } });
+      await p.route("**/api/fees/plans**", (route) => {
+        const r = route.request();
+        if (r.method() === "GET")
+          return route.fulfill(reply({ items: plans, total: plans.length, page: 1, size: 10 }));
+        if (r.url().endsWith("/preview"))
+          return route.fulfill(
+            reply({
+              revision: "abc",
+              parts: [
+                { amount: 5001, due: "2099-01-01" },
+                { amount: 5000, due: "2099-02-01" },
+              ],
+              students: [{ student: "one", name: "Learner", roll: "A01", section: "A" }],
+            }),
+          );
+        if (r.url().endsWith("/issue")) return route.fulfill(reply({ saved: 2 }));
+        plans.push({ ...r.postDataJSON(), _id: "plan", program: { code: "BT" } });
+        return route.fulfill(reply({ id: "plan" }));
+      });
+      const press = (name) => p.getByRole("button", { name, exact: true }).click();
+      await press("Fee structures");
+      await press("New structure");
+      const dialog = p.getByRole("dialog");
+      for (const [label, value] of [
+        ["Structure title", "Winter"],
+        ["Program code", "BT"],
+        ["Batch year", "2026"],
+        ["Semester", "1"],
+        ["Tuition", "100.01"],
+      ])
+        await dialog.getByLabel(label, { exact: true }).fill(value);
+      await dialog.getByLabel("Equal instalments").selectOption("2");
+      await dialog.getByLabel("Due date 1").fill("2099-01-01");
+      await dialog.getByLabel("Due date 2").fill("2099-02-01");
+      await press("Save structure");
+      await press("Review and issue");
+      assert.equal(plans[0].lines[0].amount, 10001);
+      await press("Preview roster");
+      await press("Select all unbilled");
+      await dialog.getByText("Concession or scholarship").click();
+      await dialog.getByLabel("Scholarship (₹)").fill("10.01");
+      await dialog.getByLabel("Credit reason").fill("Merit");
+      await dialog.getByText(/₹90.00 outstanding/).waitFor();
+      p.once("dialog", (d) => d.accept());
+      const issue = p.waitForRequest("**/api/fees/plans/issue");
+      await press("Issue 2 invoices");
+      assert.equal((await issue).postDataJSON().students[0].scholarship, 1001);
     }
     assert.deepEqual(errors, []);
     console.log(role, "passed");

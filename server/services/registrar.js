@@ -1,6 +1,6 @@
 import { Lesson } from "../models/Learning.js";
 import { connection, seats } from "../config/tenant.js";
-import { Assignment, Notice, Family, Subscription } from "../models/Operations.js";
+import { Assignment, Notice, Family, Subscription, FeePlan } from "../models/Operations.js";
 import { logMutation } from "./audit.js";
 import { Allocation } from "../models/Campus.js";
 import { Application } from "../models/Careers.js";
@@ -79,7 +79,9 @@ export async function unused(key, id) {
     conflict();
   if (
     key === "programs" &&
-    ((await Course.exists({ program: id })) || (await Enrollment.exists({ program: id })))
+    ((await FeePlan.exists({ program: id })) ||
+      (await Course.exists({ program: id })) ||
+      (await Enrollment.exists({ program: id })))
   )
     conflict();
   if (
@@ -107,6 +109,7 @@ export async function prepare(key, input, actor, current) {
   if (key === "programs" && current) {
     if (String(current.department) !== data.department) await unused(key, current._id);
     if (
+      (await FeePlan.exists({ program: current._id, semester: { $gt: data.semesters } })) ||
       (await Course.exists({ program: current._id, semester: { $gt: data.semesters } })) ||
       (await Enrollment.exists({ program: current._id, semester: { $gt: data.semesters } }))
     )

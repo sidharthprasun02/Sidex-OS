@@ -13,6 +13,7 @@ import Alerts from "../family/Alerts";
 import { Applications, Reports, DemoCheckout } from "./FinancePanel";
 import { balance, receiptBalance } from "./finance";
 import Reversals from "./Reversals";
+import FeePlans, { LateFee } from "./FeePlans";
 import "./operations.css";
 
 function Receipts({ row }) {
@@ -31,6 +32,8 @@ function Receipts({ row }) {
           <strong>{money(l.amount)}</strong>
         </div>
       ))}
+      {row.concession > 0 && <p>Concession · −{money(row.concession)}</p>}
+      {row.creditNote && <p>Credit reason · {row.creditNote}</p>}
       {row.payments.map((p) => (
         <article key={p._id}>
           <strong>{money(p.amount)}</strong>
@@ -291,7 +294,12 @@ export default function Operations({ kind, task, onBack, refresh }) {
           {can("update", "fees") &&
             balance(r) > 0 &&
             action("Record payment", "payments", "/fees/" + r._id + "/payments", r)}
-          {!r.payments.length && !r.requests?.length && remove(r)}
+          {can("update", "fees") &&
+            r.lateFee > 0 &&
+            !r.lateAppliedAt &&
+            r.status === "Overdue" &&
+            action("Apply late fee", "late", null, r)}
+          {!r.plan && !r.payments.length && !r.requests?.length && remove(r)}
         </div>
       ),
     },
@@ -321,6 +329,7 @@ export default function Operations({ kind, task, onBack, refresh }) {
       <div className="op-heading flex flex-wrap justify-between items-center gap-3">
         <h1>{task?.title || title}</h1>
         {kind === "fees" && can("report", "fees") && <Reports />}
+        {kind === "fees" && can("create", "fees") && <FeePlans reload={list.reload} />}
         {create && can("create", kind) && (
           <Button onClick={() => set({ label: create, mode: kind, path: "/" + kind })}>
             {create}
@@ -400,7 +409,15 @@ export default function Operations({ kind, task, onBack, refresh }) {
       </Card>
       {editor && (
         <Modal title={editor.label} onClose={() => set(null)}>
-          {editor.mode === "history" ? (
+          {editor.mode === "late" ? (
+            <LateFee
+              row={editor.row}
+              done={() => {
+                set(null);
+                list.reload();
+              }}
+            />
+          ) : editor.mode === "history" ? (
             <WorkHistory row={editor.row} task={task} />
           ) : editor.mode === "checkout" ? (
             <DemoCheckout

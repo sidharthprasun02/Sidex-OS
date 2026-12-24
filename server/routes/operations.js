@@ -1,4 +1,5 @@
 import { attachment, learning } from "./learning.js";
+import { feePlans } from "./feePlans.js";
 import { Router } from "express";
 import { broadcast } from "../services/push.js";
 import {
@@ -22,6 +23,7 @@ import { mutate, target } from "../services/registrar.js";
 import { assignmentFor, list, today, statuses } from "../services/operations.js";
 export const operations = Router();
 operations.use(learning);
+operations.use(feePlans);
 const resources = {
   fees: [statuses, ["due", "amount", "title"]],
   notices: [["Course", "General", "Important"], ["title"]],
@@ -200,6 +202,7 @@ write(
 write("delete", "/fees/:id", "delete", {}, async (user, data, key) => {
   const row = await Invoice.findOneAndDelete({
     _id: key,
+    plan: null,
     paid: 0,
     "payments.0": { $exists: false },
     "requests.0": { $exists: false },

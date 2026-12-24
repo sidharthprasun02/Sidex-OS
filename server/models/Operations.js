@@ -74,6 +74,20 @@ export const Notice = model("Notice", {
   role: { type: String, enum: roles },
   batch: Number,
 });
+export const FeePlan = model(
+  "FeePlan",
+  {
+    title: line(84),
+    program: ref("Program"),
+    semester: { type: Number, min: 1, max: 16, required: true },
+    batch: { type: Number, min: 1900, max: 2200, required: true },
+    lines: [{ label: line(64), amount: money }],
+    dates: [String],
+    lateFee: { type: Number, min: 0, max: 1000000000 },
+    author: ref("User"),
+  },
+  { program: 1, semester: 1, batch: 1, title: 1 },
+);
 export const Invoice = model(
   "Invoice",
   {
@@ -81,7 +95,13 @@ export const Invoice = model(
     student: ref("User"),
     due: line(10),
     departmentName: String,
-    amount: money,
+    plan: ref("FeePlan", false),
+    instalment: Number,
+    concession: Number,
+    creditNote: String,
+    lateFee: Number,
+    lateAppliedAt: Date,
+    amount: { ...money, min: 0 },
     lines: [{ label: line(64), amount: money }],
     paid: { type: Number, min: 0, default: 0 },
     aid: { type: Number, min: 0, default: 0, validate: Number.isSafeInteger },
@@ -176,7 +196,7 @@ export const Audit = model("Audit", {
 });
 export const initOperations = () =>
   Promise.all(
-    [Assignment, Submission, Notice, Invoice, Audit, Family, Subscription, InboxRead].map((m) =>
-      m.init(),
+    [FeePlan, Assignment, Submission, Notice, Invoice, Audit, Family, Subscription, InboxRead].map(
+      (m) => m.init(),
     ),
   );

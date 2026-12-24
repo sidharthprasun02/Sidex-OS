@@ -99,6 +99,19 @@ as faculty and refresh the student's view. Avoid using real records for demonstr
 
 [Phase 17 academic desk, QR check-in, leave and workload reports](PHASE-17.md)
 
+### Phase 36.2 · Fee structures and bulk invoicing
+
+Admins, super admins and accountants can open **Fees → Fee structures → New structure**. Enter an existing program code, batch year and semester. Enter tuition, hostel, transport, examination, library fine and security deposit amounts in INR as applicable. These are fixed charges per selected student. Library fines and residence or transport charges require staff selection and do not import automatically from Campus. Create separate structures for groups with different charges.
+
+1. Choose one to twelve strictly increasing due dates. The server splits each category in paise and distributes rounding remainders so the combined instalments differ by at most one paisa before credits. Each category must include at least one paisa per instalment.
+2. Save the structure. This creates no invoices. Use a new title for a revised structure. Existing structures are read-only to preserve billing history.
+3. Choose **Review and issue**, optionally enter a section and preview up to 200 enrolled students. Select the applicable active students. Already billed students are excluded from selection.
+4. Enter concessions and scholarship credits per student with a reason visible on the receipt. Concessions lower the billed amount. Scholarships reduce the balance. Both apply to the earliest instalments first. Later scholarship applications remain available against unpaid balances.
+5. Confirm the invoice count and outstanding amount. The server rechecks the roster and issues all selected instalments in one transaction. Refresh the preview if enrolment or billing changed. Issued plan invoices cannot be deleted.
+6. If configured, use **Apply late fee** on an overdue invoice with a positive balance. Confirm the one-time charge per instalment. The system never collects money automatically.
+
+The API supports GET and POST /api/fees/plans, POST /api/fees/plans/preview, POST /api/fees/plans/issue and POST /api/fees/:id/late-fee. Amounts use integer paise. Bulk issue requires the revision from the preview. No external payment service is required.
+
 ### Phase 36.1 · Finance dashboard
 
 Admins, super admins and accountants can open **Fees → Finance dashboard**. The summary shows all-time billing, net collections, outstanding and overdue balances, scholarship credits, recorded refunds, other corrections and net collections for today and this month. Select a report to inspect posting days or months, departments, payment methods, invoice due months and aging buckets. Filters and CSV downloads apply to the selected breakdown. The summary remains institution-wide.
