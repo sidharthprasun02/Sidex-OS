@@ -1573,10 +1573,19 @@ test("receipt reversals require a second reviewer, preserve history and reconcil
   const read = async (role = "accountant") =>
     (await get(role, "fees?q=Adjustment%20test")).items[0];
   const post = (role, action, data) => call(role, "post", path + "/" + action, data);
-  await post("accountant", "payments", { amount: 15001, reference: "ADJ-100" }).expect(201);
+  await post("accountant", "payments", {
+    amount: 15001,
+    reference: "ADJ-100",
+    method: "UPI",
+  }).expect(201);
   const payment = (await read()).payments[0]._id;
   const request = (role, amount) =>
-    post(role, "reversals", { payment, amount, reason: "Duplicate bank entry" });
+    post(role, "reversals", {
+      payment,
+      amount,
+      reason: "Duplicate bank entry",
+      kind: amount === 5000 ? "Refund" : "Correction",
+    });
   const review = (role, reversal, approve) =>
     post(role, "reversal-review", { reversal, approve, decision: "Checked bank records" });
   await request("student", 100).expect(403);
@@ -1602,6 +1611,19 @@ test("receipt reversals require a second reviewer, preserve history and reconcil
   const report = await get("admin", "fees/report");
   const month = report.receipts.find((r) => r._id === today().slice(0, 7));
   expect(month.reversed).toBe(15001);
+  expect(report.totals).toMatchObject({ refunds: 5000, corrections: 10001 });
+  expect(report.methods.find((r) => r._id === "UPI")).toMatchObject({
+    gross: 15001,
+    reversed: 15001,
+    refunds: 5000,
+    collected: 0,
+  });
+  expect(report.departments.some((r) => r._id === "Computing")).toBe(true);
+  for (const rows of [report.daily, report.receipts, report.methods, report.departments])
+    expect(rows.reduce((n, r) => n + r.collected, 0)).toBe(report.totals.collected);
+  expect(report.totals.billed).toBe(
+    report.totals.outstanding + report.totals.scholarships + report.totals.collected,
+  );
   expect(month.collected).toBe(month.gross - 15001);
   expect(report.aging.find((r) => r._id === "31–60 days").outstanding).toBeGreaterThanOrEqual(
     15001,

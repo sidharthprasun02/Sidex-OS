@@ -462,13 +462,11 @@ try {
         await p.getByLabel("Student email").fill("student@example.test");
         await p.getByLabel("Enrollment number (roll number)").fill("CS17");
         await p.getByLabel("Valid through").fill("2099-01-01");
-        await p
-          .getByLabel("Official portrait")
-          .setInputFiles({
-            name: "portrait.png",
-            mimeType: "image/png",
-            buffer: globalThis.Buffer.from(identity.photo.split(",")[1], "base64"),
-          });
+        await p.getByLabel("Official portrait").setInputFiles({
+          name: "portrait.png",
+          mimeType: "image/png",
+          buffer: globalThis.Buffer.from(identity.photo.split(",")[1], "base64"),
+        });
         await p.getByAltText("Cropped portrait preview").waitFor();
         p.once("dialog", (dialog) => dialog.accept());
         const update = p.waitForRequest("**/api/desk/identity");
@@ -477,6 +475,41 @@ try {
         assert.equal(body.roll, "CS17");
         assert.match(body.photo, /^data:image\/png;base64,/);
         assert.equal(body.revoked, false);
+      }
+    }
+    if (role === "accountant") {
+      const row = { count: 2, gross: 12345678, reversed: 100, refunds: 100, collected: 12345578 };
+      const report = {
+        asOf: "2026-12-01",
+        totals: {
+          billed: 12345678,
+          collected: 12345578,
+          outstanding: 100,
+          overdue: 0,
+          scholarships: 0,
+          refunds: 100,
+          corrections: 0,
+          today: 12345578,
+          month: 12345578,
+        },
+        receipts: [{ ...row, _id: "2026-12" }],
+        daily: [{ ...row, _id: "2026-12-01" }],
+        departments: [{ ...row, _id: "Computing" }],
+        methods: [{ ...row, _id: "UPI" }],
+      };
+      await p.route("**/api/fees/report", (route) =>
+        route.fulfill({ json: { success: true, data: report } }),
+      );
+      await p.goto(host + "/fees");
+      await p.getByRole("button", { name: "Finance dashboard" }).click();
+      await p.getByText("₹1,23,456.78", { exact: true }).first().waitFor();
+      for (const [mode, label] of [
+        ["daily", "2026-12-01"],
+        ["departments", "Computing"],
+        ["methods", "UPI"],
+      ]) {
+        await p.locator(".finance select").first().selectOption(mode);
+        await p.getByRole("rowheader", { name: label }).waitFor();
       }
     }
     assert.deepEqual(errors, []);

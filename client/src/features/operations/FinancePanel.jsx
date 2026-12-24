@@ -4,7 +4,7 @@ import { api, message } from "../../api/http";
 import { useAuth } from "../../hooks/useAuth";
 import { Button, Input, Modal, Badge } from "../../components/ui";
 import { money, date } from "./menu";
-import { balance, fields, reportCSV } from "./finance";
+import { balance, fields, reportCSV, dimensions } from "./finance";
 
 export function DemoCheckout({ row, done }) {
   const { announce } = useAuth();
@@ -180,11 +180,40 @@ export function Applications({ row, done }) {
     </div>
   );
 }
+function FinanceOverview({ totals }) {
+  const labels = {
+    billed: "Total billed",
+    collected: "Net collected",
+    outstanding: "Outstanding",
+    overdue: "Overdue",
+    scholarships: "Scholarship credits",
+    refunds: "Recorded refunds",
+    corrections: "Corrections",
+    today: "Collected today",
+    month: "This month",
+  };
+  return (
+    <section aria-label="Finance dashboard">
+      <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 my-4">
+        {Object.entries(labels).map(([key, label]) => (
+          <div className="rounded-xl p-3 bg-[var(--soft)] min-w-0" key={key}>
+            <dt className="text-sm">{label}</dt>
+            <dd className="font-semibold text-lg break-words">{money(totals[key])}</dd>
+          </div>
+        ))}
+      </dl>
+      <small>
+        Net collections deduct approved corrections and refunds. Refunds record money paid
+        externally. Demo receipts, if any, are included.
+      </small>
+    </section>
+  );
+}
 export function Reports() {
   const [data, set] = useState(null),
     [busy, wait] = useState(false),
     [error, fail] = useState(""),
-    [mode, choose] = useState("invoices");
+    [mode, choose] = useState("receipts");
   const { announce } = useAuth();
   async function load() {
     wait(true);
@@ -197,6 +226,7 @@ export function Reports() {
       wait(false);
     }
   }
+  const postings = !["invoices", "aging"].includes(mode);
   const rows = data?.[mode] || [];
   const [month, filter] = useState("");
   const shown = rows.filter((r) => !month || r._id === month);
@@ -213,13 +243,20 @@ export function Reports() {
   return (
     <>
       <Button busy={busy} onClick={load}>
-        Financial reports
+        Finance dashboard
       </Button>
       {error && <p role="alert">{error}</p>}
       {data && (
-        <Modal title="Financial reports" onClose={() => set(null)}>
+        <Modal
+          title="Finance dashboard"
+          onClose={() => {
+            filter("");
+            set(null);
+          }}
+        >
           <div className="finance">
             <p>As of {data.asOf} IST</p>
+            {data.totals && <FinanceOverview totals={data.totals} />}
             <label className="field">
               Report
               <select
@@ -231,13 +268,16 @@ export function Reports() {
               >
                 <option value="invoices">Invoices by due month</option>
                 <option value="receipts">Net collections by posting month</option>
+                <option value="daily">Daily collections</option>
+                <option value="departments">Collections by department</option>
+                <option value="methods">Collections by payment method</option>
                 <option value="aging">Outstanding by age</option>
               </select>
             </label>
             <label className="field">
-              {mode === "aging" ? "Days overdue" : "Month"}
+              {dimensions[mode]}
               <select value={month} onChange={(e) => filter(e.target.value)}>
-                <option value="">{mode === "aging" ? "All balances" : "All months"}</option>
+                <option value="">All records</option>
                 {rows.map((r) => (
                   <option key={r._id}>{r._id}</option>
                 ))}
@@ -246,9 +286,25 @@ export function Reports() {
             {shown.length ? (
               <>
                 <strong>
-                  {shown.reduce((sum, r) => sum + r.count, 0)}{" "}
-                  {mode === "receipts" ? "postings" : "invoices"}
+                  {shown.reduce((sum, r) => sum + r.count, 0)} {postings ? "postings" : "invoices"}
                 </strong>
+                {postings && (
+                  <div className="max-h-60 overflow-auto">
+                    <table className="w-full text-sm">
+                      <caption>Net collections · {dimensions[mode]}</caption>
+                      <tbody>
+                        {shown.map((r) => (
+                          <tr key={r._id}>
+                            <th scope="row" className="text-left py-2">
+                              {r._id}
+                            </th>
+                            <td className="text-right">{money(r.collected)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
                 {mode === "aging" &&
                   !month &&
                   shown.map((r) => (
@@ -262,7 +318,11 @@ export function Reports() {
                 {fields[mode].map((key) => (
                   <div className="flex justify-between" key={key}>
                     <span className="capitalize">
-                      {key === "collected" ? "Net collected" : key}
+                      {key === "refunds"
+                        ? "Of which refunds"
+                        : key === "collected"
+                          ? "Net collected"
+                          : key}
                     </span>
                     <strong>{money(shown.reduce((sum, r) => sum + r[key], 0))}</strong>
                   </div>

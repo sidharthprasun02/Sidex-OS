@@ -20,6 +20,7 @@ export default function Reversals({ row, done }) {
         }
       : {
           payment: payment._id,
+          kind: form.get("kind"),
           amount: Math.round(Number(form.get("amount")) * 100),
           reason: form.get("note"),
         };
@@ -50,14 +51,15 @@ export default function Reversals({ row, done }) {
         return (
           <article key={p._id}>
             <strong>
-              {p.reference} · {date(p.date)}
+              {p.reference} · {p.method || "Unspecified"} · {date(p.date)}
             </strong>
             <p>
               Received {money(p.amount)} · Remaining {money(remaining)}
             </p>
             {entries.map((r) => (
               <div key={r._id} className="my-4">
-                <Badge>{r.status}</Badge> {money(r.amount)} · {date(r.requestedAt)}
+                <Badge>{r.status}</Badge> {r.kind || "Correction"} · {money(r.amount)} ·{" "}
+                {date(r.requestedAt)}
                 <p>{r.reason}</p>
                 {r.decision && (
                   <p>
@@ -84,6 +86,13 @@ export default function Reversals({ row, done }) {
               <details>
                 <summary className="cursor-pointer">Request reversal</summary>
                 <form onSubmit={(e) => save(e, p)}>
+                  <label className="field">
+                    Adjustment type
+                    <select name="kind" required>
+                      <option value="Correction">Receipt correction</option>
+                      <option value="Refund">Refund already paid externally</option>
+                    </select>
+                  </label>
                   <Input
                     label="Amount in INR"
                     type="number"

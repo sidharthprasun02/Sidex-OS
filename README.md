@@ -99,6 +99,14 @@ as faculty and refresh the student's view. Avoid using real records for demonstr
 
 [Phase 17 academic desk, QR check-in, leave and workload reports](PHASE-17.md)
 
+### Phase 36.1 · Finance dashboard
+
+Admins, super admins and accountants can open **Fees → Finance dashboard**. The summary shows all-time billing, net collections, outstanding and overdue balances, scholarship credits, recorded refunds, other corrections and net collections for today and this month. Select a report to inspect posting days or months, departments, payment methods, invoice due months and aging buckets. Filters and CSV downloads apply to the selected breakdown. The summary remains institution-wide.
+
+Posting dates use India time. Approved reversals reduce collections on the approval date against the original receipt's method and invoice department. Select **Refund already paid externally** only to record a completed external refund. The dashboard includes it in reversals exactly once. An independent reviewer must approve the record. No money moves through this action. Demo transactions count in the ledger. New demo receipts have a separate Demo label.
+
+New invoices save the student's department name when issued. Older invoices missing that snapshot appear as Unassigned. Older receipts without a method appear as Unspecified. Original records are preserved. GET /api/fees/report returns amounts in integer paise.
+
 ### Phase 35.4 · Digital student identity
 
 Students can open **My documents** or **Academic desk → ID & check-in**. The card uses the institution name and logo, enrollment roll number, department, program, batch, semester and section. The downloadable PNG is a personal copy. Verify current status online using a fresh code.

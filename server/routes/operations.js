@@ -128,7 +128,7 @@ operations.post(
       if (!invoice) fail(404, "Invoice unavailable.");
       const reference = "DEMO-" + req.body.attempt.toUpperCase();
       if (req.body.outcome === "Declined") fail(409, "Test payment declined. No balance change.");
-      recordPayment(invoice, { amount: req.body.amount, reference }, req.user);
+      recordPayment(invoice, { amount: req.body.amount, reference, method: "Demo" }, req.user);
       await invoice.save();
       return { id: invoice.id, reference };
     });
@@ -155,14 +155,21 @@ write(
       fail(400, "Fee breakdown must match the invoice total.");
     const student = await User.findOne({ role: "student", email, active: true });
     if (!student) fail(400, "Enter an active student’s college email.");
-    return Invoice.create({ ...fields, student: student._id });
+    const department = await Department.findById(student.department).select("name").lean();
+    return Invoice.create({ ...fields, student: student._id, departmentName: department?.name });
   },
 );
 write(
   "post",
   "/fees/:id/payments",
   "update",
-  { amount, reference: z.string().trim().min(2).max(64).toUpperCase() },
+  {
+    amount,
+    method: z
+      .enum(["Cash", "Bank transfer", "UPI", "Card", "Net banking", "Cheque", "Other"])
+      .optional(),
+    reference: z.string().trim().min(2).max(64).toUpperCase(),
+  },
   async (user, data, key) => {
     const invoice = await Invoice.findById(key);
     if (!invoice) fail(404, "Invoice unavailable.");
@@ -175,7 +182,12 @@ write(
   "post",
   "/fees/:id/reversals",
   "reverse",
-  { payment: id, amount, reason: explanation },
+  {
+    payment: id,
+    amount,
+    reason: explanation,
+    kind: z.enum(["Correction", "Refund"]).default("Correction"),
+  },
   requestReversal,
 );
 write(

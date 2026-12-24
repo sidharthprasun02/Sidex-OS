@@ -30,7 +30,7 @@ const schemas = {
       .min(1)
       .max(12),
   },
-  payments: { amount, reference: z.string().trim().min(2).max(64) },
+  payments: { amount, method: z.string().min(1), reference: z.string().trim().min(2).max(64) },
   notices: {
     important: z.boolean().optional(),
     expires: z.string().optional(),
@@ -404,6 +404,17 @@ export default function Form({ mode, path, row, task, done }) {
             <p>
               Outstanding {money(row.amount - row.paid - (row.aid || 0))} · {row.student.email}
             </p>
+            <label className="field">
+              Payment method
+              <select required {...register("method")} defaultValue="">
+                <option value="">Choose a method</option>
+                {["Cash", "Bank transfer", "UPI", "Card", "Net banking", "Cheque", "Other"].map(
+                  (m) => (
+                    <option key={m}>{m}</option>
+                  ),
+                )}
+              </select>
+            </label>
             {input("reference", "Unique receipt reference", { maxLength: 64 })}
           </>
         )}

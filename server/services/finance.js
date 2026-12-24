@@ -7,11 +7,11 @@ function checkBalance(invoice, amount) {
   if (amount > invoice.amount - invoice.paid - (invoice.aid || 0))
     fail(409, "Amount exceeds the outstanding balance. Refresh the invoice.");
 }
-export function recordPayment(invoice, { amount, reference }, actor) {
+export function recordPayment(invoice, { amount, reference, method = "Unspecified" }, actor) {
   checkBalance(invoice, amount);
   if (invoice.payments.some((p) => p.reference === reference))
     fail(409, "Payment already recorded.");
-  invoice.payments.push({ amount, reference, receivedBy: actor._id });
+  invoice.payments.push({ amount, reference, method, receivedBy: actor._id });
   invoice.paid += amount;
 }
 export async function requestCredit(user, { kind, amount, detail, scheme }, key) {
@@ -57,7 +57,11 @@ export async function reviewCredit(user, { request, approve, decision }, key) {
   if (approve) {
     checkBalance(invoice, item.amount);
     if (item.kind === "Transfer")
-      recordPayment(invoice, { amount: item.amount, reference: item.detail }, user);
+      recordPayment(
+        invoice,
+        { amount: item.amount, reference: item.detail, method: "Bank transfer" },
+        user,
+      );
     else invoice.aid = (invoice.aid || 0) + item.amount;
   }
   Object.assign(item, {
@@ -109,7 +113,48 @@ export async function decideReversal(actor, { reversal, approve, decision }, key
   });
   return row.save();
 }
-export function collections(match = {}, limit, daily = false) {
+export function collections(match = {}, limit, daily = false, breakdown = false) {
+  const group = (key) => [
+    {
+      $group: {
+        _id: key,
+        count: { $sum: 1 },
+        gross: { $sum: "$entries.gross" },
+        reversed: { $sum: "$entries.reversed" },
+        refunds: { $sum: "$entries.refund" },
+      },
+    },
+    { $set: { collected: { $subtract: ["$gross", "$reversed"] } } },
+    { $sort: { _id: -1 } },
+    ...(limit ? [{ $limit: limit }] : []),
+  ];
+  const details = (date, method) =>
+    breakdown
+      ? {
+          day: { $dateToString: { date, format: "%Y-%m-%d", timezone: "Asia/Kolkata" } },
+          method: { $ifNull: [method, "Unspecified"] },
+        }
+      : {};
+  const originalMethod = {
+    $let: {
+      vars: {
+        receipt: {
+          $arrayElemAt: [
+            {
+              $filter: {
+                input: "$payments",
+                as: "receipt",
+                cond: { $eq: ["$$receipt._id", "$$r.payment"] },
+              },
+            },
+            0,
+          ],
+        },
+      },
+      in: "$$receipt.method",
+    },
+  };
+
   const month = (date) => ({
     $dateToString: { date, format: daily ? "%Y-%m-%d" : "%Y-%m", timezone: "Asia/Kolkata" },
   });
@@ -117,13 +162,19 @@ export function collections(match = {}, limit, daily = false) {
     { $match: match },
     {
       $project: {
+        department: { $ifNull: ["$departmentName", "Unassigned"] },
         entries: {
           $concatArrays: [
             {
               $map: {
                 input: "$payments",
                 as: "p",
-                in: { month: month("$$p.date"), gross: "$$p.amount", reversed: 0 },
+                in: {
+                  ...details("$$p.date", "$$p.method"),
+                  month: month("$$p.date"),
+                  gross: "$$p.amount",
+                  reversed: 0,
+                },
               },
             },
             {
@@ -136,7 +187,13 @@ export function collections(match = {}, limit, daily = false) {
                   },
                 },
                 as: "r",
-                in: { month: month("$$r.reviewedAt"), gross: 0, reversed: "$$r.amount" },
+                in: {
+                  ...details("$$r.reviewedAt", originalMethod),
+                  refund: { $cond: [{ $eq: ["$$r.kind", "Refund"] }, "$$r.amount", 0] },
+                  month: month("$$r.reviewedAt"),
+                  gross: 0,
+                  reversed: "$$r.amount",
+                },
               },
             },
           ],
@@ -144,24 +201,25 @@ export function collections(match = {}, limit, daily = false) {
       },
     },
     { $unwind: "$entries" },
-    {
-      $group: {
-        _id: "$entries.month",
-        count: { $sum: 1 },
-        gross: { $sum: "$entries.gross" },
-        reversed: { $sum: "$entries.reversed" },
-      },
-    },
-    { $set: { collected: { $subtract: ["$gross", "$reversed"] } } },
-    { $sort: { _id: -1 } },
-    ...(limit ? [{ $limit: limit }] : []),
+    ...(breakdown
+      ? [
+          {
+            $facet: {
+              receipts: group("$entries.month"),
+              daily: group("$entries.day"),
+              methods: group("$entries.method"),
+              departments: group("$department"),
+            },
+          },
+        ]
+      : group("$entries.month")),
   ]);
 }
 // Invoice totals are grouped by due month. Cash receipts use their actual posting month.
 export async function financialReport() {
   const balance = { $subtract: ["$amount", { $add: ["$paid", { $ifNull: ["$aid", 0] }] }] };
   const asOf = today();
-  const [invoices, receipts, aging] = await Promise.all([
+  const [invoices, [ledger], aging] = await Promise.all([
     Invoice.aggregate([
       {
         $group: {
@@ -176,7 +234,7 @@ export async function financialReport() {
       },
       { $sort: { _id: -1 } },
     ]),
-    collections(),
+    collections({}, null, false, true),
     Invoice.aggregate([
       {
         $project: {
@@ -204,5 +262,14 @@ export async function financialReport() {
       { $sort: { first: 1 } },
     ]),
   ]);
-  return { invoices, receipts, aging, asOf };
+  const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
+  const totals = Object.fromEntries(
+    ["billed", "scholarships", "outstanding", "overdue"].map((k) => [k, sum(invoices, k)]),
+  );
+  totals.collected = sum(ledger.receipts, "collected");
+  totals.refunds = sum(ledger.receipts, "refunds");
+  totals.corrections = sum(ledger.receipts, "reversed") - totals.refunds;
+  totals.today = ledger.daily.find((r) => r._id === asOf)?.collected ?? 0;
+  totals.month = ledger.receipts.find((r) => r._id === asOf.slice(0, 7))?.collected ?? 0;
+  return { invoices, ...ledger, totals, aging, asOf };
 }

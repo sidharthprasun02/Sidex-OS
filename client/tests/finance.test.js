@@ -48,3 +48,11 @@ test("finance exports paise as exact INR columns", () => {
     ).endsWith("102.00,20.00,80.00,2.00,2.00"),
   );
 });
+
+test("department CSV protects spreadsheet cells and keeps exact refund amounts", () => {
+  const csv = reportCSV(
+    [{ _id: "=A1, B", count: 2, gross: 10010, reversed: 105, refunds: 100, collected: 9905 }],
+    "departments",
+  );
+  assert.ok(csv.includes('"\'=A1, B",2,100.10,1.05,1.00,99.05'));
+});
