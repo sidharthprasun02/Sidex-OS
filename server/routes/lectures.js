@@ -23,7 +23,10 @@ lectures.get("/", checkPermission("desk", "report"), async (req, res) => {
 });
 const common = { slot: id, date, version: z.number().int().nonnegative().nullable() };
 for (const [action, fields] of Object.entries({
-  cover: { email: z.email().max(254).toLowerCase().nullable() },
+  cover: {
+    period: z.number().int().min(1).max(16).optional(),
+    email: z.email().max(254).toLowerCase().nullable(),
+  },
   complete: { topic: z.string().trim().min(3).max(300) },
 })) {
   lectures.post(

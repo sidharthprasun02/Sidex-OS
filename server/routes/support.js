@@ -1,3 +1,4 @@
+import { history, revise } from "../services/releases.js";
 import { Router } from "express";
 import { z } from "zod";
 import { PlannerTemplate, Feedback, Grievance } from "../models/Support.js";
@@ -13,6 +14,31 @@ const body = (fields) => validate(z.strictObject(fields));
 const rating = z.number().int().min(1).max(5);
 export const support = Router();
 support.use(permit("read"));
+support.get("/releases", async (req, res) => {
+  const p = z
+    .strictObject({
+      q: z.string().trim().max(80).default(""),
+      filter: z.enum(["Active", "Pending", "Rejected", "Reversed", "Recorded"]).optional(),
+      page: z.coerce.number().int().min(1).max(100000).default(1),
+      size: z.coerce.number().int().min(1).max(50).default(10),
+      sort: z.literal("createdAt").optional(),
+      order: z.enum(["asc", "desc"]).default("desc"),
+    })
+    .safeParse(req.query);
+  if (!p.success) fail(400, "Invalid release filters.");
+  ok(res, await history(req.user, p.data));
+});
+support.post(
+  "/releases",
+  body({
+    release: id,
+    action: z.enum(["request", "approve", "reject"]),
+    reason: z.string().trim().min(8).max(300),
+  }),
+  async (req, res) => {
+    ok(res, await revise(req.user, req.body));
+  },
+);
 support.get("/summary", permit("summary"), async (req, res) => {
   const { stats } = await attendanceReport(req.user);
   const rows = await evaluations(req.user);

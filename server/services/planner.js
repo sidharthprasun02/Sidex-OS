@@ -1,3 +1,4 @@
+import { Release } from "../models/Support.js";
 import { Limit } from "../models/TeachingLimit.js";
 import { Enrollment } from "../models/Academic.js";
 import { SectionMove } from "../models/SectionMove.js";
@@ -197,7 +198,22 @@ export async function plan(
         updatedBy: actor._id,
       })),
     );
-    return { id: saved[0].id, saved: saved.length };
+    const release = await Release.create({
+      author: actor._id,
+      department: actor.role === "hod" ? actor.department : null,
+      kind: "Published",
+      status: "Active",
+      entries: saved.map((s, i) => ({
+        slot: s._id,
+        course: s.course,
+        day: s.day,
+        start: s.start,
+        end: s.end,
+        room: s.room,
+        label: result.items[i].label,
+      })),
+    });
+    return { id: saved[0].id, release: release.id, saved: saved.length };
   }
   return confirm ? mutate(run) : run();
 }

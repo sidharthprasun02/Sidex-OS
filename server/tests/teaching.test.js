@@ -9,6 +9,7 @@ import { upcomingSlot } from "../services/teaching.js";
 import { reviewNumbers } from "../services/erpMigration.js";
 import { SectionMove } from "../models/SectionMove.js";
 import { applyDue } from "../services/transfers.js";
+import { Lecture } from "../models/Lecture.js";
 import { Intake, Duty } from "../models/Duty.js";
 import { Admission } from "../models/Registry.js";
 import { Invoice, FeePlan } from "../models/Operations.js";
@@ -118,6 +119,44 @@ test("grade boundaries and attendance threshold", () => {
   ).toEqual({ credits: 6, gpa: 3.33, pending: 1 });
   expect(attendanceSummary({ Present: 3, Absent: 1, Excused: 4 }).low).toBe(false);
   expect(attendanceSummary({ Excused: 1 }).percent).toBeNull();
+});
+test("dated substitute can only mark the linked attendance and shares the 24-hour lock", async () => {
+  const key = { course: c1, date: "2025-05-05", period: 14 };
+  const subject = await Course.findById(c1);
+  const lecture = await Lecture.create({
+    ...key,
+    slot: new mongoose.Types.ObjectId(),
+    department: subject.department,
+    teacher: users.faculty,
+    instructor: users.faculty2,
+    updatedBy: users.hod,
+    start: "09:00",
+    end: "10:00",
+    day: 1,
+  });
+  const path = "attendance?course=" + c1 + "&date=" + key.date + "&period=";
+  await call("faculty2", "get", path + 13).expect(404);
+  await call("faculty", "get", path + 14).expect(403);
+  await call("faculty2", "get", path + 14).expect(200);
+  const save = (role) =>
+    call(role, "post", "attendance", {
+      ...key,
+      rows: [{ student: users.student, version: null, status: "Present" }],
+    });
+  await save("faculty").expect(403);
+  await save("faculty2").expect(200);
+  await call("faculty2", "post", "attendance/fill", { ...key, status: "Absent" }).expect(200);
+  const clock = await RegisterClock.findOne(key);
+  expect(String(clock.teacher)).toBe(users.faculty2);
+  await RegisterClock.collection.updateOne({ _id: clock._id }, { $set: { lockedAt: new Date(0) } });
+  await call("faculty2", "post", "attendance", {
+    ...key,
+    rows: [{ student: users.student, version: 0, status: "Absent" }],
+  }).expect(409);
+  await mongoose.model("Attendance").deleteMany(key);
+  await RegisterChange.deleteMany({ register: clock._id });
+  await clock.deleteOne();
+  await lecture.deleteOne();
 });
 test("attendance isolates students, rejects stale writes and handles corrections", async () => {
   const base = { course: c1, date: "2026-01-01", period: 1 };
@@ -1580,8 +1619,42 @@ test("schedule generation requires a complete current preview", async () => {
   expect(preview.unplaced).toHaveLength(0);
   const publish = { ...opts, confirm: preview.digest };
   await plan("hod", { ...publish, rooms: ["OTHER"] }).expect(409);
-  await plan("hod", publish).expect(200);
+  const { release } = (await plan("hod", publish).expect(200)).body.data;
   await plan("hod", publish).expect(409);
+  const path = "support/releases";
+  const act = (actor, action) =>
+    call(actor, "post", path, { release, action, reason: "Correct synthetic room booking" });
+  await call("faculty", "get", path).expect(403);
+  await call("admin", "get", path).expect(403);
+  expect(
+    (await get("hod", path + "?size=10&sort=createdAt&order=desc&q=CS")).items[0].entries.length,
+  ).toBe(preview.items.length);
+  await act("hod", "request").expect(200);
+  await act("hod", "approve").expect(403);
+  await act("admin", "approve").expect(403);
+  const grant = await Duty.create({
+    holder: users.admin,
+    issuer: users.super_admin,
+    duty: "registrar",
+    reason: "Synthetic review",
+    start: new Date(Date.now() - 1000),
+    expiry: new Date(Date.now() + 60000),
+  });
+  expect((await get("admin", path)).items[0].status).toBe("Pending");
+  const before = await Slot.countDocuments();
+  await act("admin", "approve").expect(200);
+  expect(await Slot.countDocuments()).toBe(before - preview.items.length);
+  await act("admin", "approve").expect(404);
+  expect((await get("hod", path)).items[0].kind).toBe("Reversed");
+  const next = (await plan("hod", publish).expect(200)).body.data;
+  const decide = (role, action) =>
+    call(role, "post", path, { release: next.release, action, reason: "Test changed timetable" });
+  await decide("hod", "request").expect(200);
+  await Slot.updateOne({ _id: next.id }, { $inc: { __v: 1 } });
+  await decide("admin", "approve").expect(409);
+  expect(await Slot.countDocuments()).toBe(before);
+  await decide("admin", "reject").expect(200);
+  await grant.deleteOne();
 });
 test("attendance recovery counts only held sessions and stays scoped to assigned faculty", async () => {
   const { program, batch, department, section, semester } = await Enrollment.findOne({
@@ -1829,7 +1902,7 @@ test("approved leave, scoped cover and lecture completion", async () => {
   const slot = (await call("hod", "post", "timetable", period).expect(201)).body.data.id;
   await call("student", "get", path).expect(403);
   expect((await get("faculty", path + "&filter=Uncovered&q=R55")).total).toBe(1);
-  const cover = { slot, date, version: null, email: "faculty2@college.test" };
+  const cover = { slot, date, period: 3, version: null, email: "faculty2@college.test" };
   await call("faculty", "post", "lectures/cover", cover).expect(403);
   await call("hod", "post", "lectures/cover", cover).expect(200);
   await call("hod", "post", "lectures/cover", cover).expect(409);

@@ -1,12 +1,12 @@
 import { working } from "../config/rules.js";
 import { Lecture } from "../models/Lecture.js";
 import { Course, Department } from "../models/Academic.js";
-import { Slot, Exam, Supplement } from "../models/Teaching.js";
+import { RegisterClock, Attendance, Slot, Exam, Supplement } from "../models/Teaching.js";
 import { StaffLeave } from "../models/Institution.js";
 import { User } from "../models/User.js";
 import { rowScope } from "../middleware/auth.js";
 import { fail } from "../utils/http.js";
-import { mutate } from "./registrar.js";
+import { target, mutate } from "./registrar.js";
 import { today } from "./operations.js";
 import { pageOf } from "./teaching.js";
 const dayOf = (date) => new Date(date).getUTCDay() || 7;
@@ -88,6 +88,14 @@ export async function register(actor, p) {
             : "Scheduled";
       return {
         _id: r.slot,
+        course: r.course,
+        period: r.period,
+        canMark:
+          faculty &&
+          !!r.period &&
+          same(r.instructor, actor._id) &&
+          !absent &&
+          instant(r.date, r.start) <= Date.now(),
         version: r.__v ?? null,
         date: r.date,
         start: r.start,
@@ -153,6 +161,17 @@ export function updateLecture(actor, p, assign) {
       fail(409, "Lecture changed. Refresh the register.");
     if (assign) {
       if (instant(p.date, s.end) <= Date.now()) fail(409, "This period has ended.");
+      const period = p.period ?? row.period;
+      if (row.period && period !== row.period)
+        fail(409, "Remove the previous assignment before changing the period.");
+      if (period) {
+        const key = { course: c._id, date: p.date, period };
+        if (await Lecture.exists({ ...key, slot: { $ne: s._id } }))
+          fail(409, "This register already belongs to another lecture.");
+        if ((await RegisterClock.exists(key)) || (await Attendance.exists(key)))
+          fail(409, "Attendance has started. This assignment is fixed.");
+        row.period = period;
+      }
       if (!p.email) {
         if (!existing) fail(409, "No cover to remove.");
         await existing.deleteOne();
@@ -219,4 +238,27 @@ export async function protectCover(slot, faculty, day, start, end) {
     }))
   )
     fail(409, "This teacher has a substitute assignment at that time.");
+}
+
+export async function attendanceCourse(actor, { course, date, period }) {
+  if (actor.role === "faculty") {
+    const lecture = await Lecture.findOne({ course, date, period }).lean();
+    if (lecture) {
+      if (
+        !same(actor._id, lecture.instructor) ||
+        !same(actor.department, lecture.department) ||
+        instant(date, lecture.start) > Date.now() ||
+        (await StaffLeave.exists(leave(actor._id, date)))
+      )
+        fail(403, "Only the assigned instructor may access this period after it starts.");
+      const subject = await Course.findOne({
+        _id: course,
+        department: lecture.department,
+        faculty: lecture.teacher,
+      });
+      if (!subject) fail(404, "Class unavailable.");
+      return subject;
+    }
+  }
+  return target("courses", course, actor);
 }

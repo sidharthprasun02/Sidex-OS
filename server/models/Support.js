@@ -32,6 +32,39 @@ export const Grievance = model(
   { student: 1, createdAt: -1 },
 );
 
+export const Release = model(
+  "Release",
+  {
+    author: ref("User"),
+    department: { type: mongoose.Schema.Types.ObjectId, ref: "Department" },
+    kind: { type: String, enum: ["Published", "Reversed"], required: true },
+    original: { type: mongoose.Schema.Types.ObjectId, ref: "Release" },
+    entries: [
+      {
+        _id: false,
+        slot: ref("Slot"),
+        course: ref("Course"),
+        day: Number,
+        start: String,
+        end: String,
+        room: String,
+        label: String,
+      },
+    ],
+    status: {
+      type: String,
+      enum: ["Active", "Pending", "Rejected", "Reversed", "Recorded"],
+      required: true,
+    },
+    requester: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    requestedAt: Date,
+    reason: String,
+    reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    decision: String,
+    reviewedAt: Date,
+  },
+  { department: 1, createdAt: -1 },
+);
 export const PlannerTemplate = model(
   "PlannerTemplate",
   {

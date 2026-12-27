@@ -4,7 +4,8 @@ import { registerScope, guardRegister, timing, conflict } from "./registerClock.
 import { active, working, scaleFor, checkScore } from "../config/rules.js";
 import { Course, Enrollment } from "../models/Academic.js";
 import { Types } from "mongoose";
-import { protectCover } from "./lectures.js";
+import { Lecture } from "../models/Lecture.js";
+import { attendanceCourse, protectCover } from "./lectures.js";
 import { Attendance, Mark, Slot, Exam } from "../models/Teaching.js";
 import { User } from "../models/User.js";
 import { scope, target, mutate } from "./registrar.js";
@@ -42,7 +43,10 @@ export async function summaries(filter, key) {
   return (id) => attendanceSummary(map.get(String(id)));
 }
 export async function register(actor, kind, query) {
-  const course = await target("courses", query.course, actor);
+  const course =
+    kind === "attendance"
+      ? await attendanceCourse(actor, query)
+      : await target("courses", query.course, actor);
   const attendance = kind === "attendance";
   const filter = attendance
     ? await registerScope(course, query.date, query.period)
@@ -119,7 +123,9 @@ export async function saveRegister(original, kind, input) {
     if (!grant) fail(403, "No active HOD assignment.");
     actor = { _id: actor._id, department: grant.department, role: "hod" };
   }
-  const course = await target("courses", input.course, actor);
+  const course = attendance
+    ? await attendanceCourse(actor, input)
+    : await target("courses", input.course, actor);
   if (!attendance && (await Exam.exists({ course: course._id })))
     fail(409, "Use Examinations to manage this course’s marks.");
   if (attendance && !working(input.date))
@@ -359,6 +365,20 @@ export async function weekly(actor, query) {
     if (move && row.nextDate >= move.effective) {
       row.nextDate = null;
       row.endsBeforeTransfer = true;
+    }
+  }
+  const upcoming = page.items.filter((r) => r.nextDate);
+  if (upcoming.length) {
+    const covers = await Lecture.find({
+      $or: upcoming.map((r) => ({ slot: r._id, date: r.nextDate })),
+    })
+      .select("slot instructor teacher")
+      .populate("instructor", "name")
+      .lean();
+    for (const row of upcoming) {
+      const cover = covers.find((c) => String(c.slot) === String(row._id));
+      if (cover?.instructor && String(cover.instructor._id) !== String(cover.teacher))
+        row.substitute = cover.instructor.name;
     }
   }
   return page;

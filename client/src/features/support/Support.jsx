@@ -11,13 +11,26 @@ import "../desk/desk.css";
 import "./support.css";
 
 export default function Support() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
+  const [reviewer, allowReview] = useState(false);
+  useEffect(() => {
+    if (user.role !== "admin") return;
+    const c = new AbortController();
+    api
+      .get("/support/releases?size=1", { signal: c.signal })
+      .then(() => allowReview(true))
+      .catch(() => allowReview(false));
+    return () => c.abort();
+  }, [user.role]);
   const allow = (a) => can(a, "support");
   const tabs = {
     ...(allow("summary") ? { summary: "Overview" } : {}),
     ...(allow("report") ? { attendance: "Attendance" } : {}),
     ...(allow("submit") || allow("resolve") ? { cases: "Grievances" } : {}),
     feedback: "Faculty feedback",
+    ...(allow("plan") || reviewer
+      ? { releases: reviewer ? "Registrar review" : "Release history" }
+      : {}),
     ...(allow("plan") ? { plan: "Timetable builder" } : {}),
   };
   const [tab, select] = useState(Object.keys(tabs)[0]);
@@ -35,6 +48,8 @@ export default function Support() {
         <Overview select={select} />
       ) : tab === "plan" ? (
         <Planner />
+      ) : tab === "releases" ? (
+        <Releases reviewer={reviewer} />
       ) : (
         <Collection key={tab} view={tab} title={tabs[tab]} student={allow("submit")} />
       )}
@@ -602,6 +617,123 @@ function Collection({ view, title, student }) {
       />
       {list.data && <p>{list.data.total} matching records</p>}
       <Records list={list} disabled={busy} columns={columns} caption={title} />
+    </Card>
+  );
+}
+
+function Releases({ reviewer }) {
+  const list = useList("/support/releases", { size: 10, sort: "createdAt", order: "desc" });
+  const { run, busy, alert } = useAction();
+  const [confirmed, confirm] = useState("");
+  function send(event, row) {
+    event.preventDefault();
+    const action = reviewer ? event.nativeEvent.submitter.value : "request";
+    const reason = new FormData(event.currentTarget).get("reason");
+    run(
+      async () => {
+        await api.post("/support/releases", { release: row._id, action, reason });
+        list.reload();
+      },
+      action === "request" ? "Sent to registrar" : "Decision recorded",
+    );
+  }
+  return (
+    <Card>
+      <h2>{reviewer ? "Pending timetable reversals" : "Timetable releases"}</h2>
+      <p>
+        Each release lists the weekly periods added together. Reversal removes only those periods
+        after independent registrar approval. Changed periods and lecture records block removal.
+      </p>
+      <Tools
+        list={list}
+        disabled={busy}
+        sorts={{ createdAt: "Published" }}
+        filters={reviewer ? [] : ["Active", "Pending", "Rejected", "Reversed", "Recorded"]}
+        placeholder="Course or section"
+      />
+      {alert}
+      <Records
+        list={list}
+        caption="Timetable release history"
+        disabled={busy}
+        empty="No matching timetable releases."
+        columns={{
+          Release: (r) => (
+            <>
+              <strong>
+                {r.kind} · {r._id.slice(-6)}
+              </strong>
+              <p>
+                {r.author?.name} ·{" "}
+                {new Date(r.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST
+              </p>
+              {r.original && <p>Reverses {r.original.slice(-6)}</p>}
+              <Badge>{r.status}</Badge>
+            </>
+          ),
+          Periods: (r) => (
+            <details>
+              <summary>{r.entries.length} periods</summary>
+              {r.entries.map((e) => (
+                <p key={e.slot}>
+                  {e.label} · {days[e.day - 1]} {e.start}–{e.end} · {e.room}
+                </p>
+              ))}
+            </details>
+          ),
+          Review: (r) => (
+            <>
+              {r.reason && (
+                <p>
+                  {r.requester?.name} · {r.reason}
+                </p>
+              )}
+              {r.decision && (
+                <p>
+                  {r.reviewer?.name} · {r.decision}
+                </p>
+              )}
+              {(reviewer ? r.status === "Pending" : r.status === "Active") && (
+                <form className="grid gap-2" onSubmit={(e) => send(e, r)}>
+                  <label>
+                    Reason
+                    <input name="reason" required minLength={8} maxLength={300} disabled={busy} />
+                  </label>
+                  {reviewer ? (
+                    <>
+                      <button type="submit" className="student-link" value="reject" disabled={busy}>
+                        Reject request
+                      </button>
+                      <label>
+                        <input
+                          type="checkbox"
+                          name="confirm"
+                          checked={confirmed === r._id}
+                          onChange={(e) => confirm(e.target.checked ? r._id : "")}
+                        />{" "}
+                        Confirm removal of listed periods
+                      </label>
+                      <button
+                        name="approve"
+                        type="submit"
+                        className="student-link"
+                        value="approve"
+                        disabled={busy || confirmed !== r._id}
+                      >
+                        Approve reversal
+                      </button>
+                    </>
+                  ) : (
+                    <Button type="submit" value="request" disabled={busy}>
+                      Request reversal
+                    </Button>
+                  )}
+                </form>
+              )}
+            </>
+          ),
+        }}
+      />
     </Card>
   );
 }

@@ -9,6 +9,7 @@ const schema = new mongoose.Schema(
     teacher: ref("User"),
     instructor: ref("User"),
     date: { type: String, required: true },
+    period: { type: Number, min: 1, max: 16 },
     day: Number,
     start: String,
     end: String,
@@ -22,6 +23,10 @@ const schema = new mongoose.Schema(
   { timestamps: true, strict: "throw", optimisticConcurrency: true },
 );
 schema.index({ slot: 1, date: 1 }, { unique: true });
+schema.index(
+  { course: 1, date: 1, period: 1 },
+  { unique: true, partialFilterExpression: { period: { $exists: true } } },
+);
 schema.index({ instructor: 1, date: 1 });
 schema.index({ department: 1, date: 1 });
 export const Lecture = tenantModel("Lecture", schema, "erp_lectures");

@@ -31,6 +31,7 @@ export default function Lectures() {
         date: row.date,
         version: row.version,
         ...fields,
+        ...(fields.period ? { period: Number(fields.period) } : {}),
         ...(action === "remove" ? { email: null } : {}),
       });
       announce(action === "complete" ? "Lecture recorded" : "Assignment updated");
@@ -189,6 +190,15 @@ export default function Lectures() {
                 {r.assignable &&
                   button(r, "cover", r.substitute ? "Change substitute" : "Assign substitute")}
                 {r.assignable && r.substitute && button(r, "remove", "Remove cover")}
+                {r.canMark && (
+                  <Link
+                    className="student-link"
+                    to="/attendance"
+                    state={{ course: r.course, date: r.date, period: r.period, cover: true }}
+                  >
+                    Attendance · Period {r.period}
+                  </Link>
+                )}
                 {r.canComplete && button(r, "complete", "Record lecture")}
               </div>
             ),
@@ -210,13 +220,25 @@ export default function Lectures() {
               {dialog.row.code} · {dialog.row.date} · {dialog.row.start} IST
             </p>
             {dialog.action === "cover" && (
-              <Input
-                label="Faculty email in this department"
-                name="email"
-                type="email"
-                maxLength={254}
-                required
-              />
+              <>
+                <Input
+                  label="Attendance period (1–16)"
+                  type="number"
+                  name="period"
+                  min="1"
+                  max="16"
+                  required
+                  defaultValue={dialog.row.period}
+                  readOnly={!!dialog.row.period}
+                />
+                <Input
+                  label="Faculty email in this department"
+                  name="email"
+                  type="email"
+                  maxLength={254}
+                  required
+                />
+              </>
             )}
             {dialog.action === "complete" && (
               <>

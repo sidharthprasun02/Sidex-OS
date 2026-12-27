@@ -70,7 +70,7 @@ export async function guardRegister(actor, subject, key, rows, previous, reason)
     clock = await RegisterClock.create({
       ...key,
       ...(clock || { firstMarkedAt: now, lockedAt: new Date(+now + 86400000) }),
-      teacher: subject.faculty,
+      teacher: actor.role === "faculty" ? actor._id : subject.faculty,
       roster,
       editor: actor._id,
     });

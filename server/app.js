@@ -45,7 +45,7 @@ export function createApp(config) {
         req.originalUrl.includes("?") &&
         !(
           req.method === "GET" &&
-          /^\/(dashboard\/comparison|lessons|lectures|inbox|institution|registry|support|desk|insights|careers|family|campus|exams|performance|terms|fees(\/plans)?|notices|audit|assignments|submissions|users|departments|programs|courses|enrollments|attendance(\/mine|\/history)?|marks(\/mine)?|timetable)$/.test(
+          /^\/(dashboard\/comparison|lessons|lectures|inbox|institution|registry|support(\/releases)?|desk|insights|careers|family|campus|exams|performance|terms|fees(\/plans)?|notices|audit|assignments|submissions|users|departments|programs|courses|enrollments|attendance(\/mine|\/history)?|marks(\/mine)?|timetable)$/.test(
             req.path,
           )
         )

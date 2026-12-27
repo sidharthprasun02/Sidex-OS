@@ -13,7 +13,13 @@ export default function Register({ kind }) {
   const [locked, lock] = useState(false);
   return (
     <>
-      <CoursePicker value={id} onChange={pick} disabled={locked} />
+      {state?.cover && kind === "attendance" ? (
+        <p>
+          Substitute register · {state.date} · Period {state.period}
+        </p>
+      ) : (
+        <CoursePicker value={id} onChange={pick} disabled={locked} />
+      )}
       {id && <Sheet key={id} course={id} kind={kind} lock={lock} />}
     </>
   );
@@ -206,7 +212,7 @@ function Sheet({ course, kind, lock }) {
         }}
         placeholder="Name, ERP or roll number"
       >
-        {attendance && (
+        {attendance && !session?.cover && (
           <>
             <input
               aria-label="Class date"

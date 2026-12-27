@@ -137,9 +137,10 @@ export async function performance(actor, query) {
   };
 }
 
+import { attendanceCourse } from "./lectures.js";
 export async function fillAttendance(actor, { course, date, period, status }) {
   return mutate(async () => {
-    const subject = await target("courses", course, actor);
+    const subject = await attendanceCourse(actor, { course, date, period });
     const roster = await Enrollment.distinct("student", await registerScope(subject, date, period));
     const existing = new Set(
       (await Attendance.distinct("student", { course, date, period })).map(String),

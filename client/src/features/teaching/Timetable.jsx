@@ -129,7 +129,16 @@ export default function Timetable() {
         <small>{r.group}</small>
       </div>
     ),
-    Faculty: (r) => r.faculty,
+    Faculty: (r) => (
+      <>
+        {r.faculty}
+        {r.substitute && (
+          <p>
+            {r.nextDate} · Covered by {r.substitute}
+          </p>
+        )}
+      </>
+    ),
     Room: (r) => r.room,
     "Next scheduled class": (r) =>
       r.nextDate ? (

@@ -1,0 +1,89 @@
+import { Release } from "../models/Support.js";
+import { Duty, activeDuty } from "../models/Duty.js";
+import { Slot } from "../models/Teaching.js";
+import { Lecture } from "../models/Lecture.js";
+import { Course } from "../models/Academic.js";
+import { mutate } from "./registrar.js";
+import { fail } from "../utils/http.js";
+
+async function access(actor, review = false) {
+  if (!review && actor.role === "hod" && actor.department) return { department: actor.department };
+  if (!review && actor.role === "super_admin") return {};
+  if (actor.role === "admin" && (await Duty.exists(activeDuty(actor, "registrar"))))
+    return { status: "Pending" };
+  fail(403, "An active registrar mandate is required for review.");
+}
+export async function history(actor, { page, size, q, filter, order }) {
+  const where = await access(actor);
+  if (filter && actor.role !== "admin") where.status = filter;
+  if (q) where["entries.label"] = { $regex: q.replace(/[^a-zA-Z0-9 ]/g, "\\$&"), $options: "i" };
+  const sort = order === "asc" ? 1 : -1;
+  const items = await Release.find(where)
+    .sort({ createdAt: sort, _id: sort })
+    .skip((page - 1) * size)
+    .limit(size)
+    .populate("author requester reviewer", "name")
+    .lean();
+  return { items, total: await Release.countDocuments(where), page, size };
+}
+export function revise(actor, { release, action, reason }) {
+  return mutate(async () => {
+    const review = action !== "request";
+    if (!review && actor.role === "admin") fail(403, "Only planners can request a reversal.");
+    const where = await access(actor, review);
+    const row = await Release.findOne({ _id: release, ...where, kind: "Published" });
+    if (!row) fail(404, "Release unavailable.");
+    if (!review) {
+      if (row.status !== "Active") fail(409, "Release already reviewed or pending.");
+      row.set({ status: "Pending", reason, requester: actor._id, requestedAt: new Date() });
+    } else {
+      if ([row.author, row.requester].some((id) => String(id) === String(actor._id)))
+        fail(403, "Independent reviewer required.");
+      row.set({
+        decision: reason,
+        reviewer: actor._id,
+        reviewedAt: new Date(),
+        status: action === "approve" ? "Reversed" : "Rejected",
+      });
+      if (action === "approve") {
+        const ids = row.entries.map((e) => e.slot);
+        const slots = await Slot.find({ _id: { $in: ids } }).lean();
+        const map = new Map(slots.map((s) => [String(s._id), s]));
+        if (
+          !ids.length ||
+          row.entries.some((e) => {
+            const s = map.get(String(e.slot));
+            return (
+              !s ||
+              s.__v !== 0 ||
+              ["course", "day", "start", "end", "room"].some((k) => String(s[k]) !== String(e[k]))
+            );
+          })
+        )
+          fail(409, "Published periods changed. Review the current timetable.");
+        if (
+          row.department &&
+          (await Course.exists({
+            _id: { $in: slots.map((s) => s.course) },
+            department: { $ne: row.department },
+          }))
+        )
+          fail(409, "Course scope changed.");
+        if (await Lecture.exists({ slot: { $in: ids } }))
+          fail(409, "Recorded lectures or cover assignments protect this release.");
+        const result = await Slot.deleteMany({ _id: { $in: ids }, __v: 0 });
+        if (result.deletedCount !== ids.length) fail(409, "Timetable changed.");
+        await Release.create({
+          author: actor._id,
+          department: row.department,
+          kind: "Reversed",
+          status: "Recorded",
+          original: row._id,
+          entries: row.entries,
+        });
+      }
+    }
+    await row.save();
+    return { id: row.id, status: row.status };
+  });
+}

@@ -1,6 +1,7 @@
 import { Correction, Attendance } from "../models/Teaching.js";
 import { Enrollment } from "../models/Academic.js";
-import { target, mutate } from "./registrar.js";
+import { attendanceCourse } from "./lectures.js";
+import { mutate } from "./registrar.js";
 import { saveRegister } from "./teaching.js";
 import { registerScope, timing, conflict } from "./registerClock.js";
 import { fail } from "../utils/http.js";
@@ -22,7 +23,7 @@ export async function corrections(actor) {
 export async function requestCorrection(actor, input) {
   return mutate(async () => {
     const { course, date, period, student, version, proposed } = input;
-    const subject = await target("courses", course, actor);
+    const subject = await attendanceCourse(actor, input);
     if (!(await timing({ course, date, period })).locked)
       fail(409, "Use the open register to edit this class.");
     if (
