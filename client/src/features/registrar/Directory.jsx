@@ -182,9 +182,9 @@ export default function Directory({ resource }) {
           {transfer && (
             <Transfer
               row={row}
-              done={() => {
+              done={(notice) => {
                 refresh((n) => n + 1);
-                announce("Section transferred.");
+                announce(notice);
               }}
             />
           )}

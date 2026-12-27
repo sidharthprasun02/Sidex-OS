@@ -17,7 +17,7 @@ Node 24.24.0. npm.cmd unavailable in this environment. Use installed lockfile de
 | Security and operations | server/config/tenant.js and server/backup | platform | verified hosts and keys | existing suite | drill restore and benchmark isolation |
 | Timed delivery | server/services/notifications.js | staff | durable jobs | pending | retry and outage drills |
 | Academic leadership | server/config/permissions.js | Dean, registrar, VC, Chancellor | approved mandates | teaching.test.js and local registrar browser passed | attendance reports only, institution apex designation and policy actions pending |
-| Section transfers | server/services/transfers.js and client/src/features/registrar/Transfer.jsx | HOD | matching courses, capacity and history | two-college browser and API regression passed | future scheduling and exceptional review pending |
+| Section transfers | server/services/transfers.js and client/src/features/registrar/Transfer.jsx | HOD | matching courses, capacity and history | two-college browser and API regression passed | future scheduling verified locally, exceptional review pending |
 | Dedicated desks | server/services/campus.js | library, hostel, gate | workstation scope | pending | distinct grants, visit records and dated holds |
 | C6 and compliance | server/routes/registry.js | admissions and quality | college policy | pending | validate reporting templates before activation |
 
@@ -150,3 +150,22 @@ Only same-programme moves effective today before registers start are supported. 
 Commands follow the local verification section. Client unit tests passed 35/35, client lint and Vite build passed with the existing chunk warning. Both fresh colleges passed the HOD preview and confirmation browser flow. The initial full API run passed 88/89 and exposed a regression in office corrections. The new guard was narrowed and a negative test added for bypassing a completed transfer.
 
 Final rerun passed 89/89 server tests in nine suites (71.158 seconds), including last-seat contention, stale confirmation, historical roster and office correction checks. Server lint passed. Local synthetic evaluation only.
+
+## Scheduled transfer checkpoint after fe1ba66
+
+This supersedes the same-day limit above. Local changes only. No hosted service or real record is required.
+
+| Capability | Evidence | Role | Dependency | Test | Gate and next step |
+|---|---|---|---|---|---|
+| Preview and reserve | server/services/transfers.js, server/models/SectionMove.js, client/src/features/registrar/Transfer.jsx | Department HOD | Configured intake, matching courses | teaching.test.js and colleges.mjs | First semester capacity setup only |
+| Capacity coordination | server/services/registrar.js, server/services/administration.js, server/routes/university.js | Office, finance, HOD | Existing catalogue transaction | Final seat and duplicate tests | Load-test large imports |
+| Effective dates | server/routes/auth.js, server/services/transfers.js | Authorised HOD, activated by authenticated traffic | Writable tenant and IST date | Controlled date and two competing activations | Measure backlog on restart |
+| Transfer visibility | server/services/inbox.js, client/src/features/inbox/Inbox.jsx, client/src/pages/Workspace.jsx and client/src/features/teaching/Timetable.jsx | Student, relevant teaching staff and HOD | Tenant-scoped roster | Inbox and course access checks | Portal only, no off-site messages |
+
+Use node demo.mjs on a fresh synthetic fixture. Sign in as HOD, open Enrollment, find MOVE001, preview a move to Y for next week and confirm. Cancellation requires a reason. POST /api/university/transfer takes the same preview and confirmation fields as before. POST /api/university/cancel-transfer accepts move and reason. A reserved seat counts immediately. A student keeps the current timetable until activation. The existing weekly calendar link is suppressed for classes at or beyond the planned change.
+
+The first authenticated portal request on or after the effective date processes pending moves before routing, including missed days after downtime. No always-on worker or midnight guarantee. Revalidation failure blocks the move and releases its reservation. The HOD must review and resubmit. No requests are sent to external services. Pending moves block promotion and conflicting enrollment changes. Earlier register snapshots are retained. The in-app inbox shows current transfer status for recent changes and omits private reasons.
+
+Create and verify the erp_section_moves indexes, including the unique scheduled enrollment constraint, before any approved rollout. No backfill for prior moves. Freeze writes and reconcile open reservations before rollback. Older code cannot reserve seats. Keep the collection, audit and enrollment history in the backup. Registrar exceptions, advance timetable generation, dated cover and production capacity tests remain pending.
+
+Final local checks passed 90/90 server tests in nine suites (114.493 seconds), 35/35 client tests, both linters and Vite build (17.82 seconds, chunk warning above 500 kB). First Chrome attempt timed out during password change at 8 seconds. With a 20-second wait both temporary colleges passed scheduled transfer, cancellation and immediate replacement. The final timetable banner and export cutoff were built after this browser run. No production approval.

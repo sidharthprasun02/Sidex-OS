@@ -112,6 +112,15 @@ export function Profile() {
                 <>
                   <dt>Roll number</dt>
                   <dd>{user.enrollment.rollNumber}</dd>
+                  {user.enrollment.transfer && (
+                    <>
+                      <dt>Scheduled section change</dt>
+                      <dd>
+                        Section {user.enrollment.transfer.section} from{" "}
+                        {user.enrollment.transfer.effective} (IST)
+                      </dd>
+                    </>
+                  )}
                   {user.enrollment.erpNumber && (
                     <>
                       <dt>ERP number</dt>

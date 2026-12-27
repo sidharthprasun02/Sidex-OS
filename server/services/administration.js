@@ -7,7 +7,8 @@ import { randomBytes, createHash } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { AcademicTerm, Program, Enrollment, StudentProfile } from "../models/Academic.js";
 import { User } from "../models/User.js";
-import { mutate } from "./registrar.js";
+import { SectionMove } from "../models/SectionMove.js";
+import { checkSeats, mutate } from "./registrar.js";
 import { today } from "./operations.js";
 import { fail } from "../utils/http.js";
 
@@ -46,6 +47,7 @@ export async function importStudents(data) {
     fail(400, "Each email and roll number must be unique.");
   async function check() {
     const details = await resolve(data, false);
+    await checkSeats(details.cohort, rows.length);
     if (
       (await User.exists({ email: { $in: emails } })) ||
       (await Enrollment.exists({ rollNumber: { $in: rolls } }))
@@ -97,6 +99,11 @@ export async function advance(actor, data) {
       .populate("term", "start")
       .limit(201);
     if (!rows.length || rows.length > 200) fail(400, "Select a class with 1 to 200 students.");
+    if (
+      await SectionMove.exists({ enrollment: { $in: rows.map((r) => r._id) }, status: "Scheduled" })
+    )
+      fail(409, "Resolve scheduled section changes before promotion.");
+    await checkSeats({ ...cohort, semester: cohort.semester + 1 }, rows.length);
     if (rows.some((r) => r.term && r.term.start >= term.start))
       fail(409, "Choose a later session than the current enrollment.");
     const items = rows.map((r) => ({

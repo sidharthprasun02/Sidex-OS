@@ -157,6 +157,8 @@ export default function Timetable() {
         >
           Calendar · {r.nextDate}
         </button>
+      ) : r.endsBeforeTransfer ? (
+        "Section changes before next class"
       ) : (
         "No working date in 90 days"
       ),
@@ -188,6 +190,12 @@ export default function Timetable() {
           </Button>
         )}
       </div>
+      {list.data?.transfer && (
+        <p className="teaching-note">
+          Section {list.data.transfer.section} is scheduled from {list.data.transfer.effective} IST.
+          This timetable shows your current section until the transfer takes effect.
+        </p>
+      )}
       <Tools
         list={list}
         sorts={{ week: "Weekday and time", name: "Course", faculty: "Faculty", room: "Room" }}

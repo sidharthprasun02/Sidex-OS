@@ -17,6 +17,7 @@ const query = z.strictObject({
       "Unread",
       "Read",
       "Important",
+      "Transfer",
       "Notice",
       "Fees",
       "Assignment",

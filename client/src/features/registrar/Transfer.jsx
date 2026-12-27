@@ -8,6 +8,8 @@ export default function Transfer({ row, done }) {
     [preview, set] = useState(),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
+  const move = row.transfer;
+  const pending = move?.status === "Scheduled";
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
@@ -15,6 +17,12 @@ export default function Transfer({ row, done }) {
     wait(true);
     fail("");
     try {
+      if (pending) {
+        await api.post("/university/cancel-transfer", { move: move._id, reason: form.reason });
+        toggle(false);
+        done("Scheduled transfer cancelled.");
+        return;
+      }
       const { data } = await api.post("/university/transfer", {
         enrollment: row._id,
         ...form,
@@ -22,7 +30,11 @@ export default function Transfer({ row, done }) {
       });
       if (preview) {
         toggle(false);
-        done();
+        done(
+          data.data.scheduled
+            ? "Transfer scheduled for " + data.data.effective
+            : "Section transferred.",
+        );
       } else set(data.data);
     } catch (err) {
       fail(message(err));
@@ -33,6 +45,12 @@ export default function Transfer({ row, done }) {
   }
   return (
     <>
+      {move && (
+        <small>
+          {move.status} · {move.section} · {move.effective}{" "}
+          {move.status === "Blocked" && move.decision}
+        </small>
+      )}
       <button
         onClick={() => {
           toggle(true);
@@ -40,7 +58,7 @@ export default function Transfer({ row, done }) {
           set(null);
         }}
       >
-        Transfer section
+        {pending ? "Cancel transfer" : "Transfer section"}
       </button>
       {open && (
         <Modal
@@ -50,17 +68,32 @@ export default function Transfer({ row, done }) {
           }}
         >
           <form className="record-form" onSubmit={submit} onChange={() => set(null)}>
-            <p>
-              Current section {row.section}. Transfers take effect today before attendance starts.
-            </p>
-            <label>
-              Destination section
-              <input name="section" required maxLength={20} />
-            </label>
-            <label>
-              Effective date (IST)
-              <input type="date" name="effective" value={today()} readOnly />
-            </label>
+            {pending ? (
+              <p>
+                Release the reserved seat in {move.section} for {move.effective}?
+              </p>
+            ) : (
+              <>
+                <p>
+                  Current section {row.section}. Choose today before attendance starts or reserve a
+                  seat for a future date.
+                </p>
+                <label>
+                  Destination section
+                  <input name="section" required maxLength={20} />
+                </label>
+                <label>
+                  Effective date (IST)
+                  <input
+                    type="date"
+                    name="effective"
+                    defaultValue={today()}
+                    min={today()}
+                    required
+                  />
+                </label>
+              </>
+            )}
             <label>
               Reason
               <input name="reason" required minLength={8} maxLength={300} />
@@ -85,7 +118,7 @@ export default function Transfer({ row, done }) {
             )}
             {error && <p role="alert">{error}</p>}
             <Button busy={busy} disabled={!!preview?.blockers.length}>
-              {preview ? "Confirm transfer" : "Preview impact"}
+              {pending ? "Confirm cancellation" : preview ? "Confirm transfer" : "Preview impact"}
             </Button>
           </form>
         </Modal>

@@ -10,7 +10,8 @@ import { Admission } from "../models/Registry.js";
 import { FeePlan, Invoice } from "../models/Operations.js";
 import { id, forms } from "../config/academicValidation.js";
 import { academicEscalation, delegatedDuties } from "../config/permissions.js";
-import { transfer } from "../services/transfers.js";
+import { reserved } from "../models/SectionMove.js";
+import { cancelTransfer, transfer } from "../services/transfers.js";
 import { authorize, checkPermission } from "../middleware/auth.js";
 import { fail, ok, validate } from "../utils/http.js";
 import { mutate, savePerson } from "../services/registrar.js";
@@ -183,7 +184,8 @@ university.post(
           semester: 1,
           section: entry.section,
         };
-        if ((await Enrollment.countDocuments(cohort)) >= entry.capacity) fail(409, "Section full.");
+        if ((await Enrollment.countDocuments(cohort)) + (await reserved(cohort)) >= entry.capacity)
+          fail(409, "Section full.");
         if (
           (await User.exists({ email: admission.email })) ||
           (await Enrollment.exists({ rollNumber }))
@@ -306,4 +308,11 @@ university.post(
       .optional(),
   }),
   async (req, res) => ok(res, await transfer(req.user, req.body)),
+);
+university.post(
+  "/cancel-transfer",
+  authorize("hod"),
+  checkPermission("enrollments", "transfer"),
+  body({ move: id, reason }),
+  async (req, res) => ok(res, await cancelTransfer(req.user, req.body)),
 );

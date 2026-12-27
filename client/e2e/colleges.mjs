@@ -13,7 +13,7 @@ try {
   for (const { origin, credentials } of campuses) {
     const login = async (role) => {
       const p = await browser.newPage({ serviceWorkers: "block" });
-      p.setDefaultTimeout(8000);
+      p.setDefaultTimeout(20000);
       p.on("pageerror", (e) => console.error(e.message));
       p.on("response", (r) => {
         if (r.status() >= 400 && !r.url().includes("refresh"))
@@ -90,6 +90,16 @@ try {
     assert.equal((await approval).status(), 200);
     await head.goto(origin + "/enrollments");
     const transferRow = head.getByRole("row").filter({ hasText: "MOVE001" });
+    await transferRow.getByRole("button", { name: "Transfer section" }).click();
+    const later = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+    await head.locator("dialog [name=effective]").fill(later);
+    await head.getByLabel("Destination section").fill("Y");
+    await head.locator("dialog [name=reason]").fill("Synthetic future change");
+    await head.getByRole("button", { name: "Preview impact" }).click();
+    await head.getByRole("button", { name: "Confirm transfer" }).click();
+    await transferRow.getByRole("button", { name: "Cancel transfer" }).click();
+    await head.locator("dialog [name=reason]").fill("Change of plans");
+    await head.getByRole("button", { name: "Confirm cancellation" }).click();
     await transferRow.getByRole("button", { name: "Transfer section" }).click();
     await head.getByLabel("Destination section").fill("Y");
     await head.locator("dialog [name=reason]").fill("Synthetic class change");

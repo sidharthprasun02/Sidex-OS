@@ -1,3 +1,5 @@
+import { SectionMove } from "../models/SectionMove.js";
+import { Course } from "../models/Academic.js";
 import { enabled } from "../config/tenant.js";
 import { createHash } from "node:crypto";
 import { Assignment, Submission, Invoice, Notice, InboxRead } from "../models/Operations.js";
@@ -22,6 +24,50 @@ export async function inboxItems(user, remindersOnly = false) {
     rows.push({ _id, kind, path, title, date, detail, important });
   }
   if (!remindersOnly) {
+    if (
+      user.role === "student" ||
+      user.role === "faculty" ||
+      (user.role === "hod" && user.department)
+    ) {
+      const personal = user.role === "student",
+        head = user.role === "hod";
+      const groups =
+        personal || head
+          ? []
+          : await Course.find({ faculty: student }).select("program batch semester section").lean();
+      const where = personal
+        ? { student }
+        : head
+          ? { department: user.department }
+          : groups.length
+            ? {
+                $or: groups.map(({ program, batch, semester, section }) => ({
+                  program,
+                  batch,
+                  semester,
+                  $or: [{ from: section }, { section }],
+                })),
+              }
+            : { _id: null };
+      const moves = await SectionMove.find({
+        ...where,
+        updatedAt: { $gte: new Date(Date.now() - 30 * 86400000) },
+      })
+        .select("section from status effective updatedAt")
+        .sort({ updatedAt: -1 })
+        .limit(100)
+        .lean();
+      for (const m of moves)
+        add(
+          { ...m, start: m.status },
+          "Transfer",
+          personal ? "/profile" : head ? "/enrollments" : "/attendance",
+          "Section transfer · " + m.status,
+          new Date(+m.updatedAt + 19800000).toISOString().slice(0, 10),
+          m.from + " → " + m.section + " · Effective date " + m.effective + " IST",
+          true,
+        );
+    }
     const notices = await Notice.find({
       ...(await noticesFor(user)),
       author: { $ne: student },

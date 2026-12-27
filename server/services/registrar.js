@@ -5,6 +5,7 @@ import { logMutation } from "./audit.js";
 import { Allocation } from "../models/Campus.js";
 import { Application } from "../models/Careers.js";
 import { User } from "../models/User.js";
+import { SectionMove, reserved } from "../models/SectionMove.js";
 import { Intake } from "../models/Duty.js";
 import { Attendance, RegisterClock, Mark, Slot, Exam } from "../models/Teaching.js";
 import {
@@ -51,7 +52,19 @@ export async function withProfiles(rows) {
   return rows.map((r) => ({ ...r, profile: output.get(String(r._id)) || {} }));
 }
 const conflict = () => fail(409, "This record is in use. Reassign its linked records first.");
+export async function checkSeats({ program, batch, semester, section }, count = 1) {
+  const cohort = { program, batch, semester, section };
+  const plans = await FeePlan.distinct("_id", { program, batch, semester });
+  const intake = await Intake.findOne({ plan: { $in: plans }, section });
+  if (
+    intake &&
+    (await Enrollment.countDocuments(cohort)) + (await reserved(cohort)) + count > intake.capacity
+  )
+    fail(409, "Section capacity includes reserved transfers.");
+}
 export async function unused(key, id) {
+  if (key === "enrollments" && (await SectionMove.exists({ enrollment: id, status: "Scheduled" })))
+    fail(409, "Cancel the scheduled move first.");
   if (
     key === "enrollments" &&
     (await Enrollment.exists({
@@ -124,6 +137,17 @@ export async function prepare(key, input, actor, current) {
     if (!program || data.semester > program.semesters)
       fail(400, "Choose a valid program and semester.");
     data.department = program.department;
+    if (
+      key === "enrollments" &&
+      (!current ||
+        ["program", "batch", "semester", "section"].some(
+          (k) => String(current[k]) !== String(data[k]),
+        ))
+    ) {
+      if (current && (await SectionMove.exists({ enrollment: current._id, status: "Scheduled" })))
+        fail(409, "Cancel the scheduled move first.");
+      await checkSeats(data);
+    }
     if (key === "courses" && current) {
       const changed = (keys) => keys.some((k) => String(current[k]) !== String(data[k]));
       if (

@@ -53,6 +53,7 @@ export default function Inbox() {
             "Read",
             "Important",
             "Notice",
+            ...(["student", "faculty", "hod"].includes(user.role) ? ["Transfer"] : []),
             ...(user.role === "student" ? ["Assignment", "Exam", "Campus", "Fees"] : []),
             ...(user.role === "faculty" ? ["Exam"] : []),
             ...(user.role === "parent" ? [] : ["Event"]),

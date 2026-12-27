@@ -1,3 +1,4 @@
+import { SectionMove } from "./SectionMove.js";
 import { createHash } from "node:crypto";
 import { tenantModel, current } from "../config/tenant.js";
 import mongoose from "mongoose";
@@ -155,6 +156,7 @@ export const initAcademic = async () => {
   return Promise.all(
     [
       ...Object.values(resources),
+      SectionMove,
       Duty,
       Intake,
       AcademicTerm,

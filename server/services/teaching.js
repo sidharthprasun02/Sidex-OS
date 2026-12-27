@@ -1,3 +1,4 @@
+import { SectionMove } from "../models/SectionMove.js";
 import { Duty, activeDuty } from "../models/Duty.js";
 import { registerScope, guardRegister, timing, conflict } from "./registerClock.js";
 import { active, working, scaleFor, checkScore } from "../config/rules.js";
@@ -346,7 +347,20 @@ export async function weekly(actor, query) {
     .filter((r) => search.test([r.name, r.code, r.room, r.faculty, r.group].join(" ")));
   const page = pageOf(rows, query);
   const now = Date.now();
-  for (const row of page.items) row.nextDate = upcomingSlot(row.day, row.start, now);
+  const move =
+    actor.role === "student"
+      ? await SectionMove.findOne({ student: actor._id, status: "Scheduled" })
+          .select("effective section -_id")
+          .lean()
+      : null;
+  if (move) page.transfer = move;
+  for (const row of page.items) {
+    row.nextDate = upcomingSlot(row.day, row.start, now);
+    if (move && row.nextDate >= move.effective) {
+      row.nextDate = null;
+      row.endsBeforeTransfer = true;
+    }
+  }
   return page;
 }
 export async function schedule(actor, data, id, remove = false) {

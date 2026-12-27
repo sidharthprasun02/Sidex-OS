@@ -7,6 +7,8 @@ import { createApp } from "../app.js";
 import { User } from "../models/User.js";
 import { upcomingSlot } from "../services/teaching.js";
 import { reviewNumbers } from "../services/erpMigration.js";
+import { SectionMove } from "../models/SectionMove.js";
+import { applyDue } from "../services/transfers.js";
 import { Intake, Duty } from "../models/Duty.js";
 import { Admission } from "../models/Registry.js";
 import { Invoice, FeePlan } from "../models/Operations.js";
@@ -2238,4 +2240,104 @@ test("HOD transfers preserve prior rosters and serialize the last seat", async (
   expect((await roster(1, prior.date)).total).toBe(0);
   expect((await roster(0, today())).total).toBe(1);
   expect((await roster(1, today())).items[0]._id).toBe(String(winner.student));
+});
+
+test("scheduled transfers reserve seats, cancel, recheck authority and apply once", async () => {
+  const program = await Program.findOne({ code: "BT" });
+  const cohort = { program: program._id, department: program.department, batch: 2035, semester: 1 };
+  const people = [];
+  for (const rollNumber of ["FUT01", "FUT02"]) {
+    const person = await User.create({
+      role: "student",
+      name: rollNumber,
+      email: rollNumber + "@college.test",
+      department: program.department,
+      passwordHash: "unused",
+    });
+    people.push(
+      await Enrollment.create({ ...cohort, student: person._id, section: "A", rollNumber }),
+    );
+  }
+  for (const section of ["A", "B"])
+    await Course.create({
+      ...cohort,
+      section,
+      code: "ART",
+      name: "Drawing",
+      faculty: users.faculty,
+      credits: 2,
+    });
+  const plan = await FeePlan.create({
+    program: program._id,
+    batch: 2035,
+    semester: 1,
+    title: "Intake",
+    author: users.admin,
+    dates: ["2035-01-01"],
+    lines: [{ label: "Tuition", amount: 20 }],
+  });
+  await Intake.create({ plan: plan._id, section: "B", capacity: 1, issuer: users.super_admin });
+  const effective = new Date(Date.parse(today()) + 7 * 86400000).toISOString().slice(0, 10);
+  const request = {
+    enrollment: people[0].id,
+    section: "B",
+    effective,
+    reason: "Approved future move",
+  };
+  const post = (data) => call("hod", "post", "university/transfer", data);
+  const schedule = async () => {
+    const preview = (await post(request).expect(200)).body.data;
+    return (await post({ ...request, confirm: preview.digest }).expect(200)).body.data.id;
+  };
+  const first = await schedule();
+  const person = await User.findById(people[0].student).select("+credentialVersion");
+  person.mustChangePassword = false;
+  await person.save();
+  tokens.transferee = (await issue({ cookie: () => {} }, person, config)).accessToken;
+  expect((await get("transferee", "profile")).enrollment.transfer).toEqual({
+    section: "B",
+    effective,
+  });
+  expect((await get("transferee", "timetable")).transfer).toEqual({ section: "B", effective });
+  const key = "inbox?filter=Transfer";
+  expect((await get("transferee", key)).total).toBe(1);
+  const notifications = await get("faculty", key);
+  expect(notifications.items[0].title).toContain("Scheduled");
+  expect(JSON.stringify(notifications)).not.toContain(request.reason);
+  expect((await get("faculty2", key)).total).toBe(0);
+  expect((await get("student", key)).total).toBe(0);
+  await call("faculty", "post", "inbox/read", {
+    keys: [notifications.items[0]._id],
+    read: true,
+  }).expect(200);
+  await post(request).expect(409);
+  expect(
+    (await post({ ...request, enrollment: people[1].id }).expect(200)).body.data.blockers,
+  ).toContain("Destination is full.");
+  const cancel = (role) =>
+    call(role, "post", "university/cancel-transfer", {
+      move: first,
+      reason: "Student changed plans",
+    });
+  await cancel("faculty").expect(403);
+  await cancel("hod").expect(200);
+  await cancel("hod").expect(409);
+  expect(
+    (await get("faculty", key)).items.some((r) => r.title.includes("Cancelled") && !r.read),
+  ).toBe(true);
+  const second = await schedule();
+  await SectionMove.updateOne({ _id: second }, { author: users.faculty });
+  await applyDue(effective);
+  expect((await SectionMove.findById(second)).status).toBe("Blocked");
+  const third = await schedule();
+  await applyDue(today());
+  expect((await Enrollment.findById(people[0].id)).section).toBe("A");
+  await Promise.all([applyDue(effective), applyDue(effective)]);
+  const moved = await Enrollment.findById(people[0].id).select("+sectionHistory");
+  expect(moved.section).toBe("B");
+  expect(moved.sectionHistory).toHaveLength(1);
+  expect(moved.sectionSince).toBe(effective);
+  expect((await SectionMove.findById(third)).status).toBe("Applied");
+  expect((await get("transferee", "courses")).items.map((c) => c.section)).toEqual(["B"]);
+  expect((await get("transferee", "timetable")).transfer).toBeUndefined();
 });

@@ -1,3 +1,4 @@
+import { SectionMove } from "../models/SectionMove.js";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
@@ -26,6 +27,13 @@ registrar.get("/profile", checkPermission("profile", "read"), async (req, res) =
     req.user.role === "student"
       ? await populate(Enrollment.findOne({ student: req.user._id }), "enrollments").lean()
       : null;
+  if (enrollment)
+    enrollment.transfer = await SectionMove.findOne({
+      enrollment: enrollment._id,
+      status: "Scheduled",
+    })
+      .select("section effective -_id")
+      .lean();
   ok(res, { ...user, enrollment });
 });
 function keyCheck(req, res, next) {
@@ -59,6 +67,19 @@ for (const [key, Model] of Object.entries(resources)) {
       .limit(size);
     if (key === "users") cursor.select(select);
     const [rows, total] = await Promise.all([cursor.lean(), Model.countDocuments(where)]);
+    if (key === "enrollments" && req.user.role === "hod") {
+      const moves = await SectionMove.find({
+        department: req.user.department,
+        enrollment: { $in: rows.map((r) => r._id) },
+      })
+        .sort({ _id: -1 })
+        .select("enrollment section effective status decision")
+        .lean();
+      const latest = new Map();
+      for (const m of moves)
+        if (!latest.has(String(m.enrollment))) latest.set(String(m.enrollment), m);
+      for (const row of rows) row.transfer = latest.get(String(row._id));
+    }
     ok(res, { items: key === "users" ? await withProfiles(rows) : rows, total, page, size });
   });
   for (const method of ["post", "patch"]) {
