@@ -5,7 +5,8 @@ import { logMutation } from "./audit.js";
 import { Allocation } from "../models/Campus.js";
 import { Application } from "../models/Careers.js";
 import { User } from "../models/User.js";
-import { Attendance, Mark, Slot, Exam } from "../models/Teaching.js";
+import { Intake } from "../models/Duty.js";
+import { Attendance, RegisterClock, Mark, Slot, Exam } from "../models/Teaching.js";
 import {
   Department,
   Program,
@@ -53,9 +54,12 @@ const conflict = () => fail(409, "This record is in use. Reassign its linked rec
 export async function unused(key, id) {
   if (
     key === "enrollments" &&
-    (await Enrollment.exists({ _id: id, "transitions.0": { $exists: true } }))
+    (await Enrollment.exists({
+      _id: id,
+      $or: [{ "transitions.0": { $exists: true } }, { sectionSince: { $exists: true } }],
+    }))
   )
-    fail(409, "This enrollment has promotion history.");
+    fail(409, "This enrollment has academic history.");
   if (
     key === "courses" &&
     ((await Lesson.exists({ course: id })) ||
@@ -138,6 +142,31 @@ export async function prepare(key, input, actor, current) {
           (await Attendance.exists({ course: current._id })))
       )
         fail(409, "Existing academic records lock this course’s code, credits and cohort.");
+    }
+    if (key === "enrollments" && current && current.section !== data.section) {
+      const { program, batch, semester, student } = current;
+      const targetPlans = await FeePlan.distinct("_id", {
+        program: data.program,
+        batch: data.batch,
+        semester: data.semester,
+      });
+      const relevant = await Course.distinct("_id", {
+        program,
+        batch,
+        semester,
+        section: current.section,
+      });
+      if (
+        current.sectionSince ||
+        current.term ||
+        (await Intake.exists({ plan: { $in: targetPlans }, section: data.section })) ||
+        (await RegisterClock.exists({ roster: student })) ||
+        (await Attendance.exists({ student })) ||
+        (await Mark.exists({ student })) ||
+        (await Exam.exists({ "candidates.student": student })) ||
+        (await Assignment.exists({ course: { $in: relevant } }))
+      )
+        fail(409, "Use the department head’s section transfer workflow.");
     }
     if (key === "enrollments" && current && String(current.student) !== data.student)
       fail(409, "Create a new enrollment for a different student.");

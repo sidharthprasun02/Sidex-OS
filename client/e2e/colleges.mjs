@@ -88,6 +88,14 @@ try {
     const approval = head.waitForResponse((r) => r.url().endsWith("/attendance/decision"));
     await head.getByRole("button", { name: "Record decision" }).click();
     assert.equal((await approval).status(), 200);
+    await head.goto(origin + "/enrollments");
+    const transferRow = head.getByRole("row").filter({ hasText: "MOVE001" });
+    await transferRow.getByRole("button", { name: "Transfer section" }).click();
+    await head.getByLabel("Destination section").fill("Y");
+    await head.locator("dialog [name=reason]").fill("Synthetic class change");
+    await head.getByRole("button", { name: "Preview impact" }).click();
+    await head.getByRole("button", { name: "Confirm transfer" }).click();
+    await transferRow.getByRole("cell", { name: "Y", exact: true }).waitFor();
     await head.close();
     const office = await login("admin");
     await office.goto(origin + "/attendance");

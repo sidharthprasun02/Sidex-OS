@@ -25,6 +25,34 @@ export async function timing({ course, date, period }) {
     locked: !!record && expired(record.lockedAt),
   };
 }
+// A saved roster is authoritative even after a student moves or advances.
+export async function registerScope(subject, date, period) {
+  const clock = await RegisterClock.findOne({ course: subject._id, date, period })
+    .select("roster")
+    .lean();
+  if (clock) return { student: { $in: clock.roster } };
+  const { program, batch, semester, section } = subject;
+  return {
+    program,
+    batch,
+    semester,
+    $and: [
+      {
+        $or: [
+          {
+            section,
+            $or: [{ sectionSince: { $exists: false } }, { sectionSince: { $lte: date } }],
+          },
+          {
+            sectionHistory: {
+              $elemMatch: { from: section, semester, start: { $lte: date }, end: { $gt: date } },
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
 // Called inside the catalogue transaction after the row writes have been prepared.
 export async function guardRegister(actor, subject, key, rows, previous, reason) {
   if (!working(key.date) || key.date > new Date(Date.now() + 19800000).toISOString().slice(0, 10))
@@ -34,8 +62,10 @@ export async function guardRegister(actor, subject, key, rows, previous, reason)
   let clock = await readClock(key);
   if (clock && !reason && expired(clock.lockedAt)) locked();
   if (!clock?._id) {
-    const { program, batch, semester, section } = subject;
-    const roster = await Enrollment.distinct("student", { program, batch, semester, section });
+    const roster = await Enrollment.distinct(
+      "student",
+      await registerScope(subject, key.date, key.period),
+    );
     const now = new Date();
     clock = await RegisterClock.create({
       ...key,

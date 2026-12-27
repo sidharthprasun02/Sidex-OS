@@ -1,5 +1,5 @@
 import { Duty, activeDuty } from "../models/Duty.js";
-import { guardRegister, timing, conflict } from "./registerClock.js";
+import { registerScope, guardRegister, timing, conflict } from "./registerClock.js";
 import { active, working, scaleFor, checkScore } from "../config/rules.js";
 import { Course, Enrollment } from "../models/Academic.js";
 import { Types } from "mongoose";
@@ -43,7 +43,9 @@ export async function summaries(filter, key) {
 export async function register(actor, kind, query) {
   const course = await target("courses", query.course, actor);
   const attendance = kind === "attendance";
-  const filter = cohort(course);
+  const filter = attendance
+    ? await registerScope(course, query.date, query.period)
+    : cohort(course);
   if (query.q) {
     const regex = literal(query.q);
     const ids = await User.distinct("_id", {
@@ -125,8 +127,12 @@ export async function saveRegister(original, kind, input) {
   const students = input.rows.map((r) => r.student);
   if (
     new Set(students).size !== students.length ||
-    (await Enrollment.countDocuments({ ...cohort(course), student: { $in: students } })) !==
-      students.length
+    (await Enrollment.countDocuments({
+      $and: [
+        attendance ? await registerScope(course, input.date, input.period) : cohort(course),
+        { student: { $in: students } },
+      ],
+    })) !== students.length
   )
     fail(400, "Each student must be enrolled in this class and appear once.");
   const key = {

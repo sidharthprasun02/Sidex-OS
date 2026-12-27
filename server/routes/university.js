@@ -10,7 +10,8 @@ import { Admission } from "../models/Registry.js";
 import { FeePlan, Invoice } from "../models/Operations.js";
 import { id, forms } from "../config/academicValidation.js";
 import { academicEscalation, delegatedDuties } from "../config/permissions.js";
-import { authorize } from "../middleware/auth.js";
+import { transfer } from "../services/transfers.js";
+import { authorize, checkPermission } from "../middleware/auth.js";
 import { fail, ok, validate } from "../utils/http.js";
 import { mutate, savePerson } from "../services/registrar.js";
 import { today } from "../services/operations.js";
@@ -289,3 +290,20 @@ university.post("/oversight", leadership, body({ grant: id }), async (req, res) 
       : [];
   ok(res, { total, entries });
 });
+
+university.post(
+  "/transfer",
+  authorize("hod"),
+  checkPermission("enrollments", "transfer"),
+  body({
+    enrollment: id,
+    section,
+    effective: z.iso.date(),
+    reason,
+    confirm: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
+  }),
+  async (req, res) => ok(res, await transfer(req.user, req.body)),
+);

@@ -13,7 +13,7 @@ import { seedAccounts } from "./accounts.js";
 import { seedTeaching } from "./teaching.js";
 import { seedOperations } from "./operations.js";
 import { Admission } from "../models/Registry.js";
-import { Program } from "../models/Academic.js";
+import { Course, Enrollment, StudentProfile, Program } from "../models/Academic.js";
 import { FeePlan } from "../models/Operations.js";
 import { Intake, Duty } from "../models/Duty.js";
 export async function colleges(persistent = false) {
@@ -102,6 +102,36 @@ export async function colleges(persistent = false) {
           dates: ["2027-01-10"],
         });
         await Intake.create({ plan: plan._id, section: "A", capacity: 60, issuer: issuer._id });
+        const cohort = {
+          program: program._id,
+          department: program.department,
+          batch: 2026,
+          semester: 1,
+        };
+        const sample = await User.create({
+          name: "Leela Example",
+          email: "transfer@" + name.toLowerCase() + ".test",
+          role: "student",
+          department: program.department,
+          passwordHash: "disabled-fixture",
+        });
+        await StudentProfile.create({ user: sample._id });
+        await Enrollment.create({
+          ...cohort,
+          student: sample._id,
+          section: "X",
+          rollNumber: "MOVE001",
+        });
+        for (const section of ["X", "Y"])
+          await Course.create({
+            ...cohort,
+            section,
+            code: "ZZ101",
+            name: "Design practicum",
+            credits: 2,
+            faculty: teacher._id,
+          });
+        await Intake.create({ plan: plan._id, section: "Y", capacity: 1, issuer: issuer._id });
         await marker.insertOne({ _id: name });
       });
       const root = express(),

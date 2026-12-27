@@ -1,8 +1,8 @@
 import { Correction, Attendance } from "../models/Teaching.js";
 import { Enrollment } from "../models/Academic.js";
 import { target, mutate } from "./registrar.js";
-import { cohort, saveRegister } from "./teaching.js";
-import { timing, conflict } from "./registerClock.js";
+import { saveRegister } from "./teaching.js";
+import { registerScope, timing, conflict } from "./registerClock.js";
 import { fail } from "../utils/http.js";
 export async function corrections(actor) {
   const student = actor.role === "student";
@@ -25,7 +25,11 @@ export async function requestCorrection(actor, input) {
     const subject = await target("courses", course, actor);
     if (!(await timing({ course, date, period })).locked)
       fail(409, "Use the open register to edit this class.");
-    if (!(await Enrollment.exists({ ...cohort(subject), student })))
+    if (
+      !(await Enrollment.exists({
+        $and: [await registerScope(subject, date, period), { student }],
+      }))
+    )
       fail(404, "Student unavailable.");
     const previous = await Attendance.findOne({ course, date, period, student });
     if ((previous?.__v ?? null) !== version) conflict();

@@ -1,6 +1,6 @@
 # Sidex OS university implementation
 
-Local feature branch, base 6f08323. All changes pending review. No production approval.
+Feature branch codex/sidex-os-2, university baseline 70586ab. All changes pending review. No production approval.
 Node 24.24.0. npm.cmd unavailable in this environment. Use installed lockfile dependencies for direct Node checks. No live tests.
 
 | Capability | Evidence | Role | Dependency | Test | Gate and next step |
@@ -17,7 +17,7 @@ Node 24.24.0. npm.cmd unavailable in this environment. Use installed lockfile de
 | Security and operations | server/config/tenant.js and server/backup | platform | verified hosts and keys | existing suite | drill restore and benchmark isolation |
 | Timed delivery | server/services/notifications.js | staff | durable jobs | pending | retry and outage drills |
 | Academic leadership | server/config/permissions.js | Dean, registrar, VC, Chancellor | approved mandates | teaching.test.js and local registrar browser passed | attendance reports only, institution apex designation and policy actions pending |
-| Section transfers | server/models/Academic.js | HOD | intervals and capacity | pending | preserve prior rosters and map electives |
+| Section transfers | server/services/transfers.js and client/src/features/registrar/Transfer.jsx | HOD | matching courses, capacity and history | two-college browser and API regression passed | future scheduling and exceptional review pending |
 | Dedicated desks | server/services/campus.js | library, hostel, gate | workstation scope | pending | distinct grants, visit records and dated holds |
 | C6 and compliance | server/routes/registry.js | admissions and quality | college policy | pending | validate reporting templates before activation |
 
@@ -138,3 +138,15 @@ Duties supplement existing roles. A reporting mandate alone does not remove an o
 | E | Draft runbook and release checklist present | Approved restore drill, privacy, staged reconciliation and pilot acceptance |
 
 Key files changed include demo.mjs, server/seed/colleges.js, server/config/permissions.js, server/models/{Academic,Duty,Registry,Teaching}.js, server/routes/{university,registry,teaching}.js, server/services/{erpMigration,teaching,registerClock,corrections,registrar,performance,audit}.js, client/src/features/{desk,teaching,operations,registry}, client/src/pages/Workspace.jsx, server/tests/teaching.test.js and client/e2e/colleges.mjs. Earlier sandbox integration files remain local and disabled by default. No remote operations performed.
+
+## Section transfer checkpoint
+
+The university baseline was pushed to the GitHub feature branch at 70586ab. No production deployment or database change was requested.
+
+HOD → Enrollment → Transfer section opens a same-day impact preview. For a fresh synthetic demo select MOVE001 and destination Y. Check available seats, matching course codes and credits, timetable slot count, assignments, past attendance, marks and exams. Add a reason and confirm. POST /api/university/transfer rechecks the preview inside the existing catalogue transaction, updates the active section, appends history with actor, reason, date and mapping, and writes the audit record. Earlier attendance reads, writes, fills and correction requests consult the saved register roster or section interval. The original ERP number remains unchanged.
+
+Only same-programme moves effective today before registers start are supported. Current intake configuration is limited to first semester. Existing marks, exams or assignments block a transfer for manual review. An office correction is still possible on an unstarted record without a configured destination intake. Historical start dates before the first recorded transfer are unknown. A fallback interval preserves legacy membership, and does not establish admission date. Scheduled and retroactive moves, elective exceptions, registrar review routing and notifications remain open. No automatic data migration is required. Before rolling back, freeze enrollment and attendance writes and preserve sectionSince and sectionHistory. Earlier readers would not honour those intervals.
+
+Commands follow the local verification section. Client unit tests passed 35/35, client lint and Vite build passed with the existing chunk warning. Both fresh colleges passed the HOD preview and confirmation browser flow. The initial full API run passed 88/89 and exposed a regression in office corrections. The new guard was narrowed and a negative test added for bypassing a completed transfer.
+
+Final rerun passed 89/89 server tests in nine suites (71.158 seconds), including last-seat contention, stale confirmation, historical roster and office correction checks. Server lint passed. Local synthetic evaluation only.

@@ -1,4 +1,4 @@
-import { guardRegister, conflict } from "./registerClock.js";
+import { registerScope, guardRegister, conflict } from "./registerClock.js";
 import { Enrollment } from "../models/Academic.js";
 import { Assignment, Submission } from "../models/Operations.js";
 import { Attendance, Mark } from "../models/Teaching.js";
@@ -140,7 +140,7 @@ export async function performance(actor, query) {
 export async function fillAttendance(actor, { course, date, period, status }) {
   return mutate(async () => {
     const subject = await target("courses", course, actor);
-    const roster = await Enrollment.distinct("student", cohort(subject));
+    const roster = await Enrollment.distinct("student", await registerScope(subject, date, period));
     const existing = new Set(
       (await Attendance.distinct("student", { course, date, period })).map(String),
     );

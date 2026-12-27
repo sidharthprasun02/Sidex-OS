@@ -96,7 +96,7 @@ export const permissions = {
     users: manage,
     departments: read,
     programs: read,
-    enrollments: read,
+    enrollments: ["read", "transfer"],
     faculty: manage,
     courses: manage,
     timetable: manage,

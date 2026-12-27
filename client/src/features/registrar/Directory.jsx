@@ -8,6 +8,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { Button, Card, Modal } from "../../components/ui";
 import { roles } from "../../utils/roles";
 import { registry, title } from "./resources";
+import Transfer from "./Transfer";
 import Editor from "./Editor";
 import "./registry.css";
 
@@ -170,14 +171,26 @@ export default function Directory({ resource }) {
   }
   const editable = can("update", resource);
   const columns = Object.keys(meta.columns).map((key) => ({ key, label: key }));
-  if (editable) columns.push({ key: "actions", label: "Actions" });
+  const transfer = resource === "enrollments" && can("transfer", resource);
+  if (editable || transfer) columns.push({ key: "actions", label: "Actions" });
   const rows =
     response?.items.map((row) => ({
       id: row._id,
       ...Object.fromEntries(Object.entries(meta.columns).map(([key, value]) => [key, value(row)])),
       actions: (
         <div className="row-tools">
-          {row.active !== false && <button onClick={() => open("Edit", row)}>Edit</button>}
+          {transfer && (
+            <Transfer
+              row={row}
+              done={() => {
+                refresh((n) => n + 1);
+                announce("Section transferred.");
+              }}
+            />
+          )}
+          {editable && row.active !== false && (
+            <button onClick={() => open("Edit", row)}>Edit</button>
+          )}
           {people && row.active && can("update", "administration") && (
             <button onClick={() => open("Sign out", row)}>Sign out</button>
           )}

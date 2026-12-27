@@ -84,6 +84,23 @@ export const Enrollment = model(
     rollNumber: code,
     erpNumber: { type: String, immutable: true },
     previousRolls: [String],
+    sectionSince: String,
+    sectionHistory: {
+      type: [
+        {
+          from: String,
+          to: String,
+          start: String,
+          end: String,
+          semester: Number,
+          actor: ref("User"),
+          reason: String,
+          mapping: [{ source: ref("Course"), destination: ref("Course") }],
+        },
+      ],
+      select: false,
+      default: undefined,
+    },
     term: { type: Schema.Types.ObjectId, ref: "AcademicTerm", index: true },
     transitions: [
       { from: Number, to: Number, term: ref("AcademicTerm"), actor: ref("User"), date: Date },

@@ -7,7 +7,7 @@ import { createApp } from "../app.js";
 import { User } from "../models/User.js";
 import { upcomingSlot } from "../services/teaching.js";
 import { reviewNumbers } from "../services/erpMigration.js";
-import { Duty } from "../models/Duty.js";
+import { Intake, Duty } from "../models/Duty.js";
 import { Admission } from "../models/Registry.js";
 import { Invoice, FeePlan } from "../models/Operations.js";
 import { expired } from "../services/registerClock.js";
@@ -2160,4 +2160,82 @@ test("department grants and institution mandates never disclose student correcti
     expect(report.total).toBeGreaterThan(0);
     expect(report.entries.length > 0).toBe(duty === "registrar");
   }
+});
+
+test("HOD transfers preserve prior rosters and serialize the last seat", async () => {
+  const program = await Program.findOne({ code: "BT" });
+  const cohort = { program: program._id, department: program.department, batch: 2033, semester: 1 };
+  const usersInClass = [];
+  for (const rollNumber of ["SHIFT1", "SHIFT2"]) {
+    const student = await User.create({
+      role: "student",
+      name: rollNumber,
+      email: rollNumber + "@college.test",
+      department: program.department,
+      passwordHash: "unused",
+    });
+    usersInClass.push(
+      await Enrollment.create({ ...cohort, student: student._id, section: "X", rollNumber }),
+    );
+  }
+  const courses = [];
+  for (const section of ["X", "Y"])
+    courses.push(
+      await Course.create({
+        ...cohort,
+        section,
+        code: "LAB",
+        name: "Lab",
+        faculty: users.faculty,
+        credits: 2,
+      }),
+    );
+  const plan = await FeePlan.create({
+    ...{ program: program._id, batch: 2033, semester: 1 },
+    title: "Shift",
+    author: users.admin,
+    dates: ["2033-01-01"],
+    lines: [{ label: "Tuition", amount: 10 }],
+  });
+  await Intake.create({ plan: plan._id, issuer: users.super_admin, capacity: 1, section: "Y" });
+  const prior = { course: courses[0].id, date: "2020-04-06", period: 1 };
+  await call("faculty", "post", "attendance", {
+    ...prior,
+    rows: [{ student: String(usersInClass[0].student), version: null, status: "Present" }],
+  }).expect(200);
+  const data = usersInClass.map((r) => ({
+    enrollment: r.id,
+    section: "Y",
+    effective: today(),
+    reason: "Approved lab reassignment",
+  }));
+  const send = (body, role = "hod") => call(role, "post", "university/transfer", body);
+  await send(data[0], "faculty").expect(403);
+  await send({ ...data[0], effective: prior.date }).expect(400);
+  const previews = await Promise.all(data.map(async (d) => (await send(d).expect(200)).body.data));
+  expect(previews[0].impact.attendance).toBe(1);
+  expect(previews[0].blockers).toEqual([]);
+  await send({ ...data[0], reason: "Different reason", confirm: previews[0].digest }).expect(409);
+  const results = await Promise.all(
+    data.map((d, i) => send({ ...d, confirm: previews[i].digest })),
+  );
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  const winner = usersInClass[results.findIndex((r) => r.status === 200)];
+  const updated = await Enrollment.findById(winner.id).select("+sectionHistory");
+  expect(updated.erpNumber).toBe(winner.erpNumber);
+  expect(updated.sectionHistory).toHaveLength(1);
+  await call("admin", "patch", "enrollments/" + winner.id, {
+    student: String(winner.student),
+    program: program.id,
+    batch: 2033,
+    semester: 1,
+    section: "X",
+    rollNumber: winner.rollNumber,
+  }).expect(409);
+  const roster = async (i, date) =>
+    get("faculty", "attendance?course=" + courses[i].id + "&date=" + date + "&period=1");
+  expect((await roster(0, prior.date)).total).toBe(2);
+  expect((await roster(1, prior.date)).total).toBe(0);
+  expect((await roster(0, today())).total).toBe(1);
+  expect((await roster(1, today())).items[0]._id).toBe(String(winner.student));
 });
