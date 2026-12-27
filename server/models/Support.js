@@ -3,6 +3,10 @@ import mongoose from "mongoose";
 const ref = (ref) => ({ type: mongoose.Schema.Types.ObjectId, ref, required: true });
 function model(name, fields, keys, unique = false) {
   const schema = new mongoose.Schema(fields, { timestamps: true, strict: "throw" });
+  if (name === "Release") {
+    schema.index({ status: 1, effective: 1 });
+    schema.index({ "entries.course": 1, createdAt: -1 });
+  }
   schema.index(keys, { unique });
   return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
@@ -37,7 +41,14 @@ export const Release = model(
   {
     author: ref("User"),
     department: { type: mongoose.Schema.Types.ObjectId, ref: "Department" },
-    kind: { type: String, enum: ["Published", "Reversed"], required: true },
+    kind: {
+      type: String,
+      enum: ["Published", "Reversed", "Added", "Edited", "Removed", "Scheduled"],
+      required: true,
+    },
+    effective: String,
+    settings: { type: mongoose.Schema.Types.Mixed, select: false },
+    digest: { type: String, select: false },
     original: { type: mongoose.Schema.Types.ObjectId, ref: "Release" },
     entries: [
       {
@@ -53,7 +64,16 @@ export const Release = model(
     ],
     status: {
       type: String,
-      enum: ["Active", "Pending", "Rejected", "Reversed", "Recorded"],
+      enum: [
+        "Active",
+        "Pending",
+        "Rejected",
+        "Reversed",
+        "Recorded",
+        "Scheduled",
+        "Blocked",
+        "Cancelled",
+      ],
       required: true,
     },
     requester: { type: mongoose.Schema.Types.ObjectId, ref: "User" },

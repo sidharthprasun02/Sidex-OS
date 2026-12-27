@@ -100,7 +100,10 @@ export async function advance(actor, data) {
       .limit(201);
     if (!rows.length || rows.length > 200) fail(400, "Select a class with 1 to 200 students.");
     if (
-      await SectionMove.exists({ enrollment: { $in: rows.map((r) => r._id) }, status: "Scheduled" })
+      await SectionMove.exists({
+        enrollment: { $in: rows.map((r) => r._id) },
+        status: { $in: ["Scheduled", "Review"] },
+      })
     )
       fail(409, "Resolve scheduled section changes before promotion.");
     await checkSeats({ ...cohort, semester: cohort.semester + 1 }, rows.length);

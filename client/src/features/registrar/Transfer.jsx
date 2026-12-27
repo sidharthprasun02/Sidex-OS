@@ -14,6 +14,7 @@ export default function Transfer({ row, done }) {
     e.preventDefault();
     if (busy) return;
     const form = Object.fromEntries(new FormData(e.currentTarget));
+    if (!form.programCode) delete form.programCode;
     wait(true);
     fail("");
     try {
@@ -31,9 +32,11 @@ export default function Transfer({ row, done }) {
       if (preview) {
         toggle(false);
         done(
-          data.data.scheduled
-            ? "Transfer scheduled for " + data.data.effective
-            : "Section transferred.",
+          data.data.review
+            ? "Sent for registrar review"
+            : data.data.scheduled
+              ? "Transfer scheduled for " + data.data.effective
+              : "Section transferred.",
         );
       } else set(data.data);
     } catch (err) {
@@ -51,15 +54,17 @@ export default function Transfer({ row, done }) {
           {move.status === "Blocked" && move.decision}
         </small>
       )}
-      <button
-        onClick={() => {
-          toggle(true);
-          fail("");
-          set(null);
-        }}
-      >
-        {pending ? "Cancel transfer" : "Transfer section"}
-      </button>
+      {move?.status !== "Review" && (
+        <button
+          onClick={() => {
+            toggle(true);
+            fail("");
+            set(null);
+          }}
+        >
+          {pending ? "Cancel transfer" : "Transfer section"}
+        </button>
+      )}
       {open && (
         <Modal
           title={"Transfer · " + row.rollNumber}
@@ -78,6 +83,14 @@ export default function Transfer({ row, done }) {
                   Current section {row.section}. Choose today before attendance starts or reserve a
                   seat for a future date.
                 </p>
+                <label>
+                  Destination programme code (cross-department only)
+                  <input name="programCode" maxLength={20} />
+                </label>
+                <small>
+                  Initial placements only. Registrar approval is required today. Existing invoices
+                  stay unchanged.
+                </small>
                 <label>
                   Destination section
                   <input name="section" required maxLength={20} />
@@ -118,7 +131,13 @@ export default function Transfer({ row, done }) {
             )}
             {error && <p role="alert">{error}</p>}
             <Button busy={busy} disabled={!!preview?.blockers.length}>
-              {pending ? "Confirm cancellation" : preview ? "Confirm transfer" : "Preview impact"}
+              {pending
+                ? "Confirm cancellation"
+                : preview
+                  ? preview.exception
+                    ? "Send to registrar"
+                    : "Confirm transfer"
+                  : "Preview impact"}
             </Button>
           </form>
         </Modal>

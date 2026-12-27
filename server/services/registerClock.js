@@ -45,7 +45,13 @@ export async function registerScope(subject, date, period) {
           },
           {
             sectionHistory: {
-              $elemMatch: { from: section, semester, start: { $lte: date }, end: { $gt: date } },
+              $elemMatch: {
+                $or: [{ program }, { program: { $exists: false } }],
+                from: section,
+                semester,
+                start: { $lte: date },
+                end: { $gt: date },
+              },
             },
           },
         ],

@@ -1,3 +1,4 @@
+import { publishDue } from "./planner.js";
 import { SectionMove, reserved } from "../models/SectionMove.js";
 import { current, state } from "../config/tenant.js";
 import { User } from "../models/User.js";
@@ -17,9 +18,13 @@ async function processMove(actor, input, scheduled) {
     if (!scheduled && effective < today()) fail(400, "Retroactive moves require registrar review.");
     if (
       !scheduled &&
-      (await SectionMove.exists({ enrollment, status: "Scheduled", department: actor.department }))
+      (await SectionMove.exists({
+        enrollment,
+        status: { $in: ["Scheduled", "Review"] },
+        department: actor.department,
+      }))
     )
-      fail(409, "Cancel the scheduled transfer first.");
+      fail(409, "Resolve the pending transfer first.");
     const row = await target("enrollments", enrollment, actor);
     if (section === row.section || row.sectionSince >= effective)
       fail(409, "Choose a different section. Only one move per day is allowed.");
@@ -190,6 +195,9 @@ export async function applyDue(day = today()) {
 }
 export async function activateTransfers(req, res, next) {
   const tenant = current()?.tenant;
-  if (!tenant || !["read-only", "suspended"].includes(state(tenant))) await applyDue();
+  if (!tenant || !["read-only", "suspended"].includes(state(tenant))) {
+    await applyDue();
+    await publishDue();
+  }
   next();
 }

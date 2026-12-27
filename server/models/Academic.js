@@ -89,6 +89,7 @@ export const Enrollment = model(
     sectionHistory: {
       type: [
         {
+          program: { type: Schema.Types.ObjectId, ref: "Program" },
           from: String,
           to: String,
           start: String,

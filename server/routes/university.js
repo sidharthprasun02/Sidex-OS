@@ -1,3 +1,4 @@
+import { propose, decide, queue } from "../services/placement.js";
 import { Router } from "express";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
@@ -301,13 +302,15 @@ university.post(
     enrollment: id,
     section,
     effective: z.iso.date(),
+    programCode: section.optional(),
     reason,
     confirm: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
   }),
-  async (req, res) => ok(res, await transfer(req.user, req.body)),
+  async (req, res) =>
+    ok(res, await (req.body.programCode ? propose : transfer)(req.user, req.body)),
 );
 university.post(
   "/cancel-transfer",
@@ -315,4 +318,24 @@ university.post(
   checkPermission("enrollments", "transfer"),
   body({ move: id, reason }),
   async (req, res) => ok(res, await cancelTransfer(req.user, req.body)),
+);
+
+university.get("/placements", authorize("admin"), async (req, res) => {
+  const params = z
+    .strictObject({
+      page: z.coerce.number().int().min(1).max(100000).default(1),
+      size: z.coerce.number().int().min(1).max(50).default(10),
+      sort: z.literal("effective").optional(),
+      order: z.enum(["asc", "desc"]).default("asc"),
+      q: z.string().trim().max(20).default(""),
+    })
+    .safeParse(req.query);
+  if (!params.success) fail(400, "Invalid filters.");
+  ok(res, await queue(req.user, params.data));
+});
+university.post(
+  "/placements",
+  authorize("admin"),
+  body({ move: id, reason, approve: z.boolean() }),
+  async (req, res) => ok(res, await decide(req.user, req.body)),
 );

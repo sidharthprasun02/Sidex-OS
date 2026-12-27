@@ -1,3 +1,4 @@
+import { Release } from "../models/Support.js";
 import { SectionMove } from "../models/SectionMove.js";
 import { Duty, activeDuty } from "../models/Duty.js";
 import { registerScope, guardRegister, timing, conflict } from "./registerClock.js";
@@ -385,13 +386,27 @@ export async function weekly(actor, query) {
 }
 export async function schedule(actor, data, id, remove = false) {
   return mutate(async () => {
+    const snapshot = (s, c) => ({
+      slot: s._id,
+      course: s.course,
+      day: s.day,
+      start: s.start,
+      end: s.end,
+      room: s.room,
+      label: c.code + " · " + c.section,
+    });
+    const entries = [];
+    const record = (kind, department) =>
+      Release.create({ kind, author: actor._id, department, entries, status: "Recorded" });
     const slot = id ? await Slot.findById(id) : null;
     if (id && !slot) fail(404, "Class unavailable.");
     if (slot) {
-      await target("courses", slot.course, actor);
+      const old = await target("courses", slot.course, actor);
+      entries.push(snapshot(slot, old));
       if (slot.__v !== data.version) fail(409, "This class changed. Refresh and try again.");
       await protectCover(slot._id);
       if (remove) {
+        await record("Removed", old.department);
         await slot.deleteOne();
         return { id };
       }
@@ -421,6 +436,8 @@ export async function schedule(actor, data, id, remove = false) {
     const saved = await (slot || new Slot())
       .set({ course, day, start, end, room, updatedBy: actor._id })
       .save();
+    entries.push(snapshot(saved, c));
+    await record(slot ? "Edited" : "Added", c.department);
     return { id: saved.id };
   });
 }

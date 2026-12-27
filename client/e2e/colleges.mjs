@@ -118,6 +118,17 @@ try {
     await head.getByPlaceholder("A101").fill("Changed room");
     await head.getByRole("button", { name: "Load my template" }).click();
     await head.locator('input[placeholder="A101"][value="HALL 5"]').waitFor();
+    await head.getByLabel(/Publish on/).fill("2098-04-05");
+    await head.getByRole("button", { name: "Preview", exact: true }).click();
+    await head.getByRole("button", { name: /Schedule all .* periods/ }).click();
+    await head.getByText("Publication scheduled", { exact: true }).first().waitFor();
+    await head.getByRole("button", { name: "Release history" }).click();
+    await head.locator('input[name="reason"]').fill("Cancel synthetic publication");
+    await head.getByRole("button", { name: "Cancel publication" }).click();
+    await head.getByText("Decision recorded", { exact: true }).first().waitFor();
+    await head.getByRole("button", { name: "Timetable builder" }).click();
+    await head.getByRole("button", { name: "Load my template" }).click();
+    await head.locator('input[placeholder="A101"][value="HALL 5"]').waitFor();
     await head.getByRole("button", { name: "Preview", exact: true }).click();
     await head.getByText(/proposed periods/).waitFor();
     await head.getByRole("button", { name: /Publish all .* periods/ }).click();

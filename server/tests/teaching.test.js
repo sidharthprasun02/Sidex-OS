@@ -9,6 +9,7 @@ import { upcomingSlot } from "../services/teaching.js";
 import { reviewNumbers } from "../services/erpMigration.js";
 import { SectionMove } from "../models/SectionMove.js";
 import { applyDue } from "../services/transfers.js";
+import { publishDue } from "../services/planner.js";
 import { Lecture } from "../models/Lecture.js";
 import { Intake, Duty } from "../models/Duty.js";
 import { Admission } from "../models/Registry.js";
@@ -1619,7 +1620,25 @@ test("schedule generation requires a complete current preview", async () => {
   expect(preview.unplaced).toHaveLength(0);
   const publish = { ...opts, confirm: preview.digest };
   await plan("hod", { ...publish, rooms: ["OTHER"] }).expect(409);
-  const { release } = (await plan("hod", publish).expect(200)).body.data;
+  const future = { ...opts, effective: "2098-04-05" };
+  const scheduled = (await plan("hod", future).expect(200)).body.data;
+  const later = { ...future, confirm: scheduled.digest };
+  const first = (await plan("hod", later).expect(200)).body.data;
+  await call("hod", "post", "support/releases", {
+    release: first.id,
+    action: "cancel",
+    reason: "Change schedule today",
+  }).expect(200);
+  const count = await Slot.countDocuments();
+  await plan("hod", later).expect(200);
+  await plan("hod", later).expect(200);
+  await publishDue("2098-04-04");
+  expect(await Slot.countDocuments()).toBe(count);
+  await publishDue(future.effective);
+  expect(await Slot.countDocuments()).toBe(count + preview.items.length);
+  expect((await get("hod", "support/releases?filter=Blocked")).total).toBe(1);
+  const release = (await get("hod", "support/releases?filter=Active")).items[0]._id;
+  expect((await get("faculty", "inbox?filter=Timetable")).total).toBeGreaterThan(0);
   await plan("hod", publish).expect(409);
   const path = "support/releases";
   const act = (actor, action) =>
@@ -1627,7 +1646,8 @@ test("schedule generation requires a complete current preview", async () => {
   await call("faculty", "get", path).expect(403);
   await call("admin", "get", path).expect(403);
   expect(
-    (await get("hod", path + "?size=10&sort=createdAt&order=desc&q=CS")).items[0].entries.length,
+    (await get("hod", path + "?size=10&sort=createdAt&order=desc&q=CS&filter=Active")).items[0]
+      .entries.length,
   ).toBe(preview.items.length);
   await act("hod", "request").expect(200);
   await act("hod", "approve").expect(403);
@@ -1900,6 +1920,7 @@ test("approved leave, scoped cover and lecture completion", async () => {
     path = "lectures?date=" + date;
   const period = { course: c1, day: 1, start: "17:00", end: "18:00", room: "R55" };
   const slot = (await call("hod", "post", "timetable", period).expect(201)).body.data.id;
+  expect((await get("hod", "support/releases?q=CS101")).items[0].kind).toBe("Added");
   await call("student", "get", path).expect(403);
   expect((await get("faculty", path + "&filter=Uncovered&q=R55")).total).toBe(1);
   const cover = { slot, date, period: 3, version: null, email: "faculty2@college.test" };
@@ -2444,4 +2465,103 @@ test("scheduled transfers reserve seats, cancel, recheck authority and apply onc
   expect((await SectionMove.findById(third)).status).toBe("Applied");
   expect((await get("transferee", "courses")).items.map((c) => c.section)).toEqual(["B"]);
   expect((await get("transferee", "timetable")).transfer).toBeUndefined();
+});
+test("registrar placement checks authority, current capacity, programme history and identity", async () => {
+  const src = await Program.findOne({ code: "BT" });
+  const dep = await Department.create({ code: "PL", name: "Placement" });
+  const dest = await Program.create({
+    department: dep._id,
+    code: "PLB",
+    name: "Placement B",
+    semesters: 8,
+  });
+  const base = { batch: 2040, semester: 1, section: "K" };
+  for (const p of [src, dest])
+    await Course.create({
+      ...base,
+      department: p.department,
+      program: p._id,
+      faculty: users.faculty,
+      code: "COMMON",
+      name: "Shared",
+      credits: 2,
+    });
+  const fee = await FeePlan.create({
+    program: dest._id,
+    batch: 2040,
+    semester: 1,
+    title: "Initial",
+    author: users.admin,
+    dates: ["2040-01-01"],
+    lines: [{ label: "Start", amount: 10 }],
+  });
+  const intake = await Intake.create({
+    plan: fee._id,
+    issuer: users.super_admin,
+    capacity: 1,
+    section: "K",
+  });
+  const student = await User.create({
+    name: "Synthetic placement",
+    email: "place@college.test",
+    role: "student",
+    department: src.department,
+    passwordHash: "unused",
+  });
+  const row = await Enrollment.create({
+    ...base,
+    student: student._id,
+    program: src._id,
+    department: src.department,
+    rollNumber: "PLACEMENT1",
+    erpNumber: "SID-PLACE",
+  });
+  const data = {
+    enrollment: row.id,
+    section: "K",
+    programCode: "PLB",
+    effective: today(),
+    reason: "Initial placement correction",
+  };
+  const send = (body) => call("hod", "post", "university/transfer", body);
+  await Enrollment.updateOne({ _id: row._id }, { $set: { sectionSince: today() } });
+  const denied = (await send(data).expect(200)).body.data;
+  expect(denied.blockers.join(" ")).toContain("initial first-semester");
+  await send({ ...data, confirm: denied.digest }).expect(409);
+  await Enrollment.updateOne({ _id: row._id }, { $unset: { sectionSince: 1 } });
+  const preview = (await send(data).expect(200)).body.data;
+  expect(preview.blockers).toEqual([]);
+  const move = (await send({ ...data, confirm: preview.digest }).expect(200)).body.data.id;
+  const path = "university/placements";
+  const approve = (role) =>
+    call(role, "post", path, { move, approve: true, reason: "Verified course mapping" });
+  const reviewer = await User.create({
+    role: "admin",
+    name: "Placement reviewer",
+    email: "reviewer@college.test",
+    passwordHash: "unused",
+    mustChangePassword: false,
+  });
+  tokens.reviewer = (await issue({ cookie: () => {} }, reviewer, config)).accessToken;
+  await approve("hod").expect(403);
+  await approve("reviewer").expect(403);
+  await Duty.create({
+    holder: reviewer._id,
+    duty: "registrar",
+    issuer: users.super_admin,
+    reason: "Placement",
+    start: new Date(Date.now() - 1000),
+    expiry: new Date(Date.now() + 60000),
+  });
+  expect((await get("reviewer", path + "?q=PLB")).total).toBe(1);
+  await Intake.updateOne({ _id: intake._id }, { $set: { capacity: 2 } });
+  await approve("reviewer").expect(409);
+  await Intake.updateOne({ _id: intake._id }, { $set: { capacity: 1 } });
+  await approve("reviewer").expect(200);
+  await approve("reviewer").expect(409);
+  const current = await Enrollment.findById(row.id).select("+sectionHistory");
+  expect(current.erpNumber).toBe(row.erpNumber);
+  expect(String(current.program)).toBe(dest.id);
+  expect(String(current.sectionHistory[0].program)).toBe(src.id);
+  expect(String((await User.findById(student.id)).department)).toBe(dep.id);
 });

@@ -28,6 +28,7 @@ export default function Support() {
     ...(allow("report") ? { attendance: "Attendance" } : {}),
     ...(allow("submit") || allow("resolve") ? { cases: "Grievances" } : {}),
     feedback: "Faculty feedback",
+    ...(reviewer ? { placements: "Programme transfers" } : {}),
     ...(allow("plan") || reviewer
       ? { releases: reviewer ? "Registrar review" : "Release history" }
       : {}),
@@ -48,6 +49,8 @@ export default function Support() {
         <Overview select={select} />
       ) : tab === "plan" ? (
         <Planner />
+      ) : tab === "placements" ? (
+        <Placements />
       ) : tab === "releases" ? (
         <Releases reviewer={reviewer} />
       ) : (
@@ -180,6 +183,7 @@ function Weekdays({ label, value, onChange }) {
 }
 function Planner() {
   const { announce } = useAuth();
+  const [effective, setEffective] = useState("");
   const [options, setOptions] = useState(initialPlan);
   const [version, remember] = useState(null);
   function loadTemplate() {
@@ -216,7 +220,7 @@ function Planner() {
   const [page, go] = useState(0);
   function preview(e) {
     e.preventDefault();
-    const payload = options;
+    const payload = effective ? { ...options, effective } : options;
     show(null);
     go(0);
     run(async () => {
@@ -225,10 +229,13 @@ function Planner() {
     }, "Preview ready");
   }
   function publish() {
-    run(async () => {
-      await api.post("/support/plan", { ...draft.payload, confirm: draft.digest });
-      show(null);
-    }, "Timetable updated");
+    run(
+      async () => {
+        await api.post("/support/plan", { ...draft.payload, confirm: draft.digest });
+        show(null);
+      },
+      draft.payload.effective > today() ? "Publication scheduled" : "Timetable updated",
+    );
   }
   return (
     <Card>
@@ -352,6 +359,24 @@ function Planner() {
               Add period
             </button>
           </section>
+          <label>
+            Publish on (IST, blank for now)
+            <input
+              type="date"
+              min={today()}
+              value={effective}
+              onChange={(e) => {
+                setEffective(e.target.value);
+                show(null);
+              }}
+            />
+          </label>
+          {effective > today() && (
+            <p>
+              Rechecked on the first portal visit on or after this date. A changed preview will
+              block publication.
+            </p>
+          )}
           {!options.days.length && <p role="alert">Choose at least one teaching day.</p>}
           <Button disabled={!options.days.length} busy={busy}>
             Preview
@@ -387,7 +412,7 @@ function Planner() {
           )}
           {draft.items.length > 0 && !draft.unplaced.length && (
             <Button disabled={busy} onClick={publish}>
-              Publish all {draft.items.length} periods
+              {effective > today() ? "Schedule" : "Publish"} all {draft.items.length} periods
             </Button>
           )}
           {!draft.items.length && !draft.unplaced.length && <p>No periods to add.</p>}
@@ -627,7 +652,11 @@ function Releases({ reviewer }) {
   const [confirmed, confirm] = useState("");
   function send(event, row) {
     event.preventDefault();
-    const action = reviewer ? event.nativeEvent.submitter.value : "request";
+    const action = reviewer
+      ? event.nativeEvent.submitter.value
+      : row.status === "Scheduled"
+        ? "cancel"
+        : "request";
     const reason = new FormData(event.currentTarget).get("reason");
     run(
       async () => {
@@ -648,7 +677,20 @@ function Releases({ reviewer }) {
         list={list}
         disabled={busy}
         sorts={{ createdAt: "Published" }}
-        filters={reviewer ? [] : ["Active", "Pending", "Rejected", "Reversed", "Recorded"]}
+        filters={
+          reviewer
+            ? []
+            : [
+                "Active",
+                "Pending",
+                "Rejected",
+                "Reversed",
+                "Recorded",
+                "Scheduled",
+                "Blocked",
+                "Cancelled",
+              ]
+        }
         placeholder="Course or section"
       />
       {alert}
@@ -667,15 +709,17 @@ function Releases({ reviewer }) {
                 {r.author?.name} ·{" "}
                 {new Date(r.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST
               </p>
-              {r.original && <p>Reverses {r.original.slice(-6)}</p>}
+              {r.original && <p>Linked release {r.original.slice(-6)}</p>}
               <Badge>{r.status}</Badge>
+              {r.effective && <p>Effective {r.effective}</p>}
             </>
           ),
           Periods: (r) => (
             <details>
               <summary>{r.entries.length} periods</summary>
-              {r.entries.map((e) => (
-                <p key={e.slot}>
+              {r.entries.map((e, i) => (
+                <p key={i}>
+                  {r.kind === "Edited" ? (i ? "After · " : "Before · ") : ""}
                   {e.label} · {days[e.day - 1]} {e.start}–{e.end} · {e.room}
                 </p>
               ))}
@@ -693,7 +737,7 @@ function Releases({ reviewer }) {
                   {r.reviewer?.name} · {r.decision}
                 </p>
               )}
-              {(reviewer ? r.status === "Pending" : r.status === "Active") && (
+              {(reviewer ? r.status === "Pending" : ["Active", "Scheduled"].includes(r.status)) && (
                 <form className="grid gap-2" onSubmit={(e) => send(e, r)}>
                   <label>
                     Reason
@@ -725,12 +769,87 @@ function Releases({ reviewer }) {
                     </>
                   ) : (
                     <Button type="submit" value="request" disabled={busy}>
-                      Request reversal
+                      {r.status === "Scheduled" ? "Cancel publication" : "Request reversal"}
                     </Button>
                   )}
                 </form>
               )}
             </>
+          ),
+        }}
+      />
+    </Card>
+  );
+}
+
+function Placements() {
+  const list = useList("/university/placements", { sort: "effective", size: 10 });
+  const { busy, alert, run } = useAction();
+  function send(e, r) {
+    e.preventDefault();
+    const reason = new FormData(e.currentTarget).get("reason");
+    const approve = e.nativeEvent.submitter.value === "approve";
+    run(async () => {
+      await api.post("/university/placements", { move: r._id, reason, approve });
+      list.reload();
+    }, "Decision recorded");
+  }
+  return (
+    <Card>
+      <h2>First-semester programme transfers</h2>
+      <p>
+        Only today’s requests can be approved. Check fee arrangements before approving. Existing
+        invoices remain unchanged. Reject expired requests so the HOD can resubmit.
+      </p>
+      <Tools
+        list={list}
+        sorts={{ effective: "Effective date" }}
+        placeholder="Destination code"
+        disabled={busy}
+      />
+      {alert}
+      <Records
+        list={list}
+        disabled={busy}
+        caption="Registrar placement decisions"
+        columns={{
+          Student: (r) => (
+            <>
+              {r.student?.name}
+              <p>
+                {r.program?.code} · {r.from} → {r.programCode} · {r.section}
+              </p>
+              {r.effective}
+            </>
+          ),
+          Request: (r) => (
+            <>
+              {r.author?.name} · {r.reason}
+              <p>
+                {r.invoiceCount} invoices ·{" "}
+                {JSON.parse(r.mapping)
+                  .map((m) => m.code)
+                  .join(", ")}
+              </p>
+            </>
+          ),
+          Decision: (r) => (
+            <form className="grid gap-2" onSubmit={(e) => send(e, r)}>
+              <label>
+                Decision reason
+                <input required name="reason" minLength={8} maxLength={300} />
+              </label>
+              <button disabled={busy} value="reject">
+                Reject
+              </button>
+              <button
+                className="student-link"
+                value="approve"
+                disabled={busy || r.effective !== today()}
+              >
+                Approve placement
+              </button>
+            </form>
           ),
         }}
       />

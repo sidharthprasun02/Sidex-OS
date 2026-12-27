@@ -1,3 +1,4 @@
+import { Release } from "../models/Support.js";
 import { SectionMove } from "../models/SectionMove.js";
 import { Course } from "../models/Academic.js";
 import { enabled } from "../config/tenant.js";
@@ -49,11 +50,46 @@ export async function inboxItems(user, remindersOnly = false) {
                 })),
               }
             : { _id: null };
+      const subjects = await courseIds(user);
+      const changes = await Release.find({
+        "entries.course": { $in: subjects },
+        kind: { $ne: "Scheduled" },
+        createdAt: { $gte: new Date(Date.now() - 30 * 86400000) },
+      })
+        .select("kind entries createdAt")
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .lean();
+      const own = new Set(subjects.map(String));
+      for (const change of changes) {
+        const matched = change.entries.filter((e) => own.has(String(e.course)));
+        add(
+          change,
+          "Timetable",
+          "/timetable",
+          "Timetable · " + change.kind,
+          new Date(+change.createdAt + 19800000).toISOString().slice(0, 10),
+          matched
+            .slice(0, 3)
+            .map(
+              (e) =>
+                e.label +
+                " · " +
+                ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][e.day] +
+                " " +
+                e.start +
+                " · " +
+                e.room,
+            )
+            .join(" / ") + (matched.length > 3 ? " …" : ""),
+          true,
+        );
+      }
       const moves = await SectionMove.find({
         ...where,
         updatedAt: { $gte: new Date(Date.now() - 30 * 86400000) },
       })
-        .select("section from status effective updatedAt")
+        .select("section from status effective updatedAt programCode")
         .sort({ updatedAt: -1 })
         .limit(100)
         .lean();
@@ -64,7 +100,13 @@ export async function inboxItems(user, remindersOnly = false) {
           personal ? "/profile" : head ? "/enrollments" : "/attendance",
           "Section transfer · " + m.status,
           new Date(+m.updatedAt + 19800000).toISOString().slice(0, 10),
-          m.from + " → " + m.section + " · Effective date " + m.effective + " IST",
+          m.from +
+            " → " +
+            (m.programCode ? m.programCode + " · " : "") +
+            m.section +
+            " · Effective date " +
+            m.effective +
+            " IST",
           true,
         );
     }

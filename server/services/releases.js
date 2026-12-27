@@ -28,6 +28,22 @@ export async function history(actor, { page, size, q, filter, order }) {
 }
 export function revise(actor, { release, action, reason }) {
   return mutate(async () => {
+    if (action === "cancel") {
+      if (actor.role === "admin") fail(403, "Planner required.");
+      const row = await Release.findOneAndUpdate(
+        { _id: release, ...(await access(actor)), status: "Scheduled" },
+        {
+          $set: {
+            status: "Cancelled",
+            decision: reason,
+            reviewer: actor._id,
+            reviewedAt: new Date(),
+          },
+        },
+      );
+      if (!row) fail(409, "Schedule unavailable.");
+      return { id: row.id };
+    }
     const review = action !== "request";
     if (!review && actor.role === "admin") fail(403, "Only planners can request a reversal.");
     const where = await access(actor, review);

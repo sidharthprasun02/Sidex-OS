@@ -63,7 +63,10 @@ export async function checkSeats({ program, batch, semester, section }, count = 
     fail(409, "Section capacity includes reserved transfers.");
 }
 export async function unused(key, id) {
-  if (key === "enrollments" && (await SectionMove.exists({ enrollment: id, status: "Scheduled" })))
+  if (
+    key === "enrollments" &&
+    (await SectionMove.exists({ enrollment: id, status: { $in: ["Scheduled", "Review"] } }))
+  )
     fail(409, "Cancel the scheduled move first.");
   if (
     key === "enrollments" &&
@@ -144,7 +147,13 @@ export async function prepare(key, input, actor, current) {
           (k) => String(current[k]) !== String(data[k]),
         ))
     ) {
-      if (current && (await SectionMove.exists({ enrollment: current._id, status: "Scheduled" })))
+      if (
+        current &&
+        (await SectionMove.exists({
+          enrollment: current._id,
+          status: { $in: ["Scheduled", "Review"] },
+        }))
+      )
         fail(409, "Cancel the scheduled move first.");
       await checkSeats(data);
     }

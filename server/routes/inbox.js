@@ -18,6 +18,7 @@ const query = z.strictObject({
       "Read",
       "Important",
       "Transfer",
+      "Timetable",
       "Notice",
       "Fees",
       "Assignment",

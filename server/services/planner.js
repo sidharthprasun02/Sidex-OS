@@ -1,3 +1,5 @@
+import { User } from "../models/User.js";
+import { Audit } from "../models/Operations.js";
 import { Release } from "../models/Support.js";
 import { Limit } from "../models/TeachingLimit.js";
 import { Enrollment } from "../models/Academic.js";
@@ -123,8 +125,10 @@ export function validatePlan({ days, windows = defaults, rooms }) {
 }
 export async function plan(
   actor,
-  { rooms, periods, confirm, days, windows = defaults, dailyLimit = 12 },
+  { rooms, periods, confirm, days, windows = defaults, dailyLimit = 12, effective },
+  queued = null,
 ) {
+  if (!queued && effective && effective < today()) fail(400, "Choose today or a later date.");
   days = validatePlan({ days, rooms, windows });
   async function run() {
     const courses = await Course.find(await scope(actor, "courses"))
@@ -183,13 +187,46 @@ export async function plan(
       sizes,
     });
     const digest = createHash("sha256")
-      .update(JSON.stringify([actor.id, rooms, periods, days, windows, dailyLimit, result]))
+      .update(
+        JSON.stringify([
+          String(actor._id),
+          rooms,
+          periods,
+          days,
+          windows,
+          dailyLimit,
+          effective,
+          result,
+        ]),
+      )
       .digest("hex");
     if (!confirm) return { ...result, digest };
     if (confirm !== digest || !result.items.length || result.unplaced.length)
       fail(409, "Plan incomplete or changed. Generate a new preview.");
+    if (!queued && effective > today()) {
+      const record = await Release.create({
+        author: actor._id,
+        department: actor.role === "hod" ? actor.department : null,
+        kind: "Scheduled",
+        status: "Scheduled",
+        effective,
+        digest,
+        settings: { rooms, periods, days, windows, dailyLimit },
+        entries: result.items.map(({ course, day, start, end, room, label }) => ({
+          slot: new Slot()._id,
+          course,
+          day,
+          start,
+          end,
+          room,
+          label,
+        })),
+      });
+      return { id: record.id, scheduled: true };
+    }
     const saved = await Slot.insertMany(
-      result.items.map(({ course, day, start, end, room }) => ({
+      result.items.map(({ course, day, start, end, room }, i) => ({
+        ...(queued ? { _id: queued.entries[i].slot } : {}),
         course,
         day,
         start,
@@ -202,6 +239,8 @@ export async function plan(
       author: actor._id,
       department: actor.role === "hod" ? actor.department : null,
       kind: "Published",
+      effective: effective || today(),
+      original: queued?._id,
       status: "Active",
       entries: saved.map((s, i) => ({
         slot: s._id,
@@ -215,5 +254,42 @@ export async function plan(
     });
     return { id: saved[0].id, release: release.id, saved: saved.length };
   }
-  return confirm ? mutate(run) : run();
+  return confirm && !queued ? mutate(run) : run();
+}
+
+export async function publishDue(day = today()) {
+  const due = { status: "Scheduled", effective: { $lte: day } };
+  const jobs = await Release.find(due)
+    .sort({ effective: 1, _id: 1 })
+    .limit(10)
+    .select("_id")
+    .lean();
+  for (const job of jobs)
+    await mutate(async () => {
+      const row = await Release.findOne({ ...due, _id: job._id }).select("+settings +digest");
+      if (!row) return;
+      const actor = await User.findOne({
+        _id: row.author,
+        active: true,
+        ...(row.department ? { role: "hod", department: row.department } : { role: "super_admin" }),
+      });
+      try {
+        if (!actor) fail(409, "Publication authority changed.");
+        await plan(actor, { ...row.settings, effective: row.effective, confirm: row.digest }, row);
+        row.status = "Recorded";
+      } catch (e) {
+        if (![400, 409, 422].includes(e.httpStatus)) throw e;
+        row.status = "Blocked";
+        row.decision = e.message;
+      }
+      await row.save();
+      await Audit.create({
+        actor: row.author,
+        name: actor?.name || "Former planner",
+        resource: "timetable",
+        action: "scheduled" + row.status,
+        target: row.id,
+        count: row.entries.length,
+      });
+    });
 }

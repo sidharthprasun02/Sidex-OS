@@ -18,7 +18,18 @@ support.get("/releases", async (req, res) => {
   const p = z
     .strictObject({
       q: z.string().trim().max(80).default(""),
-      filter: z.enum(["Active", "Pending", "Rejected", "Reversed", "Recorded"]).optional(),
+      filter: z
+        .enum([
+          "Active",
+          "Pending",
+          "Rejected",
+          "Reversed",
+          "Recorded",
+          "Scheduled",
+          "Blocked",
+          "Cancelled",
+        ])
+        .optional(),
       page: z.coerce.number().int().min(1).max(100000).default(1),
       size: z.coerce.number().int().min(1).max(50).default(10),
       sort: z.literal("createdAt").optional(),
@@ -32,7 +43,7 @@ support.post(
   "/releases",
   body({
     release: id,
-    action: z.enum(["request", "approve", "reject"]),
+    action: z.enum(["request", "approve", "reject", "cancel"]),
     reason: z.string().trim().min(8).max(300),
   }),
   async (req, res) => {
@@ -207,6 +218,7 @@ support.post(
   permit("plan"),
   body({
     ...settings,
+    effective: z.iso.date().optional(),
     confirm: z
       .string()
       .regex(/^[a-f0-9]{64}$/)

@@ -15,9 +15,12 @@ const schema = new mongoose.Schema(
     effective: { type: String, required: true },
     reason: { type: String, required: true, maxlength: 300 },
     mapping: String,
+    programCode: String,
+    digest: String,
+    invoiceCount: Number,
     status: {
       type: String,
-      enum: ["Scheduled", "Applied", "Blocked", "Cancelled"],
+      enum: ["Scheduled", "Applied", "Blocked", "Cancelled", "Review", "Rejected"],
       default: "Scheduled",
     },
     decision: String,
