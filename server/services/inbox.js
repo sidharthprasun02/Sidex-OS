@@ -53,7 +53,7 @@ export async function inboxItems(user, remindersOnly = false) {
       const subjects = await courseIds(user);
       const changes = await Release.find({
         "entries.course": { $in: subjects },
-        kind: { $ne: "Scheduled" },
+        kind: { $nin: ["Scheduled", "Draft"] },
         createdAt: { $gte: new Date(Date.now() - 30 * 86400000) },
       })
         .select("kind entries createdAt")

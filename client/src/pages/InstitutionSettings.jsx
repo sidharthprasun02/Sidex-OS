@@ -148,6 +148,8 @@ function Policy({ data, submit, busy }) {
             external: 100 - rules.internal,
             examTypes: split("types"),
             holidays: split("dates"),
+            teachingDates: split("teachingDates"),
+            requirePlanReview: form.has("reviewPlans"),
           },
         });
       }}
@@ -208,6 +210,14 @@ function Policy({ data, submit, busy }) {
         <label className="field">
           Exam types, comma separated
           <textarea name="types" required defaultValue={rules.examTypes.join(", ")} />
+        </label>
+        <label className="field">
+          Extra teaching dates, one YYYY-MM-DD per line
+          <textarea name="teachingDates" defaultValue={(rules.teachingDates || []).join("\n")} />
+        </label>
+        <label>
+          <input name="reviewPlans" type="checkbox" defaultChecked={rules.requirePlanReview} />{" "}
+          Require registrar approval for new generated timetables
         </label>
         <label className="field">
           Holidays, one YYYY-MM-DD per line

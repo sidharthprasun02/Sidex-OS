@@ -4,7 +4,8 @@ import { Release } from "../models/Support.js";
 import { Limit } from "../models/TeachingLimit.js";
 import { Enrollment } from "../models/Academic.js";
 import { SectionMove } from "../models/SectionMove.js";
-import { active } from "../config/rules.js";
+import { context } from "../config/grading.js";
+import { active, latest } from "../config/rules.js";
 import { createHash } from "node:crypto";
 import { Course } from "../models/Academic.js";
 import { Slot } from "../models/Teaching.js";
@@ -125,7 +126,7 @@ export function validatePlan({ days, windows = defaults, rooms }) {
 }
 export async function plan(
   actor,
-  { rooms, periods, confirm, days, windows = defaults, dailyLimit = 12, effective },
+  { rooms, periods, confirm, days, windows = defaults, dailyLimit = 12, effective, draft = false },
   queued = null,
 ) {
   if (!queued && effective && effective < today()) fail(400, "Choose today or a later date.");
@@ -200,15 +201,17 @@ export async function plan(
         ]),
       )
       .digest("hex");
-    if (!confirm) return { ...result, digest };
+    if (!confirm) return { ...result, digest, reviewRequired: !!active().requirePlanReview };
+    if (!queued && !draft && (await latest()).requirePlanReview)
+      fail(409, "Save a draft and request registrar approval.");
     if (confirm !== digest || !result.items.length || result.unplaced.length)
       fail(409, "Plan incomplete or changed. Generate a new preview.");
-    if (!queued && effective > today()) {
+    if (!queued && (draft || effective > today())) {
       const record = await Release.create({
         author: actor._id,
         department: actor.role === "hod" ? actor.department : null,
-        kind: "Scheduled",
-        status: "Scheduled",
+        kind: draft ? "Draft" : "Scheduled",
+        status: draft ? "Draft" : "Scheduled",
         effective,
         digest,
         settings: { rooms, periods, days, windows, dailyLimit },
@@ -222,7 +225,7 @@ export async function plan(
           label,
         })),
       });
-      return { id: record.id, scheduled: true };
+      return { id: record.id, scheduled: !draft, draft };
     }
     const saved = await Slot.insertMany(
       result.items.map(({ course, day, start, end, room }, i) => ({
@@ -275,7 +278,9 @@ export async function publishDue(day = today()) {
       });
       try {
         if (!actor) fail(409, "Publication authority changed.");
-        await plan(actor, { ...row.settings, effective: row.effective, confirm: row.digest }, row);
+        await context.run(await latest(), () =>
+          plan(actor, { ...row.settings, effective: row.effective, confirm: row.digest }, row),
+        );
         row.status = "Recorded";
       } catch (e) {
         if (![400, 409, 422].includes(e.httpStatus)) throw e;

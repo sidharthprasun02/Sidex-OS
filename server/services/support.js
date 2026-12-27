@@ -1,6 +1,6 @@
 import { Course, Enrollment } from "../models/Academic.js";
 import { Attendance } from "../models/Teaching.js";
-import { Feedback } from "../models/Support.js";
+import { FollowUp, Feedback } from "../models/Support.js";
 import { scope } from "./registrar.js";
 import { group } from "./planner.js";
 import { attendanceSummary, policy } from "../config/grading.js";
@@ -26,6 +26,12 @@ export async function attendanceReport(actor) {
     .populate("student", "name")
     .lean();
   const roster = new Map(students.filter((s) => s.student).map((s) => [String(s.student._id), s]));
+  const followups = await FollowUp.aggregate([
+    { $match: { course: { $in: courses.map((c) => c._id) } } },
+    { $sort: { course: 1, student: 1, revision: -1 } },
+    { $group: { _id: { course: "$course", student: "$student" }, latest: { $first: "$$ROOT" } } },
+  ]);
+  const track = new Map(followups.map(({ latest: f }) => [f.course + "-" + f.student, f]));
   const items = [],
     byStudent = new Set();
   let present = 0,
@@ -40,10 +46,18 @@ export async function attendanceReport(actor) {
     held += t.held;
     records++;
     const summary = attendanceSummary({ Present: t.present, Absent: t.held - t.present });
+    const follow = track.get(c._id + "-" + s.student._id);
     if (!summary.low) continue;
     byStudent.add(String(s.student._id));
     items.push({
       _id: c._id + "-" + s.student._id,
+      course: c._id,
+      student: s.student._id,
+      stage: follow?.stage || "Unassigned",
+      revision: follow?.revision || 0,
+      action: follow?.action,
+      due: follow?.due,
+      baseline: follow?.baseline ?? summary.percent,
       name: s.student.name,
       roll: s.rollNumber,
       code: c.code,

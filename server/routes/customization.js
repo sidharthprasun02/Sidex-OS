@@ -47,9 +47,15 @@ const rules = z
     semesters: int(1, 16),
     duration: int(5, 240),
     workingDays: z.array(int(1, 7)).min(1).max(7).refine(unique),
+    teachingDates: z.array(z.iso.date()).max(250).refine(unique).default([]),
+    requirePlanReview: z.boolean().default(false),
     holidays: z.array(z.iso.date()).max(250).refine(unique),
     examTypes: z.array(text(48).min(1)).min(1).max(20).refine(unique),
   })
+  .refine(
+    (r) => !r.teachingDates.some((d) => r.holidays.includes(d)),
+    "A holiday cannot also be a teaching exception.",
+  )
   .refine((r) => r.internal + r.external === 100, "Internal and external marks must total 100.")
   .refine(
     ({ bands: b }) =>
@@ -162,7 +168,23 @@ export function customize(router, config) {
     },
   );
   router.get("/academic-options", async (req, res) => {
-    const { examTypes, workingDays, holidays, duration, semesters } = await latest();
-    ok(res, { examTypes, workingDays, holidays, duration, semesters });
+    const {
+      examTypes,
+      workingDays,
+      holidays,
+      teachingDates,
+      requirePlanReview,
+      duration,
+      semesters,
+    } = await latest();
+    ok(res, {
+      examTypes,
+      workingDays,
+      holidays,
+      teachingDates,
+      requirePlanReview,
+      duration,
+      semesters,
+    });
   });
 }

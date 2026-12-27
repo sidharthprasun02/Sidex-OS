@@ -1,7 +1,8 @@
 import { history, revise } from "../services/releases.js";
 import { Router } from "express";
 import { z } from "zod";
-import { PlannerTemplate, Feedback, Grievance } from "../models/Support.js";
+import { today } from "../services/operations.js";
+import { FollowUp, PlannerTemplate, Feedback, Grievance } from "../models/Support.js";
 import { checkPermission } from "../middleware/auth.js";
 import { id } from "../config/academicValidation.js";
 import { fail, ok, validate } from "../utils/http.js";
@@ -20,6 +21,7 @@ support.get("/releases", async (req, res) => {
       q: z.string().trim().max(80).default(""),
       filter: z
         .enum([
+          "Draft",
           "Active",
           "Pending",
           "Rejected",
@@ -43,11 +45,48 @@ support.post(
   "/releases",
   body({
     release: id,
-    action: z.enum(["request", "approve", "reject", "cancel"]),
+    action: z.enum(["request", "approve", "reject", "cancel", "submit"]),
     reason: z.string().trim().min(8).max(300),
   }),
   async (req, res) => {
     ok(res, await revise(req.user, req.body));
+  },
+);
+support.post(
+  "/follow-up",
+  permit("report"),
+  body({
+    course: id,
+    student: id,
+    revision: z.number().int().nonnegative(),
+    stage: z.enum(["Contacted", "Monitoring", "Closed"]),
+    action: z.enum(["Reminder", "Meeting", "Recovery plan", "Review"]),
+    due: z.iso.date().optional(),
+  }),
+  async (req, res) => {
+    const data = req.body;
+    if (data.stage !== "Closed" && (!data.due || data.due < today()))
+      fail(400, "Choose a follow-up date today or later.");
+    ok(
+      res,
+      await mutate(async () => {
+        const report = await attendanceReport(req.user);
+        const row = report.items.find((r) => r._id === data.course + "-" + data.student);
+        if (!row) fail(404, "Student unavailable or attendance has recovered.");
+        if (data.revision !== row.revision) fail(409, "Follow-up changed. Refresh before saving.");
+        if (data.stage === "Closed" && (!row.revision || row.stage === "Closed"))
+          fail(409, "Start a follow-up before closing it.");
+        const saved = await FollowUp.create({
+          ...data,
+          due: data.stage === "Closed" ? undefined : data.due,
+          baseline: row.stage === "Closed" ? row.percent : row.baseline,
+          percent: row.percent,
+          editor: req.user._id,
+          revision: row.revision + 1,
+        });
+        return { id: saved.id };
+      }),
+    );
   },
 );
 support.get("/summary", permit("summary"), async (req, res) => {
@@ -90,6 +129,11 @@ const filters = z.strictObject({
       "Pending",
       "Waiting",
       "Available",
+      "Unassigned",
+      "Contacted",
+      "Monitoring",
+      "Closed",
+      "Overdue",
       "Below 50%",
       "50% and above",
     ])
@@ -134,6 +178,7 @@ support.get(
       (r) =>
         (!p.filter ||
           p.filter === r.stage ||
+          (p.filter === "Overdue" && r.due < today() && r.stage !== "Closed") ||
           (p.filter === "Below 50%" && r.percent < 50) ||
           (p.filter === "50% and above" && r.percent >= 50)) &&
         [r.name, r.subject, r.code, r.section, r.roll, r.category]
@@ -218,6 +263,7 @@ support.post(
   permit("plan"),
   body({
     ...settings,
+    draft: z.boolean().optional(),
     effective: z.iso.date().optional(),
     confirm: z
       .string()

@@ -228,13 +228,21 @@ function Planner() {
       show({ ...r.data.data, payload });
     }, "Preview ready");
   }
-  function publish() {
+  function publish(saveDraft = false) {
     run(
       async () => {
-        await api.post("/support/plan", { ...draft.payload, confirm: draft.digest });
+        await api.post("/support/plan", {
+          ...draft.payload,
+          draft: saveDraft,
+          confirm: draft.digest,
+        });
         show(null);
       },
-      draft.payload.effective > today() ? "Publication scheduled" : "Timetable updated",
+      saveDraft
+        ? "Draft saved in Release history"
+        : draft.payload.effective > today()
+          ? "Publication scheduled"
+          : "Timetable updated",
     );
   }
   return (
@@ -411,9 +419,18 @@ function Planner() {
             </div>
           )}
           {draft.items.length > 0 && !draft.unplaced.length && (
-            <Button disabled={busy} onClick={publish}>
-              {effective > today() ? "Schedule" : "Publish"} all {draft.items.length} periods
-            </Button>
+            <div className="flex flex-wrap gap-3">
+              <Button disabled={busy} onClick={() => publish(true)}>
+                Save draft
+              </Button>
+              {draft.reviewRequired ? (
+                <p>Submit your saved draft in Release history for registrar approval.</p>
+              ) : (
+                <Button disabled={busy} onClick={() => publish()}>
+                  {effective > today() ? "Schedule" : "Publish"} all {draft.items.length} periods
+                </Button>
+              )}
+            </div>
           )}
           {!draft.items.length && !draft.unplaced.length && <p>No periods to add.</p>}
         </>
@@ -503,6 +520,62 @@ function Collection({ view, title, student }) {
           </>
         ),
         "Classes needed": (r) => r.needed ?? "Unreachable",
+        "Follow-up": (r) => (
+          <details>
+            <summary>
+              {r.stage}{" "}
+              {r.due && (
+                <span>
+                  {r.due < today() ? "Overdue · " : ""}
+                  {r.due}
+                </span>
+              )}
+            </summary>
+            <p>
+              {r.action} · Baseline {r.baseline}% · Change{" "}
+              {Number((r.percent - r.baseline).toFixed(1))} pp
+            </p>
+            <form
+              className="grid gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const fields = Object.fromEntries(new FormData(e.currentTarget));
+                if (!fields.due) delete fields.due;
+                run(async () => {
+                  await api.post("/support/follow-up", {
+                    ...fields,
+                    student: r.student,
+                    course: r.course,
+                    revision: r.revision,
+                  });
+                  list.reload();
+                }, "Follow-up recorded");
+              }}
+            >
+              <label>
+                Action
+                <select name="action">
+                  {["Reminder", "Meeting", "Recovery plan", "Review"].map((a) => (
+                    <option key={a}>{a}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Status
+                <select name="stage">
+                  <option>Contacted</option>
+                  <option>Monitoring</option>
+                  {!!r.revision && r.stage !== "Closed" && <option>Closed</option>}
+                </select>
+              </label>
+              <label>
+                Next review (unless closed)
+                <input type="date" name="due" min={today()} />
+              </label>
+              <Button busy={busy}>Record follow-up</Button>
+            </form>
+          </details>
+        ),
       }
     : cases
       ? {
@@ -624,7 +697,15 @@ function Collection({ view, title, student }) {
         disabled={busy}
         filters={
           attendance
-            ? ["Below 50%", "50% and above"]
+            ? [
+                "Below 50%",
+                "50% and above",
+                "Unassigned",
+                "Contacted",
+                "Monitoring",
+                "Overdue",
+                "Closed",
+              ]
             : cases
               ? ["Open", "Reviewing", "Resolved"]
               : student
@@ -654,9 +735,11 @@ function Releases({ reviewer }) {
     event.preventDefault();
     const action = reviewer
       ? event.nativeEvent.submitter.value
-      : row.status === "Scheduled"
-        ? "cancel"
-        : "request";
+      : row.status === "Draft"
+        ? event.nativeEvent.submitter.value
+        : row.status === "Scheduled"
+          ? "cancel"
+          : "request";
     const reason = new FormData(event.currentTarget).get("reason");
     run(
       async () => {
@@ -668,7 +751,7 @@ function Releases({ reviewer }) {
   }
   return (
     <Card>
-      <h2>{reviewer ? "Pending timetable reversals" : "Timetable releases"}</h2>
+      <h2>{reviewer ? "Pending timetable decisions" : "Timetable releases"}</h2>
       <p>
         Each release lists the weekly periods added together. Reversal removes only those periods
         after independent registrar approval. Changed periods and lecture records block removal.
@@ -681,6 +764,7 @@ function Releases({ reviewer }) {
           reviewer
             ? []
             : [
+                "Draft",
                 "Active",
                 "Pending",
                 "Rejected",
@@ -737,7 +821,9 @@ function Releases({ reviewer }) {
                   {r.reviewer?.name} · {r.decision}
                 </p>
               )}
-              {(reviewer ? r.status === "Pending" : ["Active", "Scheduled"].includes(r.status)) && (
+              {(reviewer
+                ? r.status === "Pending"
+                : ["Draft", "Active", "Scheduled"].includes(r.status)) && (
                 <form className="grid gap-2" onSubmit={(e) => send(e, r)}>
                   <label>
                     Reason
@@ -755,7 +841,9 @@ function Releases({ reviewer }) {
                           checked={confirmed === r._id}
                           onChange={(e) => confirm(e.target.checked ? r._id : "")}
                         />{" "}
-                        Confirm removal of listed periods
+                        {r.kind === "Draft"
+                          ? "Confirm publication of listed periods"
+                          : "Confirm removal of listed periods"}
                       </label>
                       <button
                         name="approve"
@@ -764,7 +852,16 @@ function Releases({ reviewer }) {
                         value="approve"
                         disabled={busy || confirmed !== r._id}
                       >
-                        Approve reversal
+                        {r.kind === "Draft" ? "Approve publication" : "Approve reversal"}
+                      </button>
+                    </>
+                  ) : r.status === "Draft" ? (
+                    <>
+                      <button type="submit" value="submit" disabled={busy}>
+                        Submit for approval
+                      </button>
+                      <button type="submit" value="cancel" disabled={busy}>
+                        Discard draft
                       </button>
                     </>
                   ) : (
@@ -796,7 +893,7 @@ function Placements() {
   }
   return (
     <Card>
-      <h2>First-semester programme transfers</h2>
+      <h2>Programme transfers</h2>
       <p>
         Only today’s requests can be approved. Check fee arrangements before approving. Existing
         invoices remain unchanged. Reject expired requests so the HOD can resubmit.

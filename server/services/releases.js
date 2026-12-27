@@ -1,3 +1,6 @@
+import { User } from "../models/User.js";
+import { plan } from "./planner.js";
+import { today } from "./operations.js";
 import { Release } from "../models/Support.js";
 import { Duty, activeDuty } from "../models/Duty.js";
 import { Slot } from "../models/Teaching.js";
@@ -28,10 +31,19 @@ export async function history(actor, { page, size, q, filter, order }) {
 }
 export function revise(actor, { release, action, reason }) {
   return mutate(async () => {
+    if (action === "submit") {
+      if (actor.role === "admin") fail(403, "Planner required.");
+      const row = await Release.findOneAndUpdate(
+        { _id: release, ...(await access(actor)), author: actor._id, status: "Draft" },
+        { $set: { status: "Pending", reason, requester: actor._id, requestedAt: new Date() } },
+      );
+      if (!row) fail(409, "Only the author can submit an open draft.");
+      return { id: row.id };
+    }
     if (action === "cancel") {
       if (actor.role === "admin") fail(403, "Planner required.");
       const row = await Release.findOneAndUpdate(
-        { _id: release, ...(await access(actor)), status: "Scheduled" },
+        { _id: release, ...(await access(actor)), status: { $in: ["Scheduled", "Draft"] } },
         {
           $set: {
             status: "Cancelled",
@@ -47,7 +59,11 @@ export function revise(actor, { release, action, reason }) {
     const review = action !== "request";
     if (!review && actor.role === "admin") fail(403, "Only planners can request a reversal.");
     const where = await access(actor, review);
-    const row = await Release.findOne({ _id: release, ...where, kind: "Published" });
+    const row = await Release.findOne({
+      _id: release,
+      ...where,
+      kind: review ? { $in: ["Published", "Draft"] } : "Published",
+    }).select("+settings +digest");
     if (!row) fail(404, "Release unavailable.");
     if (!review) {
       if (row.status !== "Active") fail(409, "Release already reviewed or pending.");
@@ -61,7 +77,25 @@ export function revise(actor, { release, action, reason }) {
         reviewedAt: new Date(),
         status: action === "approve" ? "Reversed" : "Rejected",
       });
-      if (action === "approve") {
+      if (row.kind === "Draft" && action === "approve") {
+        const author = await User.findOne({
+          _id: row.author,
+          active: true,
+          ...(row.department
+            ? { role: "hod", department: row.department }
+            : { role: "super_admin" }),
+        });
+        if (!author) fail(409, "Planner authority changed.");
+        const input = { ...row.settings, effective: row.effective };
+        if (row.effective > today()) {
+          const preview = await plan(author, input);
+          if (preview.digest !== row.digest) fail(409, "Draft changed. Reject and regenerate.");
+          row.status = "Scheduled";
+        } else {
+          await plan(author, { ...input, confirm: row.digest }, row);
+          row.status = "Recorded";
+        }
+      } else if (action === "approve") {
         const ids = row.entries.map((e) => e.slot);
         const slots = await Slot.find({ _id: { $in: ids } }).lean();
         const map = new Map(slots.map((s) => [String(s._id), s]));

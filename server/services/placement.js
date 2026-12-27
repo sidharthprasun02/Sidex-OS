@@ -51,22 +51,55 @@ async function inspect(actor, { enrollment, section, programCode, reason, effect
     invoices: await Invoice.countDocuments({ student }),
   };
   const blockers = [];
+
+  const promotion = row.transitions?.at(-1);
+  const advanced =
+    semester > 1 &&
+    promotion?.to === semester &&
+    promotion.from === semester - 1 &&
+    row.term &&
+    String(promotion.term) === String(row.term);
   if (
-    (await Enrollment.exists({ _id: row._id, "sectionHistory.0": { $exists: true } })) ||
-    row.term ||
-    row.sectionSince ||
-    row.transitions?.length ||
-    semester !== 1
+    !advanced &&
+    (row.term ||
+      row.sectionSince ||
+      row.transitions?.length ||
+      semester !== 1 ||
+      (await Enrollment.exists({ _id: row._id, "sectionHistory.0": { $exists: true } })))
   )
-    blockers.push("Only initial first-semester placements are supported.");
+    blockers.push(
+      "Only initial first-semester placements or verified semester promotions are supported.",
+    );
+  if (
+    advanced &&
+    (row.sectionSince >= effective ||
+      (await Enrollment.exists({ _id: row._id, "sectionHistory.semester": semester })))
+  )
+    blockers.push("A change has already occurred in this semester.");
+  const prior = await Course.distinct("_id", {
+    program: row.program,
+    batch,
+    semester: { $lt: semester },
+  });
+  const outside = { student, course: { $nin: prior } };
+  if (
+    advanced &&
+    ((await Mark.exists({
+      student,
+      course: { $in: prior },
+      $or: [{ withheld: true }, { internal: null }, { external: null }],
+    })) ||
+      (await Mark.exists(outside)) ||
+      (await Attendance.exists(outside)))
+  )
+    blockers.push("Only completed prior-semester records can be preserved.");
   if (used >= intake.capacity) blockers.push("Destination is full.");
   if (!courses.length || courses.length !== next.length || mapping.some((m) => !m.destination))
     blockers.push("Course codes and credits must match.");
   if (
     impact.exams ||
     impact.assignments ||
-    impact.marks ||
-    impact.attendance ||
+    (!advanced && (impact.marks || impact.attendance)) ||
     (await Lecture.exists({ ...all, completedAt: { $ne: null } })) ||
     (await RegisterClock.exists(all)) ||
     (await Attendance.exists(all))
@@ -161,21 +194,23 @@ export function decide(actor, { move, reason, approve }) {
         { $set: { department: dest.department } },
       );
       if (!changed.modifiedCount) fail(409, "Student changed.");
-      row.sectionHistory = [
-        {
-          from: row.section,
-          to: dest.section,
-          program: row.program,
-          start: "0001-01-01",
-          end: m.effective,
-          semester: row.semester,
-          actor: actor._id,
-          reason: m.reason,
-          mapping: result.mapping.map(({ source, destination }) => ({ source, destination })),
-        },
-      ];
-      row.set({ ...dest, sectionSince: m.effective });
-      await row.save();
+      const interval = {
+        from: row.section,
+        to: dest.section,
+        program: row.program,
+        start: row.sectionSince || "0001-01-01",
+        end: m.effective,
+        semester: row.semester,
+        actor: actor._id,
+        reason: m.reason,
+        mapping: result.mapping.map(({ source, destination }) => ({ source, destination })),
+      };
+      const saved = await Enrollment.updateOne(
+        { _id: row._id, updatedAt: row.updatedAt },
+        { $set: { ...dest, sectionSince: m.effective }, $push: { sectionHistory: interval } },
+        { runValidators: true },
+      );
+      if (!saved.modifiedCount) fail(409, "Enrollment changed.");
     }
     m.set({ decision: reason, reviewer: actor._id, status: approve ? "Applied" : "Rejected" });
     await m.save();

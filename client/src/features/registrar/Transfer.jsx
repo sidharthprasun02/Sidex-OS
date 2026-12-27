@@ -88,8 +88,8 @@ export default function Transfer({ row, done }) {
                   <input name="programCode" maxLength={20} />
                 </label>
                 <small>
-                  Initial placements only. Registrar approval is required today. Existing invoices
-                  stay unchanged.
+                  Initial placement or verified promotion before teaching begins. Registrar approval
+                  is required today. Existing invoices stay unchanged.
                 </small>
                 <label>
                   Destination section

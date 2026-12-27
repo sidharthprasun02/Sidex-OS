@@ -28,6 +28,8 @@ export const defaults = {
   examTypes: ["Midterm", "Final"],
   workingDays: [1, 2, 3, 4, 5, 6, 7],
   holidays: [],
+  teachingDates: [],
+  requirePlanReview: false,
   duration: 60,
 };
 
@@ -45,7 +47,10 @@ export async function academicContext(req, res, next) {
 }
 export function working(date) {
   const r = active();
-  return r.workingDays.includes(new Date(date).getUTCDay() || 7) && !r.holidays.includes(date);
+  return (
+    !r.holidays.includes(date) &&
+    (r.teachingDates?.includes(date) || r.workingDays.includes(new Date(date).getUTCDay() || 7))
+  );
 }
 export async function scaleFor(course) {
   const first = await Mark.findOne({ course }).select("scale").sort({ createdAt: 1 }).lean();

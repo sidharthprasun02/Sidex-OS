@@ -10,6 +10,26 @@ function model(name, fields, keys, unique = false) {
   schema.index(keys, { unique });
   return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
+export const FollowUp = model(
+  "FollowUp",
+  {
+    course: ref("Course"),
+    student: ref("User"),
+    editor: ref("User"),
+    stage: { type: String, enum: ["Contacted", "Monitoring", "Closed"], required: true },
+    due: String,
+    baseline: Number,
+    percent: Number,
+    action: {
+      type: String,
+      enum: ["Reminder", "Meeting", "Recovery plan", "Review"],
+      required: true,
+    },
+    revision: { type: Number, required: true },
+  },
+  { course: 1, student: 1, revision: -1 },
+  true,
+);
 export const Feedback = model(
   "Feedback",
   {
@@ -43,7 +63,7 @@ export const Release = model(
     department: { type: mongoose.Schema.Types.ObjectId, ref: "Department" },
     kind: {
       type: String,
-      enum: ["Published", "Reversed", "Added", "Edited", "Removed", "Scheduled"],
+      enum: ["Published", "Reversed", "Added", "Edited", "Removed", "Scheduled", "Draft"],
       required: true,
     },
     effective: String,
@@ -65,6 +85,7 @@ export const Release = model(
     status: {
       type: String,
       enum: [
+        "Draft",
         "Active",
         "Pending",
         "Rejected",

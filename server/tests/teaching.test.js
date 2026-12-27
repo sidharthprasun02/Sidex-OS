@@ -1666,7 +1666,16 @@ test("schedule generation requires a complete current preview", async () => {
   expect(await Slot.countDocuments()).toBe(before - preview.items.length);
   await act("admin", "approve").expect(404);
   expect((await get("hod", path)).items[0].kind).toBe("Reversed");
-  const next = (await plan("hod", publish).expect(200)).body.data;
+  const draft = (await plan("hod", { ...publish, draft: true }).expect(200)).body.data;
+  const reviewDraft = (role, action) =>
+    call(role, "post", path, { release: draft.id, action, reason: "Review weekly publication" });
+  expect(await Slot.countDocuments()).toBe(before - preview.items.length);
+  await reviewDraft("hod", "submit").expect(200);
+  await reviewDraft("hod", "approve").expect(403);
+  await reviewDraft("admin", "approve").expect(200);
+  await reviewDraft("admin", "approve").expect(404);
+  const published = (await get("hod", path + "?filter=Active")).items[0];
+  const next = { release: published._id, id: published.entries[0].slot };
   const decide = (role, action) =>
     call(role, "post", path, { release: next.release, action, reason: "Test changed timetable" });
   await decide("hod", "request").expect(200);
@@ -1706,6 +1715,25 @@ test("attendance recovery counts only held sessions and stays scoped to assigned
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ percent: 50, needed: 2, present: 1, held: 2 });
   expect((await get("faculty2", path)).total).toBe(0);
+  const input = {
+    course: course.id,
+    student: users.student,
+    revision: 0,
+    action: "Meeting",
+    stage: "Monitoring",
+    due: today(),
+  };
+  const record = (role, fields) => call(role, "post", "support/follow-up", { ...input, ...fields });
+  await record("student").expect(403);
+  await record("faculty2").expect(404);
+  await record("faculty", { due: "2000-01-01" }).expect(400);
+  await record("faculty").expect(200);
+  await record("faculty").expect(409);
+  expect((await get("hod", path + "&filter=Monitoring")).items[0]).toMatchObject({
+    revision: 1,
+    baseline: 50,
+  });
+  await record("hod", { stage: "Closed", revision: 1 }).expect(200);
   await mongoose.model("Attendance").insertMany(
     [4, 5].map((period) => ({
       course: course._id,
@@ -2116,7 +2144,31 @@ test("branding is public, policy writes are privileged and grade snapshots survi
       [0, "F", 0],
     ],
   };
-  await publish("super_admin", 0, next).expect(201);
+  await publish("super_admin", 0, { ...next, teachingDates: [today()] }).expect(400);
+  const extra = "2025-01-05";
+  await publish("super_admin", 0, {
+    ...next,
+    workingDays: [1, 2, 3, 4, 5],
+    teachingDates: [extra],
+    requirePlanReview: true,
+  }).expect(201);
+  await call("faculty", "post", "attendance", {
+    course: course.id,
+    date: extra,
+    period: 1,
+    rows: [{ student: users.student, status: "Present", version: null }],
+  }).expect(200);
+  await call("faculty", "post", "attendance", {
+    course: course.id,
+    date: "2025-01-12",
+    period: 1,
+    rows: [{ student: users.student, status: "Present", version: null }],
+  }).expect(400);
+  const opts = { rooms: ["Hall"], periods: 1 };
+  expect(
+    (await call("hod", "post", "support/plan", opts).expect(200)).body.data.reviewRequired,
+  ).toBe(true);
+  await call("hod", "post", "support/plan", { ...opts, confirm: "0".repeat(64) }).expect(409);
   await publish("super_admin", 0, next).expect(409);
   expect((await get("student", "attendance/mine")).policy.attendanceMinimum).toBe(83);
   await call("faculty", "post", "attendance", {
@@ -2564,4 +2616,120 @@ test("registrar placement checks authority, current capacity, programme history 
   expect(String(current.program)).toBe(dest.id);
   expect(String(current.sectionHistory[0].program)).toBe(src.id);
   expect(String((await User.findById(student.id)).department)).toBe(dep.id);
+});
+
+test("a promoted learner keeps earlier marks and attendance after registrar transfer", async () => {
+  const src = await Program.findOne({ code: "BT" });
+  const dep = await Department.create({ name: "Advanced transfer", code: "ADVT" });
+  const dest = await Program.create({
+    name: "Transfer course",
+    code: "NEXT",
+    department: dep._id,
+    semesters: 8,
+  });
+  const base = { batch: 2041, semester: 2, section: "G" };
+  for (const p of [src, dest])
+    await Course.create({
+      ...base,
+      program: p._id,
+      department: p.department,
+      code: "SHARED",
+      name: "Shared",
+      credits: 2,
+      faculty: users.faculty,
+    });
+  const old = await Course.create({
+    ...base,
+    semester: 1,
+    program: src._id,
+    department: src.department,
+    code: "PRIOR",
+    name: "Prior",
+    credits: 3,
+    faculty: users.faculty,
+  });
+  const fee = await FeePlan.create({
+    program: dest._id,
+    batch: 2041,
+    semester: 2,
+    title: "Second",
+    author: users.admin,
+    dates: ["2041-01-01"],
+    lines: [{ label: "Fee", amount: 10 }],
+  });
+  await Intake.create({ plan: fee._id, issuer: users.super_admin, capacity: 2, section: "G" });
+  const student = await User.create({
+    name: "Promoted",
+    role: "student",
+    department: src.department,
+    email: "promoted@college.test",
+    passwordHash: "unused",
+    mustChangePassword: false,
+  });
+  const term = new mongoose.Types.ObjectId();
+  const row = await Enrollment.create({
+    ...base,
+    program: src._id,
+    department: src.department,
+    student: student._id,
+    rollNumber: "PROMOTED",
+    term,
+    transitions: [{ from: 1, to: 2, actor: users.admin, date: new Date(), term }],
+  });
+  const key = { course: old._id, student: student._id, updatedBy: users.faculty };
+  const mark = await Mark.create({ ...key, internal: 23, external: 55, withheld: true });
+  await mongoose
+    .model("Attendance")
+    .create({ ...key, date: "2025-04-01", period: 1, status: "Present" });
+  const data = {
+    enrollment: row.id,
+    programCode: "NEXT",
+    section: "G",
+    effective: today(),
+    reason: "Verified promotion transfer",
+  };
+  const send = (body) => call("hod", "post", "university/transfer", body);
+  expect((await send(data).expect(200)).body.data.blockers.join(" ")).toContain("prior-semester");
+  await Mark.updateOne({ _id: mark._id }, { $set: { withheld: false } });
+  const preview = (await send(data).expect(200)).body.data;
+  expect(preview.blockers).toEqual([]);
+  const move = (await send({ ...data, confirm: preview.digest }).expect(200)).body.data.id;
+  const office = await User.create({
+    role: "admin",
+    name: "New officer",
+    email: "transferoffice@college.test",
+    passwordHash: "unused",
+    mustChangePassword: false,
+  });
+  tokens.office = (await issue({ cookie: () => {} }, office, config)).accessToken;
+  await Duty.create({
+    holder: office._id,
+    duty: "registrar",
+    issuer: users.super_admin,
+    reason: "Promotion check",
+    start: new Date(Date.now() - 1000),
+    expiry: new Date(Date.now() + 60000),
+  });
+  await call("office", "post", "university/placements", {
+    move,
+    approve: true,
+    reason: "Verified prior results",
+  }).expect(200);
+  const changed = await Enrollment.findById(row.id);
+  expect(String(changed.program)).toBe(dest.id);
+  expect(changed.erpNumber).toBe(row.erpNumber);
+  expect(changed.transitions).toHaveLength(1);
+  tokens.promoted = (
+    await issue(
+      { cookie: () => {} },
+      await User.findById(student.id).select("+credentialVersion"),
+      config,
+    )
+  ).accessToken;
+  expect((await get("promoted", "marks/mine")).items.find((c) => c.code === "PRIOR").total).toBe(
+    78,
+  );
+  expect(
+    (await get("promoted", "attendance/mine")).items.find((c) => c.code === "PRIOR").percent,
+  ).toBe(100);
 });
