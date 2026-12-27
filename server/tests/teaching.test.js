@@ -1543,8 +1543,38 @@ test("support protects grievances, evaluation privacy and faculty scopes", async
 });
 test("schedule generation requires a complete current preview", async () => {
   const plan = (r, body) => call(r, "post", "support/plan", body);
-  const opts = { rooms: ["NEW HALL"], periods: 2 };
+  const opts = { rooms: [{ name: "NEW HALL", capacity: 500, closed: [] }], periods: 2 };
   await plan("faculty", opts).expect(403);
+  const template = {
+    rooms: [{ name: "LAB", capacity: 42, closed: [1] }],
+    days: [1, 2],
+    windows: [{ start: "08:00", end: "09:30" }],
+    dailyLimit: 3,
+    periods: 1,
+    version: null,
+  };
+  const save = (role, data) => call(role, "post", "support/plan/template", data);
+  await save("faculty", template).expect(403);
+  await save("hod", template).expect(200);
+  await save("hod", template).expect(409);
+  expect((await get("hod", "support/plan/template")).settings.rooms[0].capacity).toBe(42);
+  expect(await get("super_admin", "support/plan/template")).toBeNull();
+  expect(
+    (await save("hod", { ...template, version: 0, periods: 2 }).expect(200)).body.data.version,
+  ).toBe(1);
+  await plan("hod", { ...opts, days: [1, 1] }).expect(400);
+  await plan("hod", {
+    ...opts,
+    windows: [
+      { start: "09:00", end: "11:00" },
+      { start: "10:00", end: "12:00" },
+    ],
+  }).expect(400);
+  const limited = { ...opts, rooms: [{ name: "Small Hall", capacity: 1, closed: [1] }] };
+  const partial = (await plan("hod", limited).expect(200)).body.data;
+  expect(partial.unplaced.some((reason) => reason.includes("seats"))).toBe(true);
+  expect(partial.items.every((item) => item.day !== 1)).toBe(true);
+  await plan("hod", { ...limited, confirm: partial.digest }).expect(409);
   const preview = (await plan("hod", opts).expect(200)).body.data;
   expect(preview.items.length).toBeGreaterThan(0);
   expect(preview.unplaced).toHaveLength(0);
@@ -2302,12 +2332,13 @@ test("scheduled transfers reserve seats, cancel, recheck authority and apply onc
   const key = "inbox?filter=Transfer";
   expect((await get("transferee", key)).total).toBe(1);
   const notifications = await get("faculty", key);
-  expect(notifications.items[0].title).toContain("Scheduled");
+  const scheduledNotice = notifications.items.find((r) => r.title.includes("Scheduled"));
+  expect(scheduledNotice).toBeDefined();
   expect(JSON.stringify(notifications)).not.toContain(request.reason);
   expect((await get("faculty2", key)).total).toBe(0);
   expect((await get("student", key)).total).toBe(0);
   await call("faculty", "post", "inbox/read", {
-    keys: [notifications.items[0]._id],
+    keys: [scheduledNotice._id],
     read: true,
   }).expect(200);
   await post(request).expect(409);

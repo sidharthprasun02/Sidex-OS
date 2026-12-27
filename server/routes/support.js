@@ -1,12 +1,12 @@
 import { Router } from "express";
 import { z } from "zod";
-import { Feedback, Grievance } from "../models/Support.js";
+import { PlannerTemplate, Feedback, Grievance } from "../models/Support.js";
 import { checkPermission } from "../middleware/auth.js";
 import { id } from "../config/academicValidation.js";
 import { fail, ok, validate } from "../utils/http.js";
 import { mutate, target } from "../services/registrar.js";
 import { pageOf } from "../services/teaching.js";
-import { plan } from "../services/planner.js";
+import { plan, validatePlan } from "../services/planner.js";
 import { attendanceReport, evaluations } from "../services/support.js";
 const permit = (a) => checkPermission("support", a);
 const body = (fields) => validate(z.strictObject(fields));
@@ -108,22 +108,79 @@ support.get(
     ok(res, { ...pageOf(items, p.report ? { ...p, page: 1, size: 5000 } : p), stats });
   },
 );
+const weekday = z.number().int().min(1).max(7);
+const roomName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(48)
+  .transform((v) => v.toUpperCase().replace(/\s+/g, " "));
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const settings = {
+  rooms: z
+    .array(
+      z.union([
+        roomName,
+        z.strictObject({
+          name: roomName,
+          capacity: z.number().int().min(1).max(5000),
+          closed: z.array(weekday).max(7).default([]),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(12),
+  days: z.array(weekday).min(1).max(7).optional(),
+  windows: z
+    .array(z.strictObject({ start: time, end: time }))
+    .min(1)
+    .max(12)
+    .optional(),
+  dailyLimit: z.number().int().min(1).max(12).optional(),
+  periods: z.number().int().min(1).max(5),
+};
+const templateScope = (user) => ({ owner: user._id, department: user.department ?? null });
+support.get("/plan/template", permit("plan"), async (req, res) => {
+  const record = await PlannerTemplate.findOne(templateScope(req.user))
+    .select("settings __v")
+    .lean();
+  ok(res, record ? { settings: record.settings, version: record.__v } : null);
+});
+support.post(
+  "/plan/template",
+  permit("plan"),
+  body({ ...settings, version: z.number().int().nonnegative().nullable() }),
+  async (req, res) => {
+    const { version, ...options } = req.body;
+    if (
+      !options.windows ||
+      !options.days ||
+      !options.dailyLimit ||
+      options.rooms.some((r) => typeof r === "string")
+    )
+      fail(400, "Include all room capacities, periods and teaching days.");
+    validatePlan(options);
+    ok(
+      res,
+      await mutate(async () => {
+        const filter = templateScope(req.user);
+        const previous = await PlannerTemplate.findOne(filter);
+        if ((previous?.__v ?? null) !== version)
+          fail(409, "Template changed. Load the latest template first.");
+        const row = previous || new PlannerTemplate(filter);
+        row.set({ settings: options });
+        if (previous) row.increment();
+        await row.save();
+        return { id: row.id, version: row.__v };
+      }),
+    );
+  },
+);
 support.post(
   "/plan",
   permit("plan"),
   body({
-    rooms: z
-      .array(
-        z
-          .string()
-          .trim()
-          .min(1)
-          .max(48)
-          .transform((s) => s.toUpperCase().replace(/\s+/g, " ")),
-      )
-      .min(1)
-      .max(12),
-    periods: z.number().int().min(1).max(5),
+    ...settings,
     confirm: z
       .string()
       .regex(/^[a-f0-9]{64}$/)

@@ -169,3 +169,15 @@ The first authenticated portal request on or after the effective date processes 
 Create and verify the erp_section_moves indexes, including the unique scheduled enrollment constraint, before any approved rollout. No backfill for prior moves. Freeze writes and reconcile open reservations before rollback. Older code cannot reserve seats. Keep the collection, audit and enrollment history in the backup. Registrar exceptions, advance timetable generation, dated cover and production capacity tests remain pending.
 
 Final local checks passed 90/90 server tests in nine suites (114.493 seconds), 35/35 client tests, both linters and Vite build (17.82 seconds, chunk warning above 500 kB). First Chrome attempt timed out during password change at 8 seconds. With a 20-second wait both temporary colleges passed scheduled transfer, cancellation and immediate replacement. The final timetable banner and export cutoff were built after this browser run. No production approval.
+
+## Advanced timetable generation after scheduled transfers (f8b890d)
+
+HODs and Super Admins can open Support → Timetable builder, set teaching days, non-overlapping time periods, daily faculty limits, target periods per course, room seats and closed days. Save or reload one private template per user and department. Preview first, resolve any unplaced classes, then publish. Existing slots stay fixed. Saving settings does not publish a schedule.
+
+- GET and POST /api/support/plan/template read and save scoped settings. Send version null for a new template and the last returned version for edits. Reload after a conflict. Writes use the existing mutation and audit pipeline.
+- POST /api/support/plan previews or confirms a digest. The planner rechecks the proposal before inserting slots. It counts current enrollment and incoming reservations, checks teacher, cover, cohort and room collisions, applies weekly teaching minutes and prefers a smaller suitable room and lighter days.
+- The search is greedy and bounded to 100 courses with a three-second loop guard. An incomplete preview may have a feasible alternative. Room data is entered manually. Legacy requests with room names alone have no capacity limit. Existing slots are not retroactively validated.
+
+Before rollout, verify the PlannerTemplate owner/department unique index in each tenant, review room data and workload limits and test realistic volumes in staging. No backfill or paid service required. Rollback can keep templates dormant. Published slots remain regular timetable records and require separate review before reversal. Dated substitute workflows, equipment constraints, timetable version rollback and registrar exceptions remain open. No production data or deployment involved.
+
+Verification passed locally. Both linters, 93 server tests across 10 suites, 35 client tests and Chrome on synthetic colleges 4176 and 4177 passed. Browser checks cover saving, reloading normalized room settings and reaching a publishable preview. API tests cover publish and conflict rejection. Vite built in 15.20 seconds with a chunk-size warning above 500 kB. Ready for staging review.

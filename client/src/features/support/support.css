@@ -56,3 +56,50 @@
   overflow-wrap: anywhere;
   max-width: 42rem;
 }
+
+.planner {
+  margin-block: 20px;
+}
+.planner-block,
+.planner-days {
+  width: 100%;
+}
+.planner-block {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.planner-room,
+.planner-window,
+.planner-days {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-block: 12px;
+}
+.planner label {
+  display: grid;
+  gap: 5px;
+  max-width: 100%;
+}
+.planner input {
+  min-width: 0;
+  max-width: 100%;
+}
+.planner button[type="button"] {
+  color: var(--accent);
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 12px;
+}
+.planner-days button[aria-pressed] {
+  border: 1px solid var(--line);
+}
+.planner-days button[aria-pressed="true"] {
+  color: white;
+  background: #0066cc;
+  border-color: #0066cc;
+}
+.planner-days strong {
+  font-size: 0.875rem;
+}

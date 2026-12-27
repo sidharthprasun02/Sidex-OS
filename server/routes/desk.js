@@ -1,3 +1,4 @@
+import { Limit } from "../models/TeachingLimit.js";
 import { tenantModel } from "../config/tenant.js";
 import { working } from "../config/rules.js";
 import { Router } from "express";
@@ -40,15 +41,7 @@ const Leave = model(
   { department: 1, status: 1, start: 1 },
   "erp_leave",
 );
-const Limit = model(
-  "TeachingLimit",
-  {
-    faculty: { ...ref("User"), unique: true },
-    hours: { type: Number, required: true, min: 1, max: 60 },
-  },
-  { hours: 1 },
-  "erp_teaching_limit",
-);
+
 const Ticket = model(
   "ScanTicket",
   {

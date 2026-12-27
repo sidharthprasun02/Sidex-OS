@@ -123,8 +123,7 @@ function useAction() {
     set(true);
     fail("");
     try {
-      await work();
-      announce(success);
+      if ((await work()) !== false) announce(success);
     } catch (e) {
       fail(message(e));
     } finally {
@@ -133,20 +132,76 @@ function useAction() {
   }
   return { busy, run, alert: error && <p role="alert">{error}</p> };
 }
+const initialPlan = {
+  rooms: [{ name: "", capacity: 40, closed: [] }],
+  periods: 2,
+  dailyLimit: 6,
+  days: [1, 2, 3, 4, 5],
+  windows: [9, 10, 11, 13, 14, 15].map((h) => ({
+    start: String(h).padStart(2, "0") + ":00",
+    end: String(h + 1).padStart(2, "0") + ":00",
+  })),
+};
+function Weekdays({ label, value, onChange }) {
+  return (
+    <div className="planner-days" role="group" aria-label={label}>
+      <strong>{label}</strong>
+      {days.map((day, i) => (
+        <button
+          type="button"
+          key={day}
+          aria-pressed={value.includes(i + 1)}
+          onClick={() =>
+            onChange(
+              value.includes(i + 1) ? value.filter((v) => v !== i + 1) : [...value, i + 1].sort(),
+            )
+          }
+        >
+          {day.slice(0, 3)}
+        </button>
+      ))}
+    </div>
+  );
+}
 function Planner() {
+  const { announce } = useAuth();
+  const [options, setOptions] = useState(initialPlan);
+  const [version, remember] = useState(null);
+  function loadTemplate() {
+    run(async () => {
+      const { data } = await api.get("/support/plan/template");
+      if (!data.data) {
+        announce("No saved template yet.");
+        return false;
+      }
+      setOptions(data.data.settings);
+      remember(data.data.version);
+      show(null);
+      go(0);
+    }, "Template checked");
+  }
+  function saveTemplate() {
+    run(async () => {
+      const { data } = await api.post("/support/plan/template", { ...options, version });
+      remember(data.data.version);
+    }, "Template saved");
+  }
+  function change(patch) {
+    show(null);
+    setOptions({ ...options, ...patch });
+  }
+  function update(key, i, patch) {
+    change({ [key]: options[key].map((r, index) => (index === i ? { ...r, ...patch } : r)) });
+  }
+  function remove(key, i) {
+    change({ [key]: options[key].filter((_, index) => index !== i) });
+  }
   const { busy, run, alert } = useAction();
   const [draft, show] = useState(null);
   const [page, go] = useState(0);
   function preview(e) {
     e.preventDefault();
-    const form = new FormData(e.currentTarget);
-    const payload = {
-      rooms: form
-        .get("rooms")
-        .split(",")
-        .map((v) => v.trim()),
-      periods: Number(form.get("periods")),
-    };
+    const payload = options;
     show(null);
     go(0);
     run(async () => {
@@ -164,20 +219,128 @@ function Planner() {
     <Card>
       <h2>Build a weekly timetable</h2>
       <p>
-        Fill missing one-hour periods for all courses in your scope. Existing bookings stay in
-        place. Monday to Friday, 09:00–16:00 IST, with lunch from 12:00 to 13:00.
+        Keep existing classes and fill open periods. Seat counts include scheduled transfers. Weekly
+        teaching limits come from the workload desk.
       </p>
-      <form onSubmit={preview} onChange={() => show(null)}>
+      <form onSubmit={preview} className="planner">
         <fieldset disabled={busy}>
-          <label>
-            Rooms, separated by commas
-            <input required name="rooms" placeholder="A101, A102" maxLength={580} />
-          </label>
+          <div className="planner-days">
+            <button type="button" onClick={loadTemplate}>
+              Load my template
+            </button>
+            <button type="button" onClick={saveTemplate}>
+              {version === null ? "Save template" : "Update template"}
+            </button>
+          </div>
           <label>
             Target periods per course
-            <input required type="number" min="1" max="5" defaultValue="2" name="periods" />
+            <input
+              required
+              type="number"
+              min="1"
+              max="5"
+              value={options.periods || ""}
+              onChange={(e) => change({ periods: Number(e.target.value) })}
+            />
           </label>
-          <Button busy={busy}>Preview</Button>
+          <label>
+            Daily periods per teacher
+            <input
+              required
+              type="number"
+              min="1"
+              max="12"
+              value={options.dailyLimit || ""}
+              onChange={(e) => change({ dailyLimit: Number(e.target.value) })}
+            />
+          </label>
+          <Weekdays
+            label="Teaching days"
+            value={options.days}
+            onChange={(days) => change({ days })}
+          />
+          <section className="planner-block">
+            <h3>Rooms</h3>
+            {options.rooms.map((room, i) => (
+              <div className="planner-room" key={i}>
+                <label>
+                  Room {i + 1}
+                  <input
+                    required
+                    maxLength={48}
+                    placeholder="A101"
+                    value={room.name}
+                    onChange={(e) => update("rooms", i, { name: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Seats
+                  <input
+                    required
+                    type="number"
+                    min="1"
+                    max="5000"
+                    value={room.capacity || ""}
+                    onChange={(e) => update("rooms", i, { capacity: Number(e.target.value) })}
+                  />
+                </label>
+                {options.rooms.length > 1 && (
+                  <button type="button" onClick={() => remove("rooms", i)}>
+                    Remove room {i + 1}
+                  </button>
+                )}
+                <Weekdays
+                  label={"Room " + (i + 1) + " closed on"}
+                  value={room.closed}
+                  onChange={(closed) => update("rooms", i, { closed })}
+                />
+              </div>
+            ))}
+            <button
+              type="button"
+              disabled={options.rooms.length >= 12}
+              onClick={() =>
+                change({ rooms: [...options.rooms, { name: "", capacity: 40, closed: [] }] })
+              }
+            >
+              Add room
+            </button>
+          </section>
+          <section className="planner-block">
+            <h3>Periods · IST</h3>
+            <p>Leave gaps for breaks. Enter periods in time order.</p>
+            {options.windows.map((w, i) => (
+              <div key={i} className="planner-window">
+                {["start", "end"].map((k) => (
+                  <label key={k}>
+                    Period {i + 1} {k}
+                    <input
+                      required
+                      type="time"
+                      value={w[k]}
+                      onChange={(e) => update("windows", i, { [k]: e.target.value })}
+                    />
+                  </label>
+                ))}
+                {options.windows.length > 1 && (
+                  <button type="button" onClick={() => remove("windows", i)}>
+                    Remove period {i + 1}
+                  </button>
+                )}
+              </div>
+            ))}
+            <button
+              type="button"
+              disabled={options.windows.length >= 12}
+              onClick={() => change({ windows: [...options.windows, { start: "", end: "" }] })}
+            >
+              Add period
+            </button>
+          </section>
+          {!options.days.length && <p role="alert">Choose at least one teaching day.</p>}
+          <Button disabled={!options.days.length} busy={busy}>
+            Preview
+          </Button>
         </fieldset>
       </form>
       {alert}
@@ -192,7 +355,8 @@ function Planner() {
           )}
           {draft.items.slice(page * 10, page * 10 + 10).map((r) => (
             <p key={r.course + r.day}>
-              <strong>{r.label}</strong> · {days[r.day - 1]} {r.start}–{r.end} · {r.room}
+              <strong>{r.label}</strong> · {days[r.day - 1]} {r.start}–{r.end} · {r.room} · {r.size}{" "}
+              seats needed
             </p>
           ))}
           {draft.items.length > 10 && (

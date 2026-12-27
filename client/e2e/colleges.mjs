@@ -106,6 +106,21 @@ try {
     await head.getByRole("button", { name: "Preview impact" }).click();
     await head.getByRole("button", { name: "Confirm transfer" }).click();
     await transferRow.getByRole("cell", { name: "Y", exact: true }).waitFor();
+    await head.goto(origin + "/support");
+    await head.getByRole("button", { name: "Timetable builder" }).click();
+    await head.getByPlaceholder("A101").fill("Hall 5");
+    await head
+      .getByRole("group", { name: "Room 1 closed on" })
+      .getByRole("button", { name: "Mon" })
+      .click();
+    await head.getByRole("button", { name: "Save template", exact: true }).click();
+    await head.getByRole("button", { name: "Update template" }).waitFor();
+    await head.getByPlaceholder("A101").fill("Changed room");
+    await head.getByRole("button", { name: "Load my template" }).click();
+    await head.locator('input[placeholder="A101"][value="HALL 5"]').waitFor();
+    await head.getByRole("button", { name: "Preview", exact: true }).click();
+    await head.getByText(/proposed periods/).waitFor();
+    await head.getByRole("button", { name: /Publish all .* periods/ }).waitFor();
     await head.close();
     const office = await login("admin");
     await office.goto(origin + "/attendance");

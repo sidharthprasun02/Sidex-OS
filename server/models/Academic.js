@@ -10,7 +10,7 @@ import { initTeaching } from "./Teaching.js";
 import { initOperations } from "./Operations.js";
 import { Company, Opening, Application } from "./Careers.js";
 import { Facility, Allocation } from "./Campus.js";
-import { Feedback, Grievance } from "./Support.js";
+import { PlannerTemplate, Feedback, Grievance } from "./Support.js";
 import { DocumentRequest, Admission, Certificate, Scheme } from "./Registry.js";
 const { Schema } = mongoose;
 const ref = (model) => ({
@@ -148,7 +148,7 @@ export const resources = {
 export const initAcademic = async () => {
   await initInstitution();
   await Promise.all([DocumentRequest.init(), Admission.init(), Certificate.init(), Scheme.init()]);
-  await Promise.all([Feedback.init(), Grievance.init()]);
+  await Promise.all([PlannerTemplate.init(), Feedback.init(), Grievance.init()]);
   await initTeaching();
   await initOperations();
   await Promise.all([Company.init(), Opening.init(), Application.init()]);

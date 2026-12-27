@@ -31,3 +31,20 @@ export const Grievance = model(
   },
   { student: 1, createdAt: -1 },
 );
+
+export const PlannerTemplate = model(
+  "PlannerTemplate",
+  {
+    owner: ref("User"),
+    department: { type: mongoose.Schema.Types.ObjectId, ref: "Department" },
+    settings: {
+      rooms: [{ _id: false, name: String, capacity: Number, closed: [Number] }],
+      periods: Number,
+      days: [Number],
+      windows: [{ _id: false, start: String, end: String }],
+      dailyLimit: Number,
+    },
+  },
+  { owner: 1, department: 1 },
+  true,
+);
