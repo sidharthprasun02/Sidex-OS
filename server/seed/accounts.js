@@ -12,7 +12,7 @@ const names = [
   "Noah Roy",
   "Anita Das",
 ];
-export async function seedAccounts() {
+export async function seedAccounts(report = console.log) {
   await User.init();
   for (const [i, role] of roles.entries()) {
     const email = role + "@campus.test";
@@ -28,7 +28,7 @@ export async function seedAccounts() {
       passwordHash: await bcrypt.hash(password, 12),
       mustChangePassword: role !== "super_admin",
     });
-    console.log(role, email, password);
+    report(role, email, password);
   }
   await seedCatalog();
 }

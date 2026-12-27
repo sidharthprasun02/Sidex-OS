@@ -1,3 +1,4 @@
+import { corrections, requestCorrection, decideCorrection } from "../services/corrections.js";
 import { Router } from "express";
 import { z } from "zod";
 import { id } from "../config/academicValidation.js";
@@ -88,6 +89,44 @@ for (const kind of ["attendance", "marks"]) {
     async (req, res) => ok(res, await writeRegister(req.user, kind, req.body)),
   );
 }
+const explanation = z.string().trim().min(8).max(400);
+teaching.get(
+  "/attendance/corrections",
+  authorize("student", "faculty", "hod"),
+  checkPermission("attendance", "read"),
+  async (req, res) => ok(res, await corrections(req.user)),
+);
+teaching.post(
+  "/attendance/corrections",
+  checkPermission("attendance", "request"),
+  validate(
+    z.strictObject({ ...row, course: id, date, period, proposed: status, reason: explanation }),
+  ),
+  async (req, res) => ok(res, await requestCorrection(req.user, req.body), 201),
+);
+teaching.post(
+  "/attendance/decision",
+  checkPermission("attendance", "review"),
+  validate(z.strictObject({ request: id, approve: z.boolean(), decision: explanation })),
+  async (req, res) => ok(res, await decideCorrection(req.user, req.body)),
+);
+teaching.post(
+  "/attendance/override",
+  authorize("hod", "faculty"),
+  validate(
+    z.strictObject({
+      course: id,
+      date,
+      period,
+      reason: z.string().trim().min(8).max(400),
+      rows: z
+        .array(z.strictObject({ ...row, status }))
+        .min(1)
+        .max(50),
+    }),
+  ),
+  async (req, res) => ok(res, await writeRegister(req.user, "attendance", req.body)),
+);
 teaching.get(
   "/attendance/history",
   checkPermission("attendance", "read"),
@@ -116,6 +155,20 @@ teaching.get(
   list(
     page(["week", "name", "room", "faculty"], {
       day: z.coerce.number().int().min(1).max(7).optional(),
+      batch: z.coerce.number().int().min(1900).max(2200).optional(),
+      program: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z0-9_-]{1,20}$/)
+        .optional(),
+      semester: z.coerce.number().int().min(1).max(16).optional(),
+      section: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z0-9_-]{1,20}$/)
+        .optional(),
       course: id.optional(),
     }),
     weekly,

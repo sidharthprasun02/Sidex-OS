@@ -82,7 +82,7 @@ export default function Reversals({ row, done }) {
                 )}
               </div>
             ))}
-            {remaining > 0 && !entries.some((r) => r.status === "Pending") && (
+            {!p.online && remaining > 0 && !entries.some((r) => r.status === "Pending") && (
               <details>
                 <summary className="cursor-pointer">Request reversal</summary>
                 <form onSubmit={(e) => save(e, p)}>

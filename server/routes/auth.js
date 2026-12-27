@@ -28,8 +28,10 @@ import { roles } from "../config/permissions.js";
 import { registrar } from "./registrar.js";
 import { teaching } from "./teaching.js";
 import { academics } from "./academics.js";
+import { university } from "./university.js";
 import { track } from "../services/audit.js";
 import { operations } from "./operations.js";
+import { paymentRoutes } from "./payments.js";
 import { overview } from "../services/overview.js";
 
 const email = z.string().trim().email().max(254).toLowerCase();
@@ -48,7 +50,7 @@ const limit = (limit) =>
     legacyHeaders: false,
     message: { success: false, error: { message: "Too many attempts. Try again in 15 minutes." } },
   });
-export function routes(config) {
+export function routes(config, gateway) {
   const router = Router(),
     auth = authController(config),
     signedIn = authenticate(config);
@@ -125,6 +127,8 @@ export function routes(config) {
       next();
     });
   }
+  paymentRoutes(router, gateway, limit);
+  router.use("/university", university);
   router.use(operations);
   router.use(academics);
   router.use(registrar);

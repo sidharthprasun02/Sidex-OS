@@ -86,6 +86,8 @@ function remaining(invoice, payment) {
 export async function requestReversal(actor, data, key) {
   const row = await Invoice.findById(key);
   if (!row) fail(404, "Invoice unavailable.");
+  if (row.payments.id(data.payment)?.online)
+    fail(409, "Reconcile gateway refunds from the original online order.");
   if (data.amount > remaining(row, data.payment))
     fail(409, "Amount exceeds the remaining receipt value.");
   if (row.reversals.some((r) => r.payment.equals(data.payment) && r.status === "Pending"))
@@ -97,6 +99,7 @@ export async function decideReversal(actor, { reversal, approve, decision }, key
   const row = await Invoice.findById(key);
   const item = row?.reversals.id(reversal);
   if (!item) fail(404, "Reversal unavailable.");
+  if (item.refundReference) fail(409, "Verified gateway refunds cannot be reviewed manually.");
   if (item.requestedBy.equals(actor._id))
     fail(403, "A different administrator must review this request.");
   if (item.status !== "Pending") fail(409, "Already reviewed.");

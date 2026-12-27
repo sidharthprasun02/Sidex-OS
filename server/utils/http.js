@@ -1,6 +1,6 @@
 export const ok = (res, data, status = 200) => res.status(status).json({ success: true, data });
-export const fail = (status, message) => {
-  throw Object.assign(new Error(message), { httpStatus: status });
+export const fail = (status, message, publicCode) => {
+  throw Object.assign(new Error(message), { httpStatus: status, publicCode });
 };
 export function errors(err, req, res, next) {
   if (res.headersSent) return next(err);
@@ -19,7 +19,7 @@ export function errors(err, req, res, next) {
     : status === 500
       ? "Service unavailable. Please retry."
       : "Invalid request body.";
-  res.status(status).json({ success: false, error: { message } });
+  res.status(status).json({ success: false, error: { message, code: err.publicCode } });
 }
 export const validate = (schema) => (req, res, next) => {
   const parsed = schema.safeParse(req.body ?? {});

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import Corrections from "./Corrections";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Card, Button, Modal } from "../../components/ui";
 import { api, message } from "../../api/http";
@@ -29,7 +30,25 @@ function Sheet({ course, kind, lock }) {
     ...(attendance ? { date: session?.date || today(), period: session?.period || 1 } : {}),
   });
   const { params, change, data, reload } = list;
-  const edit = can("update", kind) && !data?.exam;
+  const [reason, setReason] = useState("");
+  const [master, elevate] = useState(false);
+  const [remaining, tick] = useState(null);
+  const clock = data?.clock;
+  useEffect(() => {
+    setReason("");
+    elevate(false);
+    if (!clock?.lockedAt) {
+      tick(null);
+      return;
+    }
+    const end = performance.now() + Date.parse(clock.lockedAt) - Date.parse(clock.serverNow);
+    const update = () => tick(Math.max(0, Math.ceil((end - performance.now()) / 1000)));
+    update();
+    const interval = setInterval(update, 1000);
+    return () => clearInterval(interval);
+  }, [clock]);
+  const expired = clock?.locked || remaining === 0;
+  const edit = (master || (can("update", kind) && !expired)) && !data?.exam;
   const [draft, setDraft] = useState({});
   const [history, open] = useState(false);
   const [busy, wait] = useState(false);
@@ -93,7 +112,12 @@ function Sheet({ course, kind, lock }) {
   };
   const columns = {
     "Roll number": (r) => r.rollNumber,
-    Student: (r) => r.name,
+    Student: (r) => (
+      <>
+        {r.name}
+        <small className="block">{r.erpNumber}</small>
+      </>
+    ),
     ...(attendance
       ? {
           Status: (r) =>
@@ -112,7 +136,15 @@ function Sheet({ course, kind, lock }) {
                 ))}
               </div>
             ) : (
-              r.status
+              <>
+                {r.status}
+                {expired && can("request", kind) && (
+                  <Corrections
+                    row={r}
+                    lecture={{ course, date: params.date, period: Number(params.period) }}
+                  />
+                )}
+              </>
             ),
           "Saved attendance": (r) => percent(r, data.policy.attendanceMinimum),
         }
@@ -128,7 +160,7 @@ function Sheet({ course, kind, lock }) {
   };
   async function submit(e) {
     e.preventDefault();
-    if (!dirty || busy) return;
+    if (!dirty || busy || !edit) return;
     const rows = Object.values(draft).map((r) => ({
       student: r._id,
       version: r.version,
@@ -141,7 +173,10 @@ function Sheet({ course, kind, lock }) {
         rows,
         ...(attendance ? { date: params.date, period: Number(params.period) } : {}),
       };
-      await api.post("/" + kind, payload);
+      await api.post(
+        master ? "/attendance/override" : "/" + kind,
+        master ? { ...payload, reason } : payload,
+      );
       discard();
       announce(count + " " + (count === 1 ? "record" : "records") + " saved.");
     } catch (err) {
@@ -169,7 +204,7 @@ function Sheet({ course, kind, lock }) {
           name: "Name",
           ...(attendance ? { percent: "Attendance" } : { total: "Total" }),
         }}
-        placeholder="Name or roll number"
+        placeholder="Name, ERP or roll number"
       >
         {attendance && (
           <>
@@ -194,20 +229,58 @@ function Sheet({ course, kind, lock }) {
               ))}
             </select>
             <button onClick={() => open(true)}>History</button>
+            {(can("review", kind) || can("request", kind)) && (
+              <Corrections onDone={reload} disabled={dirty} />
+            )}
           </>
         )}
       </Tools>
       <Card>
-        {attendance && edit && !dirty && data?.roster > 0 && !params.q && !params.filter && (
-          <div className="bulk-class">
-            <strong>All pages · unmarked only</strong>
-            {statuses.map((v) => (
-              <button key={v} disabled={busy} onClick={() => setFill(v)}>
-                {v}
-              </button>
-            ))}
+        {attendance && data && (
+          <div className="teaching-note">
+            {clock?.lockedAt ? (
+              <p>
+                {expired ? "Locked" : Math.ceil(remaining / 60) + " min left"} · Faculty deadline{" "}
+                {new Date(clock.lockedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST
+              </p>
+            ) : (
+              <p>First save starts a 24-hour editing window.</p>
+            )}
+            {(can("override", kind) || data.actingHead) && (
+              <>
+                <button disabled={dirty} onClick={() => elevate(!master)}>
+                  {master ? "Leave master attendance" : "Master attendance · HOD override"}
+                </button>
+                {master && (
+                  <label>
+                    Reason for this change
+                    <input
+                      value={reason}
+                      maxLength={400}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                )}
+              </>
+            )}
           </div>
         )}
+        {attendance &&
+          edit &&
+          !master &&
+          !dirty &&
+          data?.roster > 0 &&
+          !params.q &&
+          !params.filter && (
+            <div className="bulk-class">
+              <strong>All pages · unmarked only</strong>
+              {statuses.map((v) => (
+                <button key={v} disabled={busy} onClick={() => setFill(v)}>
+                  {v}
+                </button>
+              ))}
+            </div>
+          )}
         {fill && (
           <Modal
             title="Fill all unmarked rows?"
@@ -253,13 +326,17 @@ function Sheet({ course, kind, lock }) {
               columns={columns}
               caption={attendance ? "Class register" : "Gradebook"}
             />
-            {edit && dirty && (
+            {dirty && (
               <div className="save-bar">
                 <span>{count} unsaved</span>
                 <button type="button" onClick={discard}>
                   Discard
                 </button>
-                <Button busy={busy}>{attendance ? "Save attendance" : "Save marks"}</Button>
+                {edit && (
+                  <Button busy={busy} disabled={master && reason.trim().length < 8}>
+                    {master ? "Save HOD override" : attendance ? "Save attendance" : "Save marks"}
+                  </Button>
+                )}
               </div>
             )}
             {problem && <p role="alert">{problem}</p>}

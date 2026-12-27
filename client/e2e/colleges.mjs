@@ -1,0 +1,147 @@
+import { within } from "../../server/config/tenant.js";
+import { RegisterClock } from "../../server/models/Teaching.js";
+import { chromium } from "playwright-core";
+import { colleges } from "../../server/seed/colleges.js";
+import { randomBytes } from "node:crypto";
+import assert from "node:assert/strict";
+import console from "node:console";
+const { campuses, stop } = await colleges();
+let browser;
+try {
+  browser = await chromium.launch({ channel: "chrome" });
+  const ids = new Set();
+  for (const { origin, credentials } of campuses) {
+    const login = async (role) => {
+      const p = await browser.newPage({ serviceWorkers: "block" });
+      p.setDefaultTimeout(8000);
+      p.on("pageerror", (e) => console.error(e.message));
+      p.on("response", (r) => {
+        if (r.status() >= 400 && !r.url().includes("refresh"))
+          console.log(r.status(), r.url().split("?")[0]);
+      });
+      await p.goto(origin + "/login");
+      const account = credentials[role];
+      async function sign(password) {
+        await p.locator("[name=email]").fill(account.email);
+        await p.locator("[name=password]").fill(password);
+        await p.locator("form").getByRole("button").last().click();
+      }
+      await sign(account.password);
+      const fresh = randomBytes(16).toString("hex");
+      await p.locator("[name=currentPassword]").fill(account.password);
+      await p.locator("[name=password]").fill(fresh);
+      await p.locator("[name=confirm]").fill(fresh);
+      await p.locator("form").getByRole("button").last().click();
+      await p.waitForURL(origin + "/login");
+      await sign(fresh);
+      await p.waitForURL(origin + "/");
+      return p;
+    };
+    const f = await login("faculty");
+    await f.goto(origin + "/attendance");
+    const picker = f.locator(".course-pick select");
+    await picker.locator("option").nth(1).waitFor({ state: "attached" });
+    await picker.selectOption({ index: 1 });
+    for (const status of ["Absent", "Present"]) {
+      const row = f
+        .locator(".status-picker")
+        .first()
+        .getByRole("button", { name: new RegExp(status + "$") });
+      await row.click();
+      const saved = f.waitForResponse(
+        (r) => r.url() === origin + "/api/attendance" && r.request().method() === "POST",
+      );
+      await f.getByRole("button", { name: "Save attendance" }).click();
+      assert.equal((await saved).status(), 200);
+      await f.getByText(/Faculty deadline/).waitFor();
+    }
+    const tenant = { _id: String(ids.size + 1).repeat(24) };
+    await within(tenant, async () => {
+      const result = await RegisterClock.collection.updateOne(
+        { period: 1 },
+        {
+          $set: {
+            firstMarkedAt: new Date(Date.now() - 86401000),
+            lockedAt: new Date(Date.now() - 1000),
+          },
+        },
+      );
+      assert.equal(result.modifiedCount, 1);
+    });
+    await f.reload();
+    await picker.locator("option").nth(1).waitFor({ state: "attached" });
+    await picker.selectOption({ index: 1 });
+    await f.getByRole("button", { name: "Request correction" }).first().click();
+    await f.locator("[name=proposed]").selectOption("Excused");
+    await f.locator("[name=reason]").fill("Check class record");
+    const sent = f.waitForResponse((r) => r.url().endsWith("/attendance/corrections"));
+    await f.getByRole("button", { name: "Send for HOD review" }).click();
+    assert.equal((await sent).status(), 201);
+    await f.close();
+    const head = await login("hod");
+    await head.goto(origin + "/attendance");
+    await head.locator(".course-pick select option").nth(1).waitFor({ state: "attached" });
+    await head.locator(".course-pick select").selectOption({ index: 1 });
+    await head.getByRole("button", { name: "Attendance corrections" }).click();
+    await head.locator("[name=result]").selectOption("Approve");
+    await head.locator("[name=decision]").fill("Checked synthetic sheet");
+    const approval = head.waitForResponse((r) => r.url().endsWith("/attendance/decision"));
+    await head.getByRole("button", { name: "Record decision" }).click();
+    assert.equal((await approval).status(), 200);
+    await head.close();
+    const office = await login("admin");
+    await office.goto(origin + "/attendance");
+    await office.getByRole("button", { name: "registrar · Institution", exact: true }).click();
+    await office.getByText(/registrar · Institution · 1 overrides/).waitFor();
+    await office.close();
+    const s = await login("student");
+    const summary = s.waitForResponse((r) => r.url().includes("/attendance/mine"));
+    await s.goto(origin + "/attendance");
+    assert.equal((await (await summary).json()).data.calendar.overall.present, 5);
+    const profile = s.waitForResponse((r) => r.url().endsWith("/api/profile"));
+    await s.goto(origin + "/profile");
+    const number = (await (await profile).json()).data.enrollment.erpNumber;
+    assert.match(number, /^SID-/);
+    ids.add(number);
+    await s.goto(origin + "/timetable");
+    await s.getByLabel("program", { exact: true }).fill("BTECH-CS");
+    const download = s.waitForEvent("download");
+    await s
+      .getByRole("button", { name: /Calendar · / })
+      .first()
+      .click();
+    assert.match((await download).suggestedFilename(), /CS10[12]-.*\.ics$/);
+    await s.goto(origin + "/documents");
+    await s.locator("[name=note]").fill("Synthetic test application");
+    await s.getByRole("button", { name: "Request document" }).click();
+    await s.getByText("Bonafide · Submitted", { exact: false }).waitFor();
+    await s.reload();
+    await s.getByText("Bonafide · Submitted", { exact: false }).waitFor();
+    await s.goto(origin + "/fees");
+    await s.getByRole("button", { name: "Test checkout" }).first().click();
+    const payment = s.waitForResponse((r) => r.url().endsWith("/demo-checkout"));
+    await s.getByRole("button", { name: "Simulate payment" }).click();
+    assert.equal((await payment).status(), 201);
+    await s.locator('[aria-label="Sign out"]').first().click();
+    await s.getByRole("dialog").getByRole("button", { name: "Sign out", exact: true }).click();
+    await s.waitForURL(origin + "/login");
+    await s.close();
+    const finance = await login("accountant");
+    await finance.goto(origin + "/fees");
+    await finance.getByRole("button", { name: "Finance enrolment" }).click();
+    await finance.locator("[name=offer]").selectOption({ index: 1 });
+    await finance.locator("[name=intake]").selectOption({ index: 1 });
+    await finance.locator("[name=rollNumber]").fill("DEMO2026");
+    await finance.locator("[name=evidence]").fill("Synthetic acceptance");
+    const registered = finance.waitForResponse((r) => r.url().endsWith("/university/enrol"));
+    await finance.getByRole("button", { name: "Enrol and issue invoices" }).click();
+    assert.equal((await registered).status(), 200);
+    await finance.getByText(/Enrolled · SID-/).waitFor();
+    await finance.close();
+    console.log(origin, "passed");
+  }
+  assert.equal(ids.size, 2);
+} finally {
+  await browser?.close();
+  await stop();
+}

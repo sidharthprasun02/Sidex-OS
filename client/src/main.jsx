@@ -35,7 +35,7 @@ const platformHost = import.meta.env.VITE_PLATFORM_ORIGIN === location.origin;
 const platformPath = location.pathname === "/platform";
 const Platform = lazy(() => import("./pages/Platform"));
 if (!platformHost && !platformPath) {
-  setup();
+  if (import.meta.env.MODE !== "synthetic") setup();
   refreshBrand();
 }
 if (location.pathname === "/desk" && /^#[\w-]{32}$/.test(location.hash)) {

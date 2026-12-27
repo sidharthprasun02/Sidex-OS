@@ -1,4 +1,5 @@
 import { platform } from "./routes/platform.js";
+import { paymentProvider, webhook } from "./routes/payments.js";
 import { isolate, resolveTenant } from "./config/tenant.js";
 import express from "express";
 import helmet from "helmet";
@@ -11,6 +12,9 @@ import { errors, ok, fail } from "./utils/http.js";
 import { validatePayload, validateQuery } from "./middleware/requests.js";
 export function createApp(config) {
   const app = express();
+  const gateway = paymentProvider(config);
+  if (gateway && mongoose.connection.name !== "sidex_payment_sandbox")
+    throw Error("Use sidex_payment_sandbox for test payments.");
   const origins = [config.CLIENT_ORIGIN, config.LEGACY_CLIENT_ORIGIN].filter(Boolean);
   app.disable("x-powered-by");
   if (process.env.RENDER) app.set("trust proxy", 1);
@@ -32,6 +36,7 @@ export function createApp(config) {
     if (mongoose.connection.readyState !== 1) fail(503, "Database unavailable.");
     ok(res, { ready: true });
   });
+  webhook(app, gateway);
   app.use(
     "/api",
     (req, res, next) => {
@@ -76,7 +81,7 @@ export function createApp(config) {
     app.use("/api/platform", platform(config));
     app.use("/api", isolate(config));
   }
-  app.use("/api", routes(config));
+  app.use("/api", routes(config, gateway));
   app.use(() => fail(404, "Endpoint unavailable."));
   app.use(errors);
   return app;

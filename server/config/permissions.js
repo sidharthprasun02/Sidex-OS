@@ -35,6 +35,41 @@ const office = {
   notices: manage,
   audit: read,
 };
+export const academicEscalation = [
+  "Faculty",
+  "HOD",
+  "Dean",
+  "Registrar",
+  "Vice Chancellor",
+  "Chancellor",
+];
+export const delegatedDuties = {
+  dean: {
+    base: "faculty",
+    action: "reviewAttendance",
+    mandate: "Review overrides in assigned departments",
+  },
+  registrar: {
+    base: "admin",
+    institution: true,
+    action: "reviewAttendance",
+    mandate: "Review academic record amendments across the institution",
+  },
+  vice_chancellor: {
+    base: "admin",
+    institution: true,
+    action: "attendanceSummary",
+    mandate: "Monitor institution-wide attendance interventions",
+  },
+  chancellor: {
+    base: "admin",
+    institution: true,
+    action: "attendanceSummary",
+    mandate: "Review institution-wide intervention counts",
+  },
+  finance_enrolment: { base: "accountant", action: "enrol" },
+  acting_hod: { base: "faculty", action: "override" },
+};
 export const permissions = {
   super_admin: {
     ...office,
@@ -65,6 +100,7 @@ export const permissions = {
     faculty: manage,
     courses: manage,
     timetable: manage,
+    attendance: ["read", "override", "review"],
     reports: read,
     students: read,
     notices: manage,
@@ -76,7 +112,7 @@ export const permissions = {
     exams: ["read", "score", "submit", "report"],
     ...academic,
     performance: read,
-    attendance: teach,
+    attendance: [...teach, "request"],
     marks: teach,
     assignments: manage,
     notices: manage,

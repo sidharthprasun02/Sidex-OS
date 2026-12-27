@@ -1,10 +1,17 @@
 import { beforeAll, afterAll, test, expect } from "@jest/globals";
+import { createHmac } from "node:crypto";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import request from "supertest";
 import { createApp } from "../app.js";
 import { User } from "../models/User.js";
-import { Slot, Exam, Supplement, Mark } from "../models/Teaching.js";
+import { upcomingSlot } from "../services/teaching.js";
+import { reviewNumbers } from "../services/erpMigration.js";
+import { Duty } from "../models/Duty.js";
+import { Admission } from "../models/Registry.js";
+import { Invoice, FeePlan } from "../models/Operations.js";
+import { expired } from "../services/registerClock.js";
+import { RegisterClock, RegisterChange, Slot, Exam, Supplement, Mark } from "../models/Teaching.js";
 import { Allocation } from "../models/Campus.js";
 import { Course, Enrollment, Department, Program, initAcademic } from "../models/Academic.js";
 import { issue, randomToken } from "../services/session.js";
@@ -33,7 +40,7 @@ function call(role, method, path, body) {
 const get = async (role, path) => (await call(role, "get", path).expect(200)).body.data;
 beforeAll(async () => {
   db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(db.getUri());
+  await mongoose.connect(db.getUri("sidex_payment_sandbox"));
   await initAcademic();
   const dep = await Department.create({ code: "CS", name: "Computing" });
   const program = await Program.create({
@@ -182,6 +189,11 @@ test("weekly timetable rejects room, cohort and faculty overlaps but allows adja
   await add({ course: c2, room: "Lab 2" }).expect(409);
   await add({ course: c4, start: "10:00", end: "11:00" }).expect(201);
   expect((await get("student", "timetable")).total).toBe(1);
+  expect((await get("student", "timetable?program=BT&section=A")).items[0].nextDate).toMatch(
+    /^\d{4}-/,
+  );
+  expect((await get("student", "timetable?program=OTHER")).total).toBe(0);
+  expect(upcomingSlot(1, "09:00", Date.parse("2026-01-05T03:31:00Z"))).toBe("2026-01-12");
   expect((await get("faculty", "timetable")).total).toBe(1);
   await call("hod", "patch", "timetable/" + first.id, { ...data, day: 2, version: 0 }).expect(200);
   await call("hod", "delete", "timetable/" + first.id, { version: 0 }).expect(409);
@@ -478,8 +490,132 @@ test("simulated checkout is disabled normally and restricted to disposable demo 
   await pay("student2", "Success").expect(404);
   await pay("student", "Declined").expect(409);
   await pay("student", "Success").expect(201);
-  await pay("student", "Success").expect(409);
+  expect((await pay("student", "Success").expect(200)).body.data.replayed).toBe(true);
   expect((await get("student", "fees?q=Demo")).items[0].paid).toBe(500);
+});
+test("sandbox payments verify ownership, capture, retries and processed refunds", async () => {
+  const { id } = (
+    await call("admin", "post", "fees", {
+      email: "student@college.test",
+      title: "Gateway testing",
+      amount: 12001,
+      due: "2099-02-01",
+    }).expect(201)
+  ).body.data;
+  const path = "fees/" + id + "/order";
+  await call("student", "post", path, {}).expect(404);
+  const order = "order_abcdef",
+    payment = "pay_abcdef";
+  const secret = randomToken(),
+    hook = randomToken();
+  const sign = (key, body) => createHmac("sha256", key).update(body).digest("hex");
+  let created = 0;
+  const record = {
+    id: payment,
+    order_id: order,
+    amount: 12001,
+    currency: "INR",
+    method: "upi",
+    status: "authorized",
+    captured: false,
+    amount_refunded: 0,
+  };
+  const refunds = [];
+  const sandbox = createApp({
+    ...config,
+    PAYMENT_PROVIDER: "razorpay_test",
+    RAZORPAY_KEY_ID: "rzp_test_Example",
+    RAZORPAY_KEY_SECRET: secret,
+    RAZORPAY_WEBHOOK_SECRET: hook,
+    paymentTransport: async (url, options) => {
+      const reply = (data) => ({ ok: true, json: async () => data });
+      if (url.endsWith("/orders")) {
+        created++;
+        return reply({ ...JSON.parse(options.body), id: order, status: "created" });
+      }
+      if (url.endsWith("/orders/" + order + "/payments")) return reply({ items: [record] });
+      if (url.endsWith("/payments/" + payment)) return reply(record);
+      if (url.includes("/payments/" + payment + "/refunds?")) return reply({ items: refunds });
+      throw Error("Unexpected payment request");
+    },
+  });
+  const post = (role, endpoint, body = {}) =>
+    request(sandbox)
+      .post("/api/" + endpoint)
+      .auth(tokens[role], { type: "bearer" })
+      .set("Origin", config.CLIENT_ORIGIN)
+      .send(body);
+  const notify = (event, entity, valid = true) => {
+    const raw = JSON.stringify({ event, payload: entity });
+    return request(sandbox)
+      .post("/api/payments/razorpay/webhook")
+      .set("Content-Type", "application/json")
+      .set("X-Razorpay-Signature", sign(hook, valid ? raw : raw + " "))
+      .send(raw);
+  };
+  const read = async () => (await get("student", "fees?q=Gateway")).items[0];
+  await post("admin", path).expect(403);
+  await post("student2", path).expect(404);
+  await post("student", path, { amount: 10 }).expect(400);
+  expect((await post("student", path).expect(201)).body.data).toMatchObject({
+    amount: 12001,
+    order,
+  });
+  await post("student", path).expect(201);
+  expect(created).toBe(1);
+  const confirm = "fees/online/confirm",
+    sync = "fees/online/reconcile";
+  const callback = { order, payment, signature: sign(secret, order + "|" + payment) };
+  await post("student2", sync, { order }).expect(404);
+  await post("student", confirm, { ...callback, signature: "invalid" }).expect(400);
+  await post("student", confirm, callback).expect(200);
+  expect((await read()).paid).toBe(0);
+  record.captured = true;
+  record.status = "captured";
+  const capture = (valid) => notify("payment.captured", { payment: { entity: record } }, valid);
+  await capture(false).expect(400);
+  record.amount = 100;
+  await post("student", confirm, callback).expect(502);
+  expect((await read()).paid).toBe(0);
+  record.amount = 12001;
+  await Promise.all([capture(true).expect(200), post("student", confirm, callback).expect(200)]);
+  await capture(true).expect(200);
+  const paid = await read();
+  expect(paid.payments).toHaveLength(1);
+  expect(paid.paid).toBe(12001);
+  await post("student", path).expect(409);
+  await post("admin", "fees/" + id + "/reversals", {
+    payment: paid.payments[0]._id,
+    amount: 10,
+    reason: "Duplicate correction",
+  }).expect(409);
+  refunds.push({
+    id: "rfnd_abc",
+    payment_id: payment,
+    amount: 201,
+    currency: "INR",
+    status: "processed",
+  });
+  record.amount_refunded = 201;
+  await notify("refund.processed", { refund: { entity: refunds[0] } }).expect(200);
+  await post("accountant", sync, { order }).expect(200);
+  expect((await read()).paid).toBe(11800);
+  expect((await read()).reversals).toHaveLength(1);
+  expect((await read()).onlineOrders[0].state).toBe("Partially refunded");
+  refunds.push({ ...refunds[0], id: "rfnd_xyz", amount: 11800, status: "pending" });
+  await post("student", sync, { order }).expect(200);
+  expect((await read()).paid).toBe(11800);
+  refunds[1].status = "processed";
+  record.status = "refunded";
+  record.amount_refunded = 12001;
+  await notify("refund.processed", { refund: { entity: refunds[1] } }).expect(200);
+  await capture(true).expect(200);
+  const final = await read();
+  expect(final.paid).toBe(0);
+  expect(final.payments).toHaveLength(1);
+  expect(final.reversals).toHaveLength(2);
+  expect(final.onlineOrders[0].state).toBe("Refunded");
+  await mongoose.model("Invoice").deleteOne({ _id: id });
 });
 test("targeted notices and transaction audit", async () => {
   const data = { title: "Class update", body: "See you on Monday" };
@@ -492,6 +628,63 @@ test("targeted notices and transaction audit", async () => {
   await call("faculty", "get", "audit").expect(403);
   expect((await get("admin", "audit?filter=notices")).total).toBe(2);
   expect((await get("student", "dashboard")).metrics.Notices).toBe(1);
+});
+test("one 24-hour window for partial, bulk and reasoned department corrections", async () => {
+  const base = { course: c1, date: "2020-05-04", period: 15 };
+  const save = (role, version, status, reason) =>
+    call(role, "post", reason === undefined ? "attendance" : "attendance/override", {
+      ...base,
+      rows: [{ student: users.student, version, status }],
+      reason,
+    });
+  const results = await Promise.all([
+    save("faculty", null, "Absent"),
+    save("faculty", null, "Absent"),
+  ]);
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+  expect(results.find((r) => r.status === 409).body.error.code).toBe("VERSION_CONFLICT");
+  const first = await RegisterClock.findOne(base);
+  expect(+first.lockedAt - Number(first.firstMarkedAt)).toBe(86400000);
+  expect([-1000, 0, 1000].map((delta) => expired(first.lockedAt, +first.lockedAt + delta))).toEqual(
+    [false, true, true],
+  );
+  await save("faculty", 0, "Present").expect(200);
+  expect((await RegisterClock.findOne(base)).lockedAt).toEqual(first.lockedAt);
+  const deadline = new Date(Date.now() - 1000);
+  await RegisterClock.collection.updateOne(
+    { _id: first._id },
+    { $set: { lockedAt: deadline, firstMarkedAt: new Date(+deadline - 86400000) } },
+  );
+  expect((await save("faculty", 1, "Absent").expect(409)).body.error.code).toBe(
+    "ATTENDANCE_LOCKED",
+  );
+  await call("faculty", "post", "attendance/fill", { ...base, status: "Present" }).expect(409);
+  await save("hod", 1, "Excused", "").expect(400);
+  await save("faculty", 1, "Excused", "Medical evidence").expect(403);
+  await save("hod", 1, "Excused", "Medical evidence").expect(200);
+  expect((await RegisterClock.findOne(base)).lockedAt).toEqual(deadline);
+  const log = await RegisterChange.findOne({ register: first._id, revision: 3 });
+  expect(log.changes[0]).toMatchObject({ before: "Present", after: "Excused" });
+  await save("faculty", 2, "Present").expect(409);
+  const path = "attendance/corrections";
+  const data = {
+    ...base,
+    student: users.student,
+    version: 2,
+    proposed: "Present",
+    reason: "Class sheet checked",
+  };
+  const { id } = (await call("faculty", "post", path, data).expect(201)).body.data;
+  await call("faculty", "post", path, data).expect(409);
+  expect((await get("student", path))[0].reason).toBeUndefined();
+  expect(await get("student2", path)).toHaveLength(0);
+  const decision = { request: id, approve: true, decision: "Verified supporting record" };
+  await call("faculty", "post", "attendance/decision", decision).expect(403);
+  await call("hod", "post", "attendance/decision", decision).expect(200);
+  await call("hod", "post", "attendance/decision", decision).expect(409);
+  expect((await get("student", path))[0].status).toBe("Approved");
+  expect((await RegisterClock.findOne(base)).lockedAt).toEqual(deadline);
+  await save("hod", 3, "Excused", "Restore previous record").expect(200);
 });
 test("class-wide attendance fills only missing records and performance stays course scoped", async () => {
   const data = { course: c1, date: "2020-02-03", period: 14 };
@@ -1822,4 +2015,149 @@ test("branding is public, policy writes are privileged and grade snapshots survi
     scale: { version: 1 },
   });
   expect((await get("faculty", "marks?course=" + course.id)).policy.internal).toBe(50);
+});
+
+test("finance intake needs an explicit live duty and retries preserve identity and billing", async () => {
+  const program = await Program.findOne({ code: "BT" });
+  const post = (who, path, data) => call(who, "post", "university/" + path, data);
+  const reason = "Authorised registration desk";
+  const grant = {
+    email: "accountant@college.test",
+    department: String(program.department),
+    duty: "finance_enrolment",
+    days: 2,
+    reason,
+  };
+  const offer = await Admission.create({
+    name: "Test New",
+    email: "intake@college.test",
+    program: program._id,
+    subject: "Computing",
+    status: "Offered",
+    statement: "Test only",
+    digest: randomToken(),
+  });
+  const plan = await FeePlan.create({
+    title: "First tuition",
+    semester: 1,
+    program: program._id,
+    batch: 2030,
+    dates: ["2030-07-01"],
+    lines: [{ label: "Tuition", amount: 12345 }],
+    author: users.admin,
+  });
+  const intake = (
+    await post("super_admin", "capacity", { plan: plan.id, capacity: 1, section: "N" }).expect(200)
+  ).body.data.id;
+  const data = {
+    offer: offer.id,
+    intake,
+    rollNumber: "N001",
+    evidence: "Verified offer acceptance",
+  };
+  const submit = () => post("accountant", "enrol", data);
+  await submit().expect(403);
+  await post("admin", "grant", grant).expect(403);
+  const issued = (await post("super_admin", "grant", grant).expect(200)).body.data.id;
+  expect((await get("accountant", "university")).offers.some((o) => o._id === offer.id)).toBe(true);
+  const results = await Promise.all([submit().expect(200), submit().expect(200)]);
+  const [a, b] = results.map((r) => r.body.data);
+  expect(a.erpNumber).toMatch(/^SID-/);
+  expect(a.erpNumber).toBe(b.erpNumber);
+  expect(a.invoice).toBe(b.invoice);
+  expect([a, b].filter((r) => r.temporaryPassword)).toHaveLength(1);
+  expect(await Invoice.countDocuments({ student: a.student, amount: 12345 })).toBe(1);
+  const saved = await Enrollment.findOne({ student: a.student });
+  saved.rollNumber = "N002";
+  await saved.save();
+  expect(saved.previousRolls).toContain("N001");
+  expect(saved.erpNumber).toBe(a.erpNumber);
+  await post("super_admin", "revoke", { grant: issued, reason }).expect(200);
+  await submit().expect(403);
+  const acting = (
+    await post("super_admin", "grant", {
+      ...grant,
+      email: "faculty@college.test",
+      duty: "acting_hod",
+    }).expect(200)
+  ).body.data.id;
+  expect(await Duty.exists({ _id: acting })).toBeTruthy();
+  await Duty.updateOne({ _id: acting }, { expiry: new Date(0) });
+  await call("faculty", "post", "attendance/override", {
+    course: c1,
+    date: "2020-05-04",
+    period: 15,
+    reason,
+    rows: [{ student: users.student, status: "Absent", version: 2 }],
+  }).expect(403);
+}, 15000);
+
+test("document corrections, approval, issue and revocation preserve ownership and history", async () => {
+  const path = "registry/requests";
+  const note = "Verified synthetic request";
+  const { id } = (await call("student", "post", path, { subject: "Bonafide", note }).expect(201))
+    .body.data;
+  const update = (role, status, version) =>
+    call(role, "patch", path + "/" + id, { status, note, version });
+  await update("student", "Approved", 0).expect(403);
+  await update("admin", "Issued", 0).expect(409);
+  await update("admin", "Reviewing", 0).expect(200);
+  await update("admin", "Correction requested", 1).expect(200);
+  await update("student", "Submitted", 2).expect(200);
+  await update("admin", "Reviewing", 3).expect(200);
+  await update("admin", "Approved", 4).expect(200);
+  await update("admin", "Issued", 5).expect(200);
+  const cert = (await get("student", "registry?view=certificates&q=Bonafide")).items[0];
+  expect(cert.status).toBe("Valid");
+  await update("admin", "Revoked", 6).expect(200);
+  expect((await get("student", path)).items[0].history).toHaveLength(8);
+  expect((await get("student", "registry?view=certificates&q=Bonafide")).items[0].status).toBe(
+    "Revoked",
+  );
+});
+test("timetable filters intersect authorised courses", async () => {
+  const a = await get("student", "timetable?section=B");
+  expect(a.items.every((s) => s.group.endsWith(" · B"))).toBe(true);
+  expect((await get("faculty", "timetable?batch=1900")).total).toBe(0);
+  await call("faculty", "get", "timetable?semester=17").expect(400);
+});
+
+test("legacy number migration previews and reapplies safely", async () => {
+  const row = await Enrollment.findOne({ student: users.student });
+  await Enrollment.collection.updateOne({ _id: row._id }, { $unset: { erpNumber: "" } });
+  expect(await reviewNumbers()).toMatchObject({ missing: 1, saved: 0, review: [] });
+  expect((await reviewNumbers({ apply: true })).saved).toBe(1);
+  expect((await Enrollment.findById(row._id)).erpNumber).toBe(row.erpNumber);
+  expect((await reviewNumbers({ apply: true })).saved).toBe(0);
+});
+
+test("department grants and institution mandates never disclose student corrections to apex roles", async () => {
+  const department = (await Department.findOne({ code: "CS" })).id;
+  const other = (await Department.create({ code: "LEAD", name: "Leadership test" })).id;
+  const grant = async (duty, email, scope) => {
+    const result = await call("super_admin", "post", "university/grant", {
+      duty,
+      email,
+      department: scope,
+      reason: "Synthetic mandate",
+      days: 5,
+    }).expect(200);
+    return result.body.data.id;
+  };
+  const read = (user, grant) => call(user, "post", "university/oversight", { grant });
+  const dean = await grant("dean", "faculty@college.test", department);
+  const separate = await grant("dean", "faculty@college.test", other);
+  const records = (await read("faculty", dean).expect(200)).body.data.entries;
+  expect(records.length).toBeGreaterThan(0);
+  expect(records[0].changes).toBeUndefined();
+  expect(records[0].reason).toBeUndefined();
+  expect((await read("faculty", separate).expect(200)).body.data.total).toBe(0);
+  await read("faculty2", dean).expect(403);
+  await read("student", dean).expect(403);
+  for (const duty of ["registrar", "vice_chancellor", "chancellor"]) {
+    const key = await grant(duty, "admin@college.test");
+    const report = (await read("admin", key).expect(200)).body.data;
+    expect(report.total).toBeGreaterThan(0);
+    expect(report.entries.length > 0).toBe(duty === "registrar");
+  }
 });

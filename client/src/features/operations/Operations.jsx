@@ -13,6 +13,7 @@ import Alerts from "../family/Alerts";
 import { Applications, Reports, DemoCheckout } from "./FinancePanel";
 import { balance, receiptBalance } from "./finance";
 import Reversals from "./Reversals";
+import OnlinePayments from "./OnlinePayments";
 import FeePlans, { LateFee } from "./FeePlans";
 import "./operations.css";
 
@@ -38,14 +39,16 @@ function Receipts({ row }) {
         <article key={p._id}>
           <strong>{money(p.amount)}</strong>
           <p>
-            Receipt {p.reference} · {date(p.date)}
+            Receipt {p.reference} · {date(p.date)} · {p.method || "Unspecified"}{" "}
+            {p.online && "· Razorpay test"}
           </p>
           <small>{p._id}</small>
           {row.reversals
             ?.filter((x) => x.payment === p._id && x.status === "Approved")
             .map((x) => (
               <p key={x.reviewedAt}>
-                Reversed {money(x.amount)} · {date(x.reviewedAt)}
+                {x.kind === "Refund" ? "Refund" : "Reversed"} {money(x.amount)} ·{" "}
+                {date(x.reviewedAt)} {x.refundReference}
               </p>
             ))}
           {receiptBalance(row, p) !== p.amount && (
@@ -77,6 +80,7 @@ function audience(r) {
       .join(" · ") || "Campus"
   );
 }
+import Intake from "./Intake";
 export default function Operations({ kind, task, onBack, refresh }) {
   const [editor, set] = useState(null);
   const { user, can } = useAuth();
@@ -269,8 +273,11 @@ export default function Operations({ kind, task, onBack, refresh }) {
       Actions: (r) => (
         <div className="op-actions">
           {action("Receipts", "receipt", null, r)}
+          {list.data?.onlineCheckout &&
+            ((student && balance(r) > 0) || r.onlineOrders?.length > 0) &&
+            action(student ? "Online payment" : "Online reconciliation", "online", null, r)}
           {can("reverse", "fees") &&
-            r.payments.length > 0 &&
+            r.payments.some((p) => !p.online) &&
             action(
               r.reversals?.some((x) => x.status === "Pending")
                 ? "Reversals · pending"
@@ -299,7 +306,11 @@ export default function Operations({ kind, task, onBack, refresh }) {
             !r.lateAppliedAt &&
             r.status === "Overdue" &&
             action("Apply late fee", "late", null, r)}
-          {!r.plan && !r.payments.length && !r.requests?.length && remove(r)}
+          {!r.plan &&
+            !r.onlineOrders?.length &&
+            !r.payments.length &&
+            !r.requests?.length &&
+            remove(r)}
         </div>
       ),
     },
@@ -321,6 +332,7 @@ export default function Operations({ kind, task, onBack, refresh }) {
   }[kind];
   return (
     <div className="ops">
+      {kind === "fees" && ["super_admin", "accountant"].includes(user.role) && <Intake />}
       {task && (
         <button className="op-link" onClick={onBack}>
           ← Assignments
@@ -409,7 +421,15 @@ export default function Operations({ kind, task, onBack, refresh }) {
       </Card>
       {editor && (
         <Modal title={editor.label} onClose={() => set(null)}>
-          {editor.mode === "late" ? (
+          {editor.mode === "online" ? (
+            <OnlinePayments
+              row={editor.row}
+              done={() => {
+                set(null);
+                list.reload();
+              }}
+            />
+          ) : editor.mode === "late" ? (
             <LateFee
               row={editor.row}
               done={() => {

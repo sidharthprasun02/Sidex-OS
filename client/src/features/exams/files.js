@@ -99,7 +99,7 @@ export function report({ exam: e, items }) {
   ];
   return csv(rows);
 }
-export function calendar(e) {
+export function calendar(e, area = "Exams") {
   const stamp = (date) =>
     date
       .toISOString()
@@ -110,7 +110,7 @@ export function calendar(e) {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Sidex OS//Exams//EN",
+    "PRODID:-//Sidex OS//" + (area === "Timetable" ? "Timetable" : "Exams") + "//EN",
     "BEGIN:VEVENT",
     "UID:" + e._id + "@campus-os",
     "SEQUENCE:" + e.version,

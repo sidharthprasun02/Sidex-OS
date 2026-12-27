@@ -1,3 +1,5 @@
+import { Duty, activeDuty } from "../models/Duty.js";
+import { guardRegister, timing, conflict } from "./registerClock.js";
 import { active, working, scaleFor, checkScore } from "../config/rules.js";
 import { Course, Enrollment } from "../models/Academic.js";
 import { Types } from "mongoose";
@@ -49,10 +51,10 @@ export async function register(actor, kind, query) {
       department: course.department,
       name: regex,
     });
-    filter.$or = [{ rollNumber: regex }, { student: { $in: ids } }];
+    filter.$or = [{ erpNumber: regex }, { rollNumber: regex }, { student: { $in: ids } }];
   }
   const enrolled = await Enrollment.find(filter)
-    .select("student rollNumber")
+    .select("student rollNumber erpNumber")
     .populate("student", "name")
     .lean();
   const where = { course: course._id, student: { $in: enrolled.map((e) => e.student._id) } };
@@ -62,11 +64,12 @@ export async function register(actor, kind, query) {
   ).lean();
   const indexed = new Map(records.map((r) => [String(r.student), r]));
   const summary = attendance ? await summaries(where, "student") : null;
-  const rows = enrolled.map(({ student, rollNumber }) => {
+  const rows = enrolled.map(({ student, rollNumber, erpNumber }) => {
     const record = indexed.get(String(student._id));
     return {
       _id: student._id,
       name: student.name,
+      erpNumber,
       rollNumber,
       version: record?.__v ?? null,
       ...(attendance
@@ -92,49 +95,66 @@ export async function register(actor, kind, query) {
     ...pageOf(matches, query),
     policy: attendance ? policy : { ...policy, ...(exam?.scale || (await scaleFor(course._id))) },
     roster: enrolled.length,
+    actingHead:
+      attendance &&
+      actor.role === "faculty" &&
+      !!(await Duty.exists(activeDuty(actor, "acting_hod"))),
+    ...(attendance ? { clock: await timing(query) } : {}),
     exam,
   };
 }
-export async function writeRegister(actor, kind, input) {
+export async function writeRegister(original, kind, input) {
+  return mutate(() => saveRegister(original, kind, input));
+}
+// Called only inside mutate(), including review of a correction.
+export async function saveRegister(original, kind, input) {
   const attendance = kind === "attendance",
     Model = attendance ? Attendance : Mark;
-  return mutate(async () => {
-    const course = await target("courses", input.course, actor);
-    if (!attendance && (await Exam.exists({ course: course._id })))
-      fail(409, "Use Examinations to manage this course’s marks.");
-    if (attendance && !working(input.date))
-      fail(400, "That date is outside the academic working calendar.");
-    const scale = attendance ? null : await scaleFor(course._id);
-    const students = input.rows.map((r) => r.student);
-    if (
-      new Set(students).size !== students.length ||
-      (await Enrollment.countDocuments({ ...cohort(course), student: { $in: students } })) !==
-        students.length
-    )
-      fail(400, "Each student must be enrolled in this class and appear once.");
-    const key = {
-      course: course._id,
-      ...(attendance ? { date: input.date, period: input.period } : {}),
-    };
-    const existing = await Model.find({ ...key, student: { $in: students } }).lean();
-    const versions = new Map(existing.map((r) => [String(r.student), r.__v]));
-    const operations = input.rows.map(({ student, version, ...data }) => {
-      if ((versions.get(student) ?? null) !== version)
-        fail(409, "Someone changed this register. Reload it before saving.");
-      if (scale) checkScore(scale, data);
-      const values = { ...data, ...(scale ? { scale } : {}), updatedBy: actor._id };
-      return version === null
-        ? { insertOne: { document: { ...key, student, ...values, __v: 0 } } }
-        : {
-            updateOne: {
-              filter: { ...key, student, __v: version },
-              update: { $set: values, $inc: { __v: 1 } },
-            },
-          };
-    });
-    await Model.bulkWrite(operations);
-    return { saved: students.length };
+  let actor = original;
+  if (attendance && input.reason && actor.role === "faculty") {
+    const grant = await Duty.findOne(activeDuty(actor, "acting_hod"));
+    if (!grant) fail(403, "No active HOD assignment.");
+    actor = { _id: actor._id, department: grant.department, role: "hod" };
+  }
+  const course = await target("courses", input.course, actor);
+  if (!attendance && (await Exam.exists({ course: course._id })))
+    fail(409, "Use Examinations to manage this course’s marks.");
+  if (attendance && !working(input.date))
+    fail(400, "That date is outside the academic working calendar.");
+  const scale = attendance ? null : await scaleFor(course._id);
+  const students = input.rows.map((r) => r.student);
+  if (
+    new Set(students).size !== students.length ||
+    (await Enrollment.countDocuments({ ...cohort(course), student: { $in: students } })) !==
+      students.length
+  )
+    fail(400, "Each student must be enrolled in this class and appear once.");
+  const key = {
+    course: course._id,
+    ...(attendance ? { date: input.date, period: input.period } : {}),
+  };
+  const existing = await Model.find({ ...key, student: { $in: students } }).lean();
+  const versions = new Map(existing.map((r) => [String(r.student), r.__v]));
+  const operations = input.rows.map(({ student, version, ...data }) => {
+    if ((versions.get(student) ?? null) !== version) conflict();
+    if (scale) checkScore(scale, data);
+    const values = { ...data, ...(scale ? { scale } : {}), updatedBy: actor._id };
+    return version === null
+      ? { insertOne: { document: { ...key, student, ...values, __v: 0 } } }
+      : {
+          updateOne: {
+            filter: { ...key, student, __v: version },
+            update: { $set: values, $inc: { __v: 1 } },
+          },
+        };
   });
+  const finish = attendance
+    ? await guardRegister(actor, course, key, input.rows, existing, input.reason)
+    : null;
+  const result = await Model.bulkWrite(operations);
+  if (result.insertedCount + result.matchedCount !== operations.length) conflict();
+  if (finish) await finish();
+  return { saved: students.length };
 }
 async function attendanceCalendar(student, rows) {
   const filter = { student, course: { $in: rows.map((r) => r._id) } };
@@ -267,17 +287,35 @@ export async function history(actor, query) {
     query,
   );
 }
+export function upcomingSlot(day, start, now = Date.now()) {
+  const ist = new Date(now + 19800000);
+  const offset = (day - (ist.getUTCDay() || 7) + 7) % 7;
+  for (let i = offset; i < 90; i += 7) {
+    const date = new Date(ist.getTime() + i * 86400000).toISOString().slice(0, 10);
+    if (working(date) && Date.parse(date + "T" + start + ":00+05:30") >= now) return date;
+  }
+  return null;
+}
 export async function weekly(actor, query) {
-  const allowed = await Course.find(await scope(actor, "courses"))
+  const allowed = await Course.find({
+    ...Object.fromEntries(
+      ["section", "batch", "semester"].filter((k) => query[k]).map((k) => [k, query[k]]),
+    ),
+    $and: [await scope(actor, "courses")],
+  })
     .populate("faculty", "name")
     .populate("program", "code")
     .lean();
-  const courses = new Map(allowed.map((c) => [String(c._id), c]));
-  const filter = { course: { $in: allowed.map((c) => c._id) } };
+  const courses = new Map(
+    allowed
+      .filter((c) => !query.program || c.program?.code === query.program)
+      .map((c) => [String(c._id), c]),
+  );
+  const filter = { course: { $in: [...courses.keys()] } };
   if (query.day) filter.day = query.day;
   if (query.course)
     filter.course = {
-      $in: allowed.filter((c) => String(c._id) === query.course).map((c) => c._id),
+      $in: courses.has(query.course) ? [query.course] : [],
     };
   const slots = await Slot.find(filter).lean();
   const search = literal(query.q);
@@ -300,7 +338,10 @@ export async function weekly(actor, query) {
       };
     })
     .filter((r) => search.test([r.name, r.code, r.room, r.faculty, r.group].join(" ")));
-  return pageOf(rows, query);
+  const page = pageOf(rows, query);
+  const now = Date.now();
+  for (const row of page.items) row.nextDate = upcomingSlot(row.day, row.start, now);
+  return page;
 }
 export async function schedule(actor, data, id, remove = false) {
   return mutate(async () => {

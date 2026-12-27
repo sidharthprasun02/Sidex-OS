@@ -1,6 +1,7 @@
 import { User } from "../models/User.js";
 import {
   initAcademic,
+  numberFor,
   Department,
   Program,
   Course,
@@ -63,6 +64,6 @@ export async function seedCatalog() {
   await upsert(
     Enrollment,
     { student: people.student._id },
-    { ...cohort, batch: 2026, rollNumber: "CS26001" },
+    { ...cohort, batch: 2026, rollNumber: "CS26001", erpNumber: numberFor(people.student._id) },
   );
 }

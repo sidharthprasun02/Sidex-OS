@@ -1,0 +1,245 @@
+import { useState } from "react";
+import { api, message } from "../../api/http";
+import { useAuth } from "../../hooks/useAuth";
+import { Button, Modal } from "../../components/ui";
+
+export default function Intake() {
+  const { user, announce } = useAuth();
+  const [duty, choose] = useState("finance_enrolment");
+  const manager = user.role === "super_admin";
+  const [data, set] = useState(null),
+    [busy, wait] = useState(false),
+    [error, fail] = useState(""),
+    [result, show] = useState(null),
+    [offer, pick] = useState("");
+  async function load(action, values) {
+    if (busy) return;
+    wait(true);
+    fail("");
+    try {
+      if (action) {
+        const response = await api.post("/university/" + action, values);
+        show(response.data.data);
+        announce("Saved.");
+      }
+      set((await api.get("/university")).data.data);
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      wait(false);
+    }
+  }
+  function form(action, title, fields) {
+    return (
+      <form
+        className="record-form my-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const values = Object.fromEntries(new FormData(e.currentTarget));
+          for (const k of ["capacity", "days"]) if (k in values) values[k] = Number(values[k]);
+          load(action, values);
+        }}
+      >
+        <h3>{title}</h3>
+        {fields}
+        <Button busy={busy}>{title}</Button>
+      </form>
+    );
+  }
+  const reason = (
+    <label>
+      Reason
+      <input name="reason" required minLength={8} maxLength={300} />
+    </label>
+  );
+  return (
+    <>
+      <button
+        className="op-link"
+        disabled={busy}
+        onClick={() => {
+          set({});
+          load();
+        }}
+      >
+        {manager ? "Duties and intake" : "Finance enrolment"}
+      </button>
+      {data && (
+        <Modal
+          title={manager ? "Department responsibilities" : "Finance enrolment"}
+          onClose={() => {
+            if (!busy) {
+              set(null);
+              show(null);
+              pick("");
+            }
+          }}
+        >
+          {error && <p role="alert">{error}</p>}
+          {busy && <p>Working…</p>}
+          {result?.erpNumber && (
+            <div role="status">
+              Enrolled · {result.erpNumber}
+              {result.temporaryPassword && (
+                <p>
+                  Copy the temporary password now and hand it to the verified student securely. It
+                  appears once. <strong>{result.temporaryPassword}</strong>
+                </p>
+              )}
+            </div>
+          )}
+          {data.duties && (
+            <>
+              {manager && <p>{data.academicEscalation.join(" → ")}</p>}
+              {!data.duties.length && <p>No active assignments.</p>}
+              {data.duties.map((d) => (
+                <div key={d._id}>
+                  <p>
+                    {d.holder?.name} · {d.duty.replaceAll("_", " ")} ·{" "}
+                    {d.department?.name || "Institution"} · until{" "}
+                    {new Date(d.expiry).toLocaleString()}
+                  </p>
+                  {manager &&
+                    form(
+                      "revoke",
+                      "Revoke duty",
+                      <>
+                        <input type="hidden" name="grant" value={d._id} />
+                        {reason}
+                      </>,
+                    )}
+                </div>
+              ))}
+              {manager && (
+                <>
+                  {form(
+                    "grant",
+                    "Assign duty",
+                    <>
+                      <label>
+                        Staff email
+                        <input name="email" type="email" required />
+                      </label>
+                      <label>
+                        Duty
+                        <select name="duty" value={duty} onChange={(e) => choose(e.target.value)}>
+                          <option value="dean">Faculty · Dean review</option>
+                          <option value="registrar">Office admin · Registrar review</option>
+                          <option value="vice_chancellor">
+                            Office admin · Vice Chancellor summary
+                          </option>
+                          <option value="chancellor">Office admin · Chancellor summary</option>
+                          <option value="finance_enrolment">Accountant · enrolment</option>
+                          <option value="acting_hod">Faculty · attendance overrides</option>
+                        </select>
+                      </label>
+                      {["dean", "finance_enrolment", "acting_hod"].includes(duty) ? (
+                        <label>
+                          Department
+                          <select name="department" required>
+                            {data.departments.map((p) => (
+                              <option key={p._id} value={p._id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : (
+                        <p>Scope · Entire institution</p>
+                      )}
+                      <label>
+                        Days
+                        <input type="number" min="1" max="365" name="days" required />
+                      </label>
+                      {reason}
+                    </>,
+                  )}
+                  {data.plans.length ? (
+                    form(
+                      "capacity",
+                      "Open section intake",
+                      <>
+                        <label>
+                          First semester fee plan
+                          <select name="plan" required>
+                            {data.plans.map((p) => (
+                              <option key={p._id} value={p._id}>
+                                {p.program?.code} · {p.batch} · {p.title}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          Section
+                          <input name="section" required maxLength={20} />
+                        </label>
+                        <label>
+                          Seat limit
+                          <input name="capacity" required min="1" max="5000" type="number" />
+                        </label>
+                      </>,
+                    )
+                  ) : (
+                    <p>Create a first-semester fee plan to open an intake.</p>
+                  )}
+                </>
+              )}
+              {data.offers &&
+                (data.offers.length ? (
+                  form(
+                    "enrol",
+                    "Enrol and issue invoices",
+                    <>
+                      <label>
+                        Accepted offer
+                        <select
+                          name="offer"
+                          value={offer}
+                          onChange={(e) => pick(e.target.value)}
+                          required
+                        >
+                          <option value="">Choose offer</option>
+                          {data.offers.map((o) => (
+                            <option key={o._id} value={o._id}>
+                              {o.name} · {o.subject}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Section and fees
+                        <select name="intake" required key={offer}>
+                          <option value="">Choose intake</option>
+                          {data.intakes
+                            .filter(
+                              (i) =>
+                                i.plan?.program ===
+                                data.offers.find((o) => o._id === offer)?.program,
+                            )
+                            .map((i) => (
+                              <option key={i._id} value={i._id}>
+                                {i.plan.batch} · {i.section} · {i.plan.title}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label>
+                        Class roll
+                        <input name="rollNumber" required maxLength={20} />
+                      </label>
+                      <label>
+                        Verified acceptance reference
+                        <input name="evidence" required minLength={8} maxLength={300} />
+                      </label>
+                    </>,
+                  )
+                ) : (
+                  <p>No outstanding offers for your departments.</p>
+                ))}
+            </>
+          )}
+        </Modal>
+      )}
+    </>
+  );
+}

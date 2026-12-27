@@ -81,7 +81,7 @@ feePlans.get("/fees/plans", allow, async (req, res) => {
   ok(res, { items, total: await FeePlan.countDocuments(filter), page, size });
 });
 const share = (n, i, count) => Math.floor(n / count) + (i < n % count ? 1 : 0);
-async function preview(planId, section) {
+export async function preview(planId, section) {
   const plan = await FeePlan.findById(planId)
     .populate({ path: "program", populate: { path: "department", select: "name" } })
     .lean();

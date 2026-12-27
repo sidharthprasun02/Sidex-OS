@@ -8,9 +8,12 @@ export function track(req, res, next) {
 // Called inside the same transaction as each domain mutation. Never persist request bodies.
 export async function logMutation(result) {
   const req = context.getStore();
-  if (!req) return;
-  const [resource, id, verb] = req.path.slice(1).split("/");
+  if (!req || result?.replayed === true) return;
+  const [resource, id, verb] = (
+    req.baseUrl === "/api/university" ? "university/" + req.path.slice(1) : req.path.slice(1)
+  ).split("/");
   const action =
+    (resource === "university" ? id : null) ||
     verb ||
     (["administration", "attendance"].includes(resource) && id ? id : null) ||
     { PATCH: "update", DELETE: "delete" }[req.method] ||
@@ -20,7 +23,12 @@ export async function logMutation(result) {
     name: req.user.name,
     resource: req.identityAction ? "desk" : req.auditCourse ? "attendance" : resource,
     action: req.identityAction || (req.auditCourse ? "checkin" : action),
-    target: req.auditCourse || result?.id || id || req.body.course,
+    target:
+      req.auditCourse ||
+      result?.id ||
+      (resource === "attendance" ? req.body.course : null) ||
+      id ||
+      req.body.course,
     count: result?.saved || 1,
   });
 }

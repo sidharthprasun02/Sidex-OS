@@ -90,6 +90,7 @@ for (const [key, [filters, sorts]] of Object.entries(resources)) {
       if (!parsed.success) fail(400, "Invalid list parameters.");
       const result = await list(req.user, key, parsed.data);
       if (key === "fees" && res.locals.demoCheckout) result.demoCheckout = true;
+      if (key === "fees" && res.locals.onlineCheckout) result.onlineCheckout = true;
       ok(res, result);
     },
   );
@@ -130,11 +131,17 @@ operations.post(
       if (!invoice) fail(404, "Invoice unavailable.");
       const reference = "DEMO-" + req.body.attempt.toUpperCase();
       if (req.body.outcome === "Declined") fail(409, "Test payment declined. No balance change.");
+      const prior = invoice.payments.find((p) => p.reference === reference);
+      if (prior) {
+        if (prior.amount !== req.body.amount || prior.method !== "Demo")
+          fail(409, "Payment attempt changed.");
+        return { id: invoice.id, reference, replayed: true };
+      }
       recordPayment(invoice, { amount: req.body.amount, reference, method: "Demo" }, req.user);
       await invoice.save();
       return { id: invoice.id, reference };
     });
-    ok(res, result, 201);
+    ok(res, result, result.replayed ? 200 : 201);
   },
 );
 write(
@@ -203,6 +210,7 @@ write("delete", "/fees/:id", "delete", {}, async (user, data, key) => {
   const row = await Invoice.findOneAndDelete({
     _id: key,
     plan: null,
+    "onlineOrders.0": { $exists: false },
     paid: 0,
     "payments.0": { $exists: false },
     "requests.0": { $exists: false },

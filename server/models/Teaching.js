@@ -27,6 +27,60 @@ function model(name, fields, index) {
   if (fields.student) schema.index({ student: 1, course: 1 });
   return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
+const lectureKey = { course: 1, date: 1, period: 1 };
+export const RegisterClock = model(
+  "RegisterClock",
+  {
+    course: ref("Course"),
+    date: { type: String, required: true },
+    period: { type: Number, required: true },
+    firstMarkedAt: { type: Date, immutable: true },
+    lockedAt: { type: Date, required: true, immutable: true },
+    teacher: ref("User"),
+    roster: [ref("User")],
+    editor: ref("User"),
+    revision: { type: Number, default: 0 },
+  },
+  lectureKey,
+);
+const correctionSchema = new Schema(
+  {
+    course: ref("Course"),
+    department: ref("Department"),
+    student: ref("User"),
+    author: ref("User"),
+    date: { type: String, required: true },
+    period: { type: Number, required: true },
+    version: Number,
+    before: String,
+    proposed: { type: String, enum: ["Present", "Absent", "Excused"], required: true },
+    reason: { type: String, required: true, maxlength: 400 },
+    decision: String,
+    reviewer: { type: Schema.Types.ObjectId, ref: "User" },
+    status: { type: String, enum: ["Pending", "Approved", "Rejected"], default: "Pending" },
+  },
+  { timestamps: true, strict: "throw" },
+);
+correctionSchema.index(
+  { ...lectureKey, student: 1 },
+  { unique: true, partialFilterExpression: { status: "Pending" } },
+);
+correctionSchema.index({ department: 1, status: 1, createdAt: -1 });
+correctionSchema.index({ author: 1, createdAt: -1 });
+correctionSchema.index({ student: 1, createdAt: -1 });
+export const Correction = tenantModel("Correction", correctionSchema, "erp_attendance_corrections");
+export const RegisterChange = model(
+  "RegisterChange",
+  {
+    register: ref("RegisterClock"),
+    revision: Number,
+    editor: ref("User"),
+    department: ref("Department"),
+    reason: String,
+    changes: [{ student: ref("User"), before: String, after: String }],
+  },
+  { register: 1, revision: 1 },
+);
 export const Attendance = model(
   "Attendance",
   {
@@ -113,4 +167,13 @@ export async function scheduledExams(filter, limit = 0) {
   return limit ? rows.slice(0, limit) : rows;
 }
 export const initTeaching = () =>
-  Promise.all([Attendance.init(), Mark.init(), Slot.init(), Exam.init(), Supplement.init()]);
+  Promise.all([
+    Correction.init(),
+    RegisterClock.init(),
+    RegisterChange.init(),
+    Attendance.init(),
+    Mark.init(),
+    Slot.init(),
+    Exam.init(),
+    Supplement.init(),
+  ]);

@@ -170,6 +170,10 @@ See [Examinations](PHASE-9.md) for seating, eligibility, invigilation, moderatio
 
 Students can plan attendance, see today's timetable and upcoming work, and download their own semester marksheets and digital ID. See [Phase 8](PHASE-8.md) for calculations and verification.
 
+## University demo with two colleges
+
+After installing the locked dependencies in client and server, run `node demo.mjs` from the repository root. Use `node demo.mjs --test` for a disposable Chrome test. See the [implementation matrix and setup](docs/implementation-status.md), [upgrade runbook](docs/upgrade-runbook.md) and [release gates](docs/release-checklist.md). Use synthetic records only.
+
 ## Local demo
 
 Install Node 22.16+ with npm. In two terminals at the repository root run the following commands.

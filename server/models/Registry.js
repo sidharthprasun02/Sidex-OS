@@ -23,6 +23,14 @@ export const Admission = model(
     },
     reply: String,
     reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    conversion: {
+      student: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      erpNumber: String,
+      invoice: { type: mongoose.Schema.Types.ObjectId, ref: "Invoice" },
+      operator: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      evidence: String,
+      at: Date,
+    },
   },
   { status: 1, createdAt: -1 },
 );
@@ -51,4 +59,23 @@ export const Scheme = model(
     closed: { type: Boolean, default: false },
   },
   { closed: 1, deadline: 1 },
+);
+
+export const DocumentRequest = model(
+  "DocumentRequest",
+  {
+    student: ref("User"),
+    subject: line(60),
+    status: line(40),
+    certificate: { type: mongoose.Schema.Types.ObjectId, ref: "Certificate" },
+    history: [
+      {
+        status: line(40),
+        note: line(300),
+        actor: ref("User"),
+        at: { type: Date, default: Date.now },
+      },
+    ],
+  },
+  { student: 1, createdAt: -1 },
 );

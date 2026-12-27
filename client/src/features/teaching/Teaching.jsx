@@ -1,4 +1,6 @@
 import { useAuth } from "../../hooks/useAuth";
+import Oversight from "./Oversight";
+import Corrections from "./Corrections";
 import Register from "./Register";
 import Timetable from "./Timetable";
 import Results from "./Results";
@@ -17,6 +19,8 @@ export default function Teaching({ kind }) {
               : "Marks"
             : "Timetable"}
       </h1>
+      {kind === "attendance" && ["faculty", "admin"].includes(user.role) && <Oversight />}
+      {kind === "attendance" && student && <Corrections />}
       {kind === "timetable" ? (
         <Timetable />
       ) : student ? (

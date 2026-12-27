@@ -17,6 +17,10 @@ export function config(env = process.env) {
       );
     });
   const schema = z.object({
+    PAYMENT_PROVIDER: z.enum(["disabled", "razorpay_test"]).default("disabled"),
+    RAZORPAY_KEY_ID: z.string().optional(),
+    RAZORPAY_KEY_SECRET: z.string().optional(),
+    RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
     MULTI_TENANT: z
       .enum(["true", "false"])
       .default("false")
@@ -62,6 +66,18 @@ export function config(env = process.env) {
   if (Boolean(result.data.MAIL_SECRET) !== Boolean(result.data.MAIL_RELAY_URL))
     throw new Error("Set MAIL_SECRET and MAIL_RELAY_URL together.");
   const cfg = result.data;
+  if (
+    cfg.PAYMENT_PROVIDER === "razorpay_test" &&
+    (production ||
+      cfg.MULTI_TENANT ||
+      !/^rzp_test_[A-Za-z0-9]+$/.test(cfg.RAZORPAY_KEY_ID || "") ||
+      !cfg.RAZORPAY_KEY_SECRET?.trim() ||
+      !cfg.RAZORPAY_WEBHOOK_SECRET?.trim() ||
+      cfg.RAZORPAY_KEY_SECRET === cfg.RAZORPAY_WEBHOOK_SECRET)
+  )
+    throw Error(
+      "Use separate Razorpay test credentials and webhook secret in single-campus development only.",
+    );
   if (
     cfg.MULTI_TENANT &&
     (!cfg.PLATFORM_BASE ||

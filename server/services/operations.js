@@ -155,7 +155,9 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
       if (user.role === "student") {
         r.reversals = (r.reversals || [])
           .filter((x) => x.status === "Approved")
-          .map(({ payment, amount, status, reviewedAt }) => ({
+          .map(({ payment, amount, status, reviewedAt, kind, refundReference }) => ({
+            kind,
+            refundReference,
             payment,
             amount,
             status,

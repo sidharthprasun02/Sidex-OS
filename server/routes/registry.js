@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { Admission, Certificate, Scheme } from "../models/Registry.js";
+import { DocumentRequest, Admission, Certificate, Scheme } from "../models/Registry.js";
 import { Allocation } from "../models/Campus.js";
 import { User } from "../models/User.js";
 import { Program } from "../models/Academic.js";
@@ -247,11 +247,130 @@ export function registry(config) {
                   { $set: { closed: true } },
                 );
             if (!row) fail(409, "Record already closed.");
+            if (cert && (await DocumentRequest.exists({ certificate: row._id })))
+              fail(409, "Revoke from Document requests with a reason.");
             return { id: row.id };
           }),
         );
       },
     );
   }
+  const transitions = {
+    Submitted: ["Reviewing"],
+    Reviewing: ["Correction requested", "Approved", "Rejected"],
+    "Correction requested": ["Submitted"],
+    Approved: ["Issued"],
+    Issued: ["Collected", "Revoked"],
+    Collected: ["Revoked"],
+  };
+  const subjects = [
+    "Bonafide",
+    "Character",
+    "Migration",
+    "Transfer",
+    "Provisional degree",
+    "Transcript",
+    "Fee structure",
+    "No dues",
+    "Duplicate ID",
+  ];
+  router.get("/requests", permit("documents"), async (req, res) => {
+    const student = req.user.role === "student";
+    const query = DocumentRequest.find(student ? { student: req.user._id } : {})
+      .sort({ updatedAt: -1 })
+      .limit(100);
+    if (!student) query.populate("student", "name");
+    const records = await query.lean();
+    ok(res, {
+      subjects,
+      items: records.map((r) => ({
+        id: r._id,
+        name: r.student?.name,
+        status: r.status,
+        subject: r.subject,
+        history: r.history.map(({ status, note, at }) => ({ status, note, at })),
+        version: r.__v,
+        actions: (transitions[r.status] || []).filter((v) => student === (v === "Submitted")),
+      })),
+    });
+  });
+  router.post(
+    "/requests",
+    permit("documents"),
+    body({ subject: z.enum(subjects), note: line(5, 300) }),
+    async (req, res) => {
+      if (req.user.role !== "student") fail(403, "Students only.");
+      ok(
+        res,
+        await mutate(async () => {
+          const student = req.user._id,
+            { subject, note } = req.body;
+          if (
+            await DocumentRequest.exists({
+              student,
+              subject,
+              status: { $nin: ["Rejected", "Revoked", "Collected"] },
+            })
+          )
+            fail(409, "You already have an open request.");
+          const record = await DocumentRequest.create({
+            student,
+            subject,
+            status: "Submitted",
+            history: [{ status: "Submitted", actor: student, note }],
+          });
+          return { id: record.id };
+        }),
+        201,
+      );
+    },
+  );
+  router.patch(
+    "/requests/:id",
+    permit("documents"),
+    body({ version: z.number().int().min(0), status: line(3, 40), note: line(5, 300) }),
+    async (req, res) => {
+      if (!id.safeParse(req.params.id).success) fail(400, "Invalid request.");
+      const student = req.user.role === "student";
+      const { status, note, version } = req.body;
+      if (student !== (status === "Submitted")) fail(403, "Action unavailable.");
+      ok(
+        res,
+        await mutate(async () => {
+          const r = await DocumentRequest.findOne({
+            _id: req.params.id,
+            ...(student ? { student: req.user._id } : {}),
+          });
+          if (!r) fail(404, "Request unavailable.");
+          if (r.__v !== version || !transitions[r.status]?.includes(status))
+            fail(409, "Check the current status and reload.");
+          if (status === "Issued") {
+            const account = await User.findById(r.student);
+            if (!account?.active) fail(409, "Student unavailable.");
+            r.certificate = (
+              await Certificate.create({
+                student: r.student,
+                name: account.name,
+                subject: r.subject,
+                description: note,
+                issuer: req.user._id,
+                issued: today(),
+              })
+            )._id;
+          }
+          if (status === "Revoked")
+            await Certificate.updateOne(
+              { _id: r.certificate },
+              { $set: { status: "Revoked", revoked: today() } },
+            );
+          r.history.push({ status, note, actor: req.user._id });
+          r.status = status;
+          r.increment();
+          await r.save();
+          return { id: r.id };
+        }),
+      );
+    },
+  );
   return router;
 }

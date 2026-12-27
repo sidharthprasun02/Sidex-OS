@@ -24,6 +24,7 @@ test("seating sheets omit grades and protect spreadsheet cells", async () => {
 });
 test("calendar converts IST to UTC and escapes separators", async () => {
   const ics = await calendar(e).text();
+  assert.ok((await calendar(e, "Timetable").text()).includes("//Timetable//EN"));
   assert.ok(ics.includes("DTSTART:20261215T040000Z"));
   assert.ok(ics.includes("DTEND:20261215T060000Z"));
   assert.ok(ics.includes("Final\\, theory"));

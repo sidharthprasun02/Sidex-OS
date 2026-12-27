@@ -1,5 +1,7 @@
-import { tenantModel } from "../config/tenant.js";
+import { createHash } from "node:crypto";
+import { tenantModel, current } from "../config/tenant.js";
 import mongoose from "mongoose";
+import { Duty, Intake } from "./Duty.js";
 import { initInstitution } from "./Institution.js";
 mongoose.set("transactionAsyncLocalStorage", true);
 import { User } from "./User.js";
@@ -8,7 +10,7 @@ import { initOperations } from "./Operations.js";
 import { Company, Opening, Application } from "./Careers.js";
 import { Facility, Allocation } from "./Campus.js";
 import { Feedback, Grievance } from "./Support.js";
-import { Admission, Certificate, Scheme } from "./Registry.js";
+import { DocumentRequest, Admission, Certificate, Scheme } from "./Registry.js";
 const { Schema } = mongoose;
 const ref = (model) => ({
   type: Schema.Types.ObjectId,
@@ -19,9 +21,29 @@ const ref = (model) => ({
 const text = { type: String, trim: true, required: true, maxlength: 100 };
 const code = { ...text, uppercase: true, maxlength: 20, match: /^[A-Z0-9][A-Z0-9_-]*$/ };
 const term = { type: Number, required: true, min: 1, max: 16, validate: Number.isInteger };
+// User ObjectIds survive roll, cohort and credential changes. Freeze the result on issue.
+export function numberFor(student) {
+  const digest = createHash("sha256")
+    .update((current()?.tenant._id || "single") + ":" + String(student))
+    .digest("hex")
+    .slice(0, 24)
+    .toUpperCase();
+  return "SID-" + digest.match(/.{6}/g).join("-");
+}
 function model(name, fields, indexes = []) {
   const schema = new Schema(fields, { timestamps: true, strict: "throw" });
   for (const index of indexes) schema.index(index, { unique: true });
+  if (name === "Enrollment") {
+    schema.index({ erpNumber: 1 }, { unique: true, sparse: true });
+    schema.pre("validate", function () {
+      if (this.isNew && this.student) this.erpNumber = numberFor(this.student);
+      if (!this.isNew && this.isModified("rollNumber"))
+        this.previousRolls.addToSet(this.$locals.originalRoll);
+    });
+    schema.post("init", function (doc) {
+      doc.$locals.originalRoll = doc.rollNumber;
+    });
+  }
   if (name === "Enrollment")
     schema.index({ program: 1, batch: 1, semester: 1, section: 1, rollNumber: 1 });
   if (name === "Course") schema.index({ faculty: 1, code: 1 });
@@ -60,6 +82,8 @@ export const Enrollment = model(
     ...cohort,
     student: ref("User"),
     rollNumber: code,
+    erpNumber: { type: String, immutable: true },
+    previousRolls: [String],
     term: { type: Schema.Types.ObjectId, ref: "AcademicTerm", index: true },
     transitions: [
       { from: Number, to: Number, term: ref("AcademicTerm"), actor: ref("User"), date: Date },
@@ -105,7 +129,7 @@ export const resources = {
 };
 export const initAcademic = async () => {
   await initInstitution();
-  await Promise.all([Admission.init(), Certificate.init(), Scheme.init()]);
+  await Promise.all([DocumentRequest.init(), Admission.init(), Certificate.init(), Scheme.init()]);
   await Promise.all([Feedback.init(), Grievance.init()]);
   await initTeaching();
   await initOperations();
@@ -114,6 +138,8 @@ export const initAcademic = async () => {
   return Promise.all(
     [
       ...Object.values(resources),
+      Duty,
+      Intake,
       AcademicTerm,
       StudentIdentity,
       StudentProfile,

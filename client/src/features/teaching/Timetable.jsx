@@ -131,6 +131,35 @@ export default function Timetable() {
     ),
     Faculty: (r) => r.faculty,
     Room: (r) => r.room,
+    "Next scheduled class": (r) =>
+      r.nextDate ? (
+        <button
+          className="student-link"
+          onClick={async () => {
+            try {
+              const { calendar, download } = await import("../exams/files");
+              download(
+                calendar(
+                  {
+                    ...r,
+                    _id: r._id + "-" + r.nextDate,
+                    date: r.nextDate,
+                    title: r.name + " · " + r.group,
+                  },
+                  "Timetable",
+                ),
+                r.code + "-" + r.nextDate + ".ics",
+              );
+            } catch {
+              announce("Calendar export unavailable. Try again.");
+            }
+          }}
+        >
+          Calendar · {r.nextDate}
+        </button>
+      ) : (
+        "No working date in 90 days"
+      ),
     ...(edit
       ? {
           Actions: (r) => (
@@ -176,6 +205,24 @@ export default function Timetable() {
             </option>
           ))}
         </select>
+        {["program", "batch", "semester", "section"].map((key) => (
+          <input
+            key={key}
+            aria-label={key}
+            placeholder={
+              {
+                program: "Program code",
+                batch: "Batch year",
+                semester: "Semester",
+                section: "Section",
+              }[key]
+            }
+            type={["section", "program"].includes(key) ? "text" : "number"}
+            value={list.params[key] || ""}
+            onChange={(e) => list.change({ [key]: e.target.value || undefined })}
+          />
+        ))}
+        <button onClick={() => window.print()}>Print this page</button>
       </Tools>
       <Card>
         <Records

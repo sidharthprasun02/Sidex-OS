@@ -101,6 +101,34 @@ export const Invoice = model(
     creditNote: String,
     lateFee: Number,
     lateAppliedAt: Date,
+    onlineOrders: [
+      {
+        provider: String,
+        remote: String,
+        amount: money,
+        started: Date,
+        checked: Date,
+        state: {
+          type: String,
+          enum: [
+            "Creating",
+            "Unavailable",
+            "Open",
+            "Failed",
+            "Authorized",
+            "Captured",
+            "Partially refunded",
+            "Refunded",
+            "Review",
+          ],
+        },
+        payment: String,
+        method: String,
+        refunded: Number,
+        attempts: [{ _id: false, payment: String, status: String, method: String }],
+        refunds: [{ _id: false, reference: String, amount: money, status: String }],
+      },
+    ],
     amount: { ...money, min: 0 },
     lines: [{ label: line(64), amount: money }],
     paid: { type: Number, min: 0, default: 0 },
@@ -121,6 +149,7 @@ export const Invoice = model(
       {
         amount: money,
         reference: line(64),
+        online: Boolean,
         method: {
           type: String,
           enum: [
@@ -144,8 +173,9 @@ export const Invoice = model(
         payment: { type: Schema.Types.ObjectId, required: true },
         amount: money,
         reason: line(240),
+        refundReference: String,
         kind: { type: String, enum: ["Correction", "Refund"] },
-        requestedBy: ref("User"),
+        requestedBy: ref("User", false),
         requestedAt: { type: Date, default: Date.now },
         status: { type: String, enum: ["Pending", "Approved", "Rejected"], default: "Pending" },
         reviewedBy: ref("User", false),
@@ -157,6 +187,7 @@ export const Invoice = model(
   { student: 1, title: 1 },
 );
 Invoice.schema.index({ "payments.reference": 1 }, { unique: true, sparse: true });
+Invoice.schema.index({ "onlineOrders.remote": 1 });
 export const Family = model(
   "Family",
   { student: ref("User"), parent: ref("User"), createdBy: ref("User") },

@@ -1,3 +1,4 @@
+import Requests from "./Requests";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Card, Button, Badge } from "../../components/ui";
@@ -13,7 +14,9 @@ export default function Registry() {
   const { can } = useAuth();
   const tabs = {
     ...(can("review", "registry") ? { admissions: "Admissions" } : {}),
-    ...(can("documents", "registry") ? { certificates: "Certificates" } : {}),
+    ...(can("documents", "registry")
+      ? { certificates: "Certificates", requests: "Document requests" }
+      : {}),
     schemes: "Scholarships",
   };
   const [view, set] = useState(Object.keys(tabs)[0]);
@@ -27,7 +30,7 @@ export default function Registry() {
           </button>
         ))}
       </nav>
-      <Panel view={view} key={view} title={tabs[view]} />
+      {view === "requests" ? <Requests /> : <Panel view={view} key={view} title={tabs[view]} />}
     </div>
   );
 }

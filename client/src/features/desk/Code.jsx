@@ -21,6 +21,7 @@ export function Identity({ record }) {
       )}
       <h3>{record.name}</h3>
       <p>{record.department}</p>
+      {record.erpNumber && <p>ERP number · {record.erpNumber}</p>}
       <strong>
         Enrollment {record.roll} · {record.program}
       </strong>

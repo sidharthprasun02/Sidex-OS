@@ -183,15 +183,27 @@ export async function savePerson(data, current, passwordHash) {
   return user;
 }
 // Serialize infrequent registry mutations so two transactions cannot orphan references.
+export const mutationStats = { calls: 0, retries: 0, failed: 0, totalMs: 0 };
 export async function mutate(fn) {
-  return connection().transaction(async (session) => {
-    await connection()
-      .collection("erp_registry_lock")
-      .updateOne({ _id: "catalog" }, { $inc: { revision: 1 } }, { upsert: true, session });
-    const result = await fn();
-    await logMutation(result);
-    return result;
-  });
+  const started = performance.now();
+  let attempts = 0;
+  mutationStats.calls++;
+  try {
+    return await connection().transaction(async (session) => {
+      if (attempts++) mutationStats.retries++;
+      await connection()
+        .collection("erp_registry_lock")
+        .updateOne({ _id: "catalog" }, { $inc: { revision: 1 } }, { upsert: true, session });
+      const result = await fn(session);
+      await logMutation(result);
+      return result;
+    });
+  } catch (error) {
+    mutationStats.failed++;
+    throw error;
+  } finally {
+    mutationStats.totalMs += performance.now() - started;
+  }
 }
 export async function target(key, id, actor) {
   const query = resources[key].findOne({ $and: [{ _id: id }, await scope(actor, key)] });

@@ -1,3 +1,4 @@
+import Requests from "../features/registry/Requests";
 import Setup from "./Setup";
 import WorkQueues from "./WorkQueues";
 import { Summary, Schedule, Activity } from "./HomePanels";
@@ -22,6 +23,7 @@ export function DocumentsPage() {
       {(data) => (
         <Suspense fallback={<Skeleton text="Loading documents…" />}>
           <Documents {...data} />
+          <Requests />
         </Suspense>
       )}
     </Remote>
@@ -110,6 +112,12 @@ export function Profile() {
                 <>
                   <dt>Roll number</dt>
                   <dd>{user.enrollment.rollNumber}</dd>
+                  {user.enrollment.erpNumber && (
+                    <>
+                      <dt>ERP number</dt>
+                      <dd>{user.enrollment.erpNumber}</dd>
+                    </>
+                  )}
                   {user.enrollment.term && (
                     <>
                       <dt>Academic session</dt>

@@ -26,6 +26,7 @@ export async function identityFor(user, requireValid = false) {
   return {
     name: user.name,
     roll: e.rollNumber,
+    erpNumber: e.erpNumber,
     department: e.department?.name,
     program: e.program?.name,
     batch: e.batch,

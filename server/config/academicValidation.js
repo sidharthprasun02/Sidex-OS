@@ -56,7 +56,7 @@ export const searches = {
   departments: ["name", "code"],
   programs: ["name", "code"],
   courses: ["name", "code", "section"],
-  enrollments: ["rollNumber", "section"],
+  enrollments: ["rollNumber", "section", "erpNumber"],
 };
 const fields = {
   users: { role: z.enum(roles), active: z.enum(["true", "false"]) },

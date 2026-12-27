@@ -408,6 +408,9 @@ try {
       };
       const reply = (data) => ({ json: { success: true, data } });
       if (role === "student") {
+        await p.route("**/api/registry/requests", (route) =>
+          route.fulfill(reply({ subjects: ["Bonafide"], items: [] })),
+        );
         await p.route("**/api/documents", (route) =>
           route.fulfill(
             reply({
@@ -476,6 +479,46 @@ try {
         assert.match(body.photo, /^data:image\/png;base64,/);
         assert.equal(body.revoked, false);
       }
+    }
+    if (role === "student") {
+      const reply = (data) => ({ json: { success: true, data } });
+      const order = "order_test123";
+      const row = {
+        _id: "sample",
+        title: "Semester charges",
+        student: { name: "Learner", email: "student@example.test" },
+        due: "2099-01-01",
+        amount: 12345,
+        paid: 0,
+        aid: 0,
+        requests: [],
+        payments: [],
+        status: "Pending",
+      };
+      await p.route("**/api/fees?*", (r) =>
+        r.fulfill(reply({ items: [row], onlineCheckout: true, total: 1, page: 1, size: 20 })),
+      );
+      await p.route("**/api/fees/sample/order", (r) =>
+        r.fulfill(reply({ key: "rzp_test_example", order, currency: "INR", amount: 12345 })),
+      );
+      await p.route("https://checkout.razorpay.com/v1/checkout.js", (r) =>
+        r.fulfill({
+          contentType: "application/javascript",
+          body: `window.Razorpay=class{constructor(opts){this.opts=opts}open(){this.opts.handler({razorpay_payment_id:"pay_test123",razorpay_signature:"fixture"})}}`,
+        }),
+      );
+      await p.route("**/api/fees/online/confirm", (r) => r.fulfill(reply({ state: "Authorized" })));
+      await p.goto(host + "/fees");
+      await p.getByRole("button", { name: "Online payment" }).click();
+      const posted = p.waitForRequest("**/api/fees/online/confirm");
+      await p.getByRole("button", { name: "Open test checkout" }).click();
+      assert.deepEqual((await posted).postDataJSON(), {
+        order,
+        payment: "pay_test123",
+        signature: "fixture",
+      });
+      await p.getByText("Sandbox payment · Authorized").waitFor();
+      await p.getByText("₹123.45", { exact: true }).first().waitFor();
     }
     if (role === "accountant") {
       const row = { count: 2, gross: 12345678, reversed: 100, refunds: 100, collected: 12345578 };

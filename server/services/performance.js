@@ -1,3 +1,4 @@
+import { guardRegister, conflict } from "./registerClock.js";
 import { Enrollment } from "../models/Academic.js";
 import { Assignment, Submission } from "../models/Operations.js";
 import { Attendance, Mark } from "../models/Teaching.js";
@@ -145,9 +146,18 @@ export async function fillAttendance(actor, { course, date, period, status }) {
     );
     const missing = roster.filter((s) => !existing.has(String(s)));
     if (!missing.length) fail(409, "There are no unmarked students for this period.");
-    await Attendance.insertMany(
+    const finish = await guardRegister(
+      actor,
+      subject,
+      { course, date, period },
+      missing.map((student) => ({ student, status })),
+      [],
+    );
+    const saved = await Attendance.insertMany(
       missing.map((student) => ({ student, course, date, period, status, updatedBy: actor._id })),
     );
+    if (saved.length !== missing.length) conflict();
+    await finish();
     return { id: course, saved: missing.length };
   });
 }
