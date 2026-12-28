@@ -162,6 +162,18 @@ async function enrollment(student) {
   return e;
 }
 const token = z.string().regex(/^[\w-]{32}$/);
+export async function libraryScan(token, staff) {
+  const t = await Ticket.findOneAndDelete({
+    purpose: "Library",
+    course: null,
+    digest: digest(token),
+    expires: { $gt: new Date() },
+    date: today(),
+  });
+  if (!t) fail(409, "Use a fresh library code.");
+  const identity = await inspect(t, staff);
+  return { student: t.owner, erp: identity.erpNumber, name: identity.name };
+}
 async function inspect(ticket, staff) {
   const actor = await User.findOne({
     _id: ticket.owner,

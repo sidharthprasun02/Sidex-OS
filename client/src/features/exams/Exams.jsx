@@ -3,9 +3,9 @@ import { Card, Button, Badge } from "../../components/ui";
 import { useAuth } from "../../hooks/useAuth";
 import { api, message } from "../../api/http";
 import { Tools, Records } from "../teaching/Controls";
-import { useList } from "../teaching/data";
+import { today, useList } from "../teaching/data";
 import ExamDialog from "./ExamDialog";
-import { admit, download, report, calendar, seating } from "./files";
+import { csv, admit, download, report, calendar, seating } from "./files";
 import { Link } from "react-router-dom";
 import { useSearchParams } from "react-router-dom";
 import "./exams.css";
@@ -66,8 +66,10 @@ export default function Exams() {
           kind === "seating" ? seating(data.data) : report(data.data),
           exam.code + "-" + kind + ".csv",
         );
-      } else if (kind === "card") download(await admit(exam, user.name), exam.code + "-admit.pdf");
-      else download(calendar(exam), exam.code + ".ics");
+      } else if (kind === "card") {
+        const { data } = await api.get("/exams/" + exam._id + "/card");
+        download(await admit(data.data, user.name), exam.code + "-admit.pdf");
+      } else download(calendar(exam), exam.code + ".ics");
       announce("Download started");
     } catch (err) {
       fail(message(err));
@@ -80,6 +82,37 @@ export default function Exams() {
       {text}
     </button>
   );
+  const [papers, choose] = useState([]);
+  const release = papers[0]?.phase === "Approved";
+  async function batch() {
+    if (!papers.length || busy) return;
+    if (
+      release &&
+      !window.confirm(
+        "Publish results for " +
+          papers.map((r) => r.code + " · " + r.title).join(", ") +
+          "? This makes released marks visible to students.",
+      )
+    )
+      return;
+    setBusy(true);
+    fail("");
+    try {
+      const { data } = await api.post("/exams/results/" + (release ? "publish" : "summary"), {
+        papers: papers.map((r) => ({ exam: r._id, version: r.version })),
+      });
+      const rows = data.data.items;
+      const keys = Object.keys(rows[0]);
+      download(csv([keys, ...rows.map((r) => keys.map((k) => r[k]))]), "semester-performance.csv");
+      choose([]);
+      list.reload();
+      announce(release ? "Results released and report downloaded" : "Report downloaded");
+    } catch (err) {
+      fail(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
   const columns = {
     Exam: (r) => (
       <>
@@ -108,12 +141,25 @@ export default function Exams() {
         {!student && (
           <p>{r.invigilator ? "Invigilator · " + r.invigilator : "No invigilator assigned"}</p>
         )}
-        <p>{student ? "Seat " + r.seat : r.count + " / " + r.capacity + " seats"}</p>
+        <p>
+          {student
+            ? r.seat
+              ? "Seat " + r.seat
+              : "Seat pending"
+            : r.count + " / " + r.capacity + " seats"}
+        </p>
       </>
     ),
     Status: (r) => (
       <>
         <Badge>{r.held ? "Withheld" : r.phase}</Badge>
+        {r.opens && (
+          <p>
+            Apply {r.opens} – {r.closes} IST {student && (r.application || "Not applied")}
+          </p>
+        )}
+        {r.ruling && <p>{r.ruling}</p>}
+        {r.requireClearance && <p>Finance clearance required</p>}
         {r.publishAt && <p>Release · {stamp(r.publishAt)}</p>}
         {!student && r.backlog > 0 && <p>{r.backlog} awaiting a supplementary seat</p>}
         {student && r.backlog && (
@@ -136,9 +182,35 @@ export default function Exams() {
     ),
     Actions: (r) => (
       <div className="exam-actions">
+        {!r.duty &&
+          ((r.phase === "Approved" && allowed("publish")) ||
+            (r.phase === "Published" && allowed("report"))) && (
+            <label>
+              <input
+                type="checkbox"
+                checked={papers.some((p) => p._id === r._id)}
+                disabled={busy || (!!papers.length && papers[0].phase !== r.phase)}
+                onChange={(ev) =>
+                  choose(ev.target.checked ? [...papers, r] : papers.filter((p) => p._id !== r._id))
+                }
+              />{" "}
+              Select for {r.phase === "Approved" ? "publication" : "report"}
+            </label>
+          )}
         {!student && !r.duty && <button onClick={() => show(r._id)}>Open register</button>}
         {r.duty && fileButton(r, "seating", "Seating sheet CSV")}
-        {student && fileButton(r, "card", "Admit card PDF")}
+        {student &&
+          r.phase === "Scheduled" &&
+          r.opens &&
+          !r.application &&
+          today() >= r.opens &&
+          today() <= r.closes &&
+          action(r, "apply", "Apply for paper")}
+        {student &&
+          r.phase === "Scheduled" &&
+          r.date >= today() &&
+          !!r.seat &&
+          fileButton(r, "card", "Admit card PDF")}
         {fileButton(r, "calendar", "Add to calendar")}
         {fileButton(r, "offline", "Save offline")}
         {student &&
@@ -165,7 +237,12 @@ export default function Exams() {
       <>
         <strong>{r.name}</strong>
         <p>{r.rollNumber}</p>
-        {r.attendance != null && <small>Eligible · {r.attendance}%</small>}
+        {e.opens && (
+          <p>
+            {r.application || "Not applied"} · {r.ruling}
+          </p>
+        )}
+        {r.attendance != null && <small>Attendance · {r.attendance}%</small>}
         {r.backlog && <p>{r.transferred ? "Seat assigned" : "Backlog registered"}</p>}
       </>
     ),
@@ -192,8 +269,16 @@ export default function Exams() {
       ),
     Actions: (r) => (
       <div className="exam-actions">
-        {e.phase === "Scheduled" && allowed("score") && action(e, "score", "Save marks", r)}
-        {["Approved", "Published"].includes(e.phase) &&
+        {e.phase === "Scheduled" &&
+          allowed("approve") &&
+          ["Pending", "Detained"].includes(r.application) &&
+          action(e, "decide", "Review application", r)}
+        {(!e.opens || r.application === "Approved") &&
+          e.phase === "Scheduled" &&
+          allowed("score") &&
+          action(e, "score", "Save marks", r)}
+        {(!e.opens || r.application === "Approved") &&
+          ["Approved", "Published"].includes(e.phase) &&
           allowed("hold") &&
           !r.backlog &&
           !r.transferred &&
@@ -245,6 +330,20 @@ export default function Exams() {
               </Button>
             )}
           </div>
+          {papers.length > 0 && (
+            <Card>
+              <p>
+                One programme, batch and semester ·{" "}
+                {papers.map((r) => r.code + " " + r.title).join(", ")}
+              </p>
+              <Button busy={busy} onClick={batch}>
+                {release ? "Publish selected results" : "Download performance CSV"}
+              </Button>{" "}
+              <button disabled={busy} onClick={() => choose([])}>
+                Clear selection
+              </button>
+            </Card>
+          )}
           <Tools
             list={list}
             placeholder="Exam, course or room"

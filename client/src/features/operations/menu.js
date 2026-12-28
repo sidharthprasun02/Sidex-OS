@@ -12,7 +12,7 @@ export const options = {
     hint: "Classwork, submissions and feedback.",
   },
   fees: {
-    filters: ["Paid", "Pending", "Overdue", "Transfers", "Scholarships"],
+    filters: ["Paid", "Pending", "Overdue", "Pending cheques", "Transfers", "Scholarships"],
     sorts: { amount: "Amount", due: "Due date", title: "Fee" },
     hint: "Balances, transfer verification and scholarships. Filter by Transfers or Scholarships to find pending requests.",
   },

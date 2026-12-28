@@ -10,6 +10,8 @@ import { date, money, options, opsMenu } from "./menu";
 import { WorkHistory, WorkFile, Rubric } from "./Work";
 import Form from "./Forms";
 import Alerts from "../family/Alerts";
+import { Cheques } from "./Demand";
+import Demand from "./Demand";
 import { Applications, Reports, DemoCheckout } from "./FinancePanel";
 import { balance, receiptBalance } from "./finance";
 import Reversals from "./Reversals";
@@ -272,6 +274,8 @@ export default function Operations({ kind, task, onBack, refresh }) {
       ),
       Actions: (r) => (
         <div className="op-actions">
+          <Demand invoice={r._id} />
+          <Cheques row={r} reload={list.reload} />
           {action("Receipts", "receipt", null, r)}
           {list.data?.onlineCheckout &&
             ((student && balance(r) > 0) || r.onlineOrders?.length > 0) &&

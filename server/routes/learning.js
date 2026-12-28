@@ -1,4 +1,5 @@
-import { Lesson, Attempt } from "../models/Learning.js";
+import { enabled } from "../config/tenant.js";
+import { BankItem, Lesson, Attempt } from "../models/Learning.js";
 import { Router } from "express";
 import { z } from "zod";
 import { checkPermission } from "../middleware/auth.js";
@@ -139,3 +140,157 @@ learning.post(
     );
   },
 );
+
+const bankFields = z.strictObject({
+  prompt: text(2000),
+  solution: text(2000),
+  unit: text(40),
+  topic: text(100),
+  outcome: text(100),
+  type: z.enum(["MCQ", "Short", "Long", "Numerical", "Practical"]),
+  difficulty: z.enum(["Easy", "Medium", "Hard"]),
+  kind: z.enum(["Practice", "Restricted"]),
+  marks: z.number().int().min(1).max(500),
+  year: z.number().int().min(1900).max(2200),
+  regulation: text(50),
+  diagram: attachment,
+});
+learning.use("/questions", (req, res, next) => {
+  if (!enabled("lessons")) fail(403, "Module unavailable.");
+  next();
+});
+const bankAccess = (a) => checkPermission("questions", a);
+learning.get("/questions", bankAccess("read"), async (req, res) => {
+  const parsed = query
+    .extend({
+      size: z.coerce.number().int().min(1).max(50),
+      sort: z.enum(["marks", "topic", "year", "createdAt"]),
+      filter: z
+        .enum([
+          "Draft",
+          "Approved",
+          "Returned",
+          "Practice",
+          "Restricted",
+          "Easy",
+          "Medium",
+          "Hard",
+          "MCQ",
+          "Short",
+          "Long",
+          "Numerical",
+          "Practical",
+        ])
+        .optional(),
+    })
+    .safeParse(req.query);
+  if (!parsed.success) fail(400, "Check question filters.");
+  const { course, q, size, page, sort, order, filter } = parsed.data;
+  await target("courses", course, req.user);
+  const where = { course },
+    student = req.user.role === "student";
+  if (filter)
+    where[
+      ["Draft", "Approved", "Returned"].includes(filter)
+        ? "stage"
+        : ["Practice", "Restricted"].includes(filter)
+          ? "kind"
+          : ["Easy", "Medium", "Hard"].includes(filter)
+            ? "difficulty"
+            : "type"
+    ] = filter;
+  if (student) Object.assign(where, { stage: "Approved", kind: "Practice" });
+  if (req.user.role === "faculty") where.author = req.user._id;
+  if (q)
+    where.$or = ["prompt", "unit", "topic", "outcome", "regulation"].map((k) => ({
+      [k]: { $regex: q.replace(/[^a-zA-Z0-9 ]/g, "\\$&"), $options: "i" },
+    }));
+  const items = await BankItem.find(where)
+    .select(
+      student
+        ? "prompt unit topic outcome type difficulty marks year regulation diagram"
+        : " +solution +history",
+    )
+    .sort({ [sort]: order === "asc" ? 1 : -1, _id: 1 })
+    .skip((page - 1) * size)
+    .limit(size)
+    .lean();
+  ok(res, { items, page, size, total: await BankItem.countDocuments(where) });
+});
+const normalize = (s) => s.toLowerCase().replace(/\s+/g, " ");
+learning.post(
+  "/questions",
+  bankAccess("create"),
+  validate(z.strictObject({ course: id, items: z.array(bankFields).min(1).max(30) })),
+  async (req, res) => {
+    ok(
+      res,
+      await mutate(async () => {
+        const { course, items } = req.body;
+        await target("courses", course, req.user);
+        const keys = items.map((i) => normalize(i.prompt));
+        if (
+          new Set(keys).size !== keys.length ||
+          (await BankItem.exists({ course, key: { $in: keys } }))
+        )
+          fail(409, "Duplicate question. Review the prompts before importing.");
+        const saved = await BankItem.insertMany(
+          items.map((i, n) => ({ ...i, key: keys[n], author: req.user._id, course })),
+        );
+        return { id: saved[0].id, saved: saved.length };
+      }),
+      201,
+    );
+  },
+);
+for (const action of ["review", "revise"]) {
+  learning.post(
+    "/questions/:id/" + action,
+    bankAccess(action === "review" ? "review" : "create"),
+    validate(
+      z.strictObject({
+        version: z.number().int().nonnegative(),
+        ...(action === "review" ? { approve: z.boolean(), note: text(300) } : { item: bankFields }),
+      }),
+    ),
+    async (req, res) => {
+      if (!id.safeParse(req.params.id).success) fail(400, "Invalid question.");
+      ok(
+        res,
+        await mutate(async () => {
+          const row = await BankItem.findById(req.params.id).select("+history +solution");
+          if (!row) fail(404, "Question unavailable.");
+          await target("courses", row.course, req.user);
+          if (row.__v !== req.body.version) fail(409, "Question changed. Reload first.");
+          const prior = row.toObject();
+          delete prior.history;
+          if (row.history.length >= 30) fail(409, "Revision limit reached.");
+          row.history.push(prior);
+          if (action === "review") {
+            if (row.stage !== "Draft" || row.author.equals(req.user._id))
+              fail(409, "Independent review of a draft required.");
+            row.set({
+              stage: req.body.approve ? "Approved" : "Returned",
+              reviewer: req.user._id,
+              note: req.body.note,
+            });
+          } else {
+            if (!row.author.equals(req.user._id)) fail(403, "Only the author may revise.");
+            const item = req.body.item;
+            if (row.kind !== item.kind) fail(409, "Question visibility cannot change.");
+            row.set({
+              ...item,
+              diagram: item.diagram,
+              key: normalize(item.prompt),
+              stage: "Draft",
+              note: undefined,
+              reviewer: undefined,
+            });
+          }
+          await row.save();
+          return { id: row.id };
+        }),
+      );
+    },
+  );
+}

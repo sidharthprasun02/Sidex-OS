@@ -223,7 +223,10 @@ export default function Form({ mode, path, row, task, done }) {
           exemption: "Exemption updated",
           deadline: "Deadline extended.",
           submit: "Answer submitted",
-          payments: "Payment recorded",
+          payments:
+            data.method === "Cheque"
+              ? "Cheque received for independent clearance"
+              : "Payment recorded",
           fees: "Invoice issued",
           notices: "Notice published",
           assignments: "Assignment posted",

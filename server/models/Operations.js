@@ -145,6 +145,18 @@ export const Invoice = model(
         decision: { type: String, maxlength: 180 },
       },
     ],
+    cheques: [
+      {
+        amount: money,
+        reference: line(64),
+        receivedBy: ref("User"),
+        received: { type: Date, default: Date.now },
+        state: { type: String, enum: ["Pending", "Cleared", "Bounced"], default: "Pending" },
+        reviewer: ref("User", false),
+        reviewed: Date,
+        note: String,
+      },
+    ],
     payments: [
       {
         amount: money,
@@ -186,6 +198,7 @@ export const Invoice = model(
   },
   { student: 1, title: 1 },
 );
+Invoice.schema.index({ "cheques.reference": 1 }, { unique: true, sparse: true });
 Invoice.schema.index({ "payments.reference": 1 }, { unique: true, sparse: true });
 Invoice.schema.index({ "onlineOrders.remote": 1 });
 export const Family = model(
@@ -225,9 +238,40 @@ export const Audit = model("Audit", {
   target: line(),
   count: Number,
 });
+export const Demand = model(
+  "Demand",
+  {
+    invoice: ref("Invoice"),
+    student: ref("User"),
+    recipient: line(120),
+    edition: { type: Number, required: true },
+    status: {
+      type: String,
+      enum: ["Requested", "Prepared", "Returned", "Rejected", "Approved"],
+      default: "Requested",
+    },
+    snapshot: Schema.Types.Mixed,
+    preparedBy: ref("User", false),
+    reviewedBy: ref("User", false),
+    signatory: String,
+    reason: String,
+    issuedAt: Date,
+    reference: String,
+  },
+  { invoice: 1, edition: 1 },
+);
 export const initOperations = () =>
   Promise.all(
-    [FeePlan, Assignment, Submission, Notice, Invoice, Audit, Family, Subscription, InboxRead].map(
-      (m) => m.init(),
-    ),
+    [
+      Demand,
+      FeePlan,
+      Assignment,
+      Submission,
+      Notice,
+      Invoice,
+      Audit,
+      Family,
+      Subscription,
+      InboxRead,
+    ].map((m) => m.init()),
   );

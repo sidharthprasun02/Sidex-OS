@@ -1,3 +1,4 @@
+import { registration } from "./registration.js";
 import { Router } from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
@@ -108,6 +109,7 @@ const query = z.strictObject({
 export function registry(config) {
   const router = Router();
   router.use(permit("read"));
+  router.use(registration);
   router.get(
     "/",
     (req, res, next) => {

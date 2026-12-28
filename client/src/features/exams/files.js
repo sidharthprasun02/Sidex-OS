@@ -11,12 +11,12 @@ export function download(file, name) {
 export async function admit(e, name) {
   const { line, label, rule, blob } = sheet(1754);
   line("Sidex OS   /   Examinations", 120, 38, 70, 1100, "#0071e3", 650);
-  line("Admit card", 245, 72);
+  line(e.source ? "Backlog admit card" : "Regular admit card", 245, 72);
   line(e.title, 345, 48);
   rule(410);
   const entries = [
     ["STUDENT", name],
-    ["ROLL NUMBER", e.rollNumber],
+    ["ROLL NUMBER / ERP", [e.rollNumber, e.erpNumber].filter(Boolean).join(" · ")],
     ["COURSE", e.code + " · " + e.name],
     ["BATCH / SEMESTER / SECTION", e.group],
     ["DATE AND TIME", e.date + "   " + e.start + " – " + e.end + " IST"],
@@ -29,11 +29,11 @@ export async function admit(e, name) {
   });
   rule(1470);
   label("Check the portal for timetable changes before the examination.", 1550);
-  label("Exam reference   " + e._id, 1630);
+  label("Exam reference   " + e._id + " · Version " + e.edition, 1630);
   const jpg = await blob("image/jpeg");
   return pagesToPdf([new Uint8Array(await jpg.arrayBuffer())]);
 }
-function csv(rows) {
+export function csv(rows) {
   const cell = (v) => {
     const value = String(v ?? "");
     return '"' + (/^[\s]*[=+@-]/.test(value) ? "'" : "") + value.replaceAll('"', '""') + '"';

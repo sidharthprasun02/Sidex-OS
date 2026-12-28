@@ -15,6 +15,7 @@ import { support } from "./support.js";
 import { identity, preference, provider } from "../services/push.js";
 import { exportLimit } from "../middleware/requests.js";
 import { exams } from "./exams.js";
+import { facilities } from "./facilities.js";
 import { campus } from "./campus.js";
 import { careers } from "./careers.js";
 import { family } from "./family.js";
@@ -135,7 +136,7 @@ export function routes(config, gateway) {
   router.use(registrar);
   router.use(teaching);
   router.use(exams);
-  router.use(campus);
+  router.use(facilities, campus);
   router.use(careers);
   router.use(family(config));
   router.get(

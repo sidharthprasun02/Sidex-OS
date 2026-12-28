@@ -1,3 +1,4 @@
+import Questions from "./Questions";
 import { useState } from "react";
 import { api, message } from "../../api/http";
 import { useAuth } from "../../hooks/useAuth";
@@ -23,7 +24,12 @@ export default function Learning() {
         </summary>
         <p className="my-3">Select a subject to open lessons and see progress.</p>
         <CoursePicker value={course} onChange={pick} />
-        {course && <Library key={course} course={course} />}
+        {course && (
+          <>
+            <Questions key={"bank" + course} course={course} />
+            <Library key={course} course={course} />
+          </>
+        )}
       </details>
     </Card>
   );

@@ -1,3 +1,4 @@
+import { BankItem } from "./Learning.js";
 import { SectionMove } from "./SectionMove.js";
 import { createHash } from "node:crypto";
 import { tenantModel, current } from "../config/tenant.js";
@@ -9,9 +10,9 @@ import { User } from "./User.js";
 import { initTeaching } from "./Teaching.js";
 import { initOperations } from "./Operations.js";
 import { Company, Opening, Application } from "./Careers.js";
-import { Facility, Allocation } from "./Campus.js";
+import { Visit, Booking, Facility, Allocation } from "./Campus.js";
 import { FollowUp, Release, PlannerTemplate, Feedback, Grievance } from "./Support.js";
-import { DocumentRequest, Admission, Certificate, Scheme } from "./Registry.js";
+import { Registration, DocumentRequest, Admission, Certificate, Scheme } from "./Registry.js";
 const { Schema } = mongoose;
 const ref = (model) => ({
   type: Schema.Types.ObjectId,
@@ -148,7 +149,13 @@ export const resources = {
 };
 export const initAcademic = async () => {
   await initInstitution();
-  await Promise.all([DocumentRequest.init(), Admission.init(), Certificate.init(), Scheme.init()]);
+  await Promise.all([
+    Registration.init(),
+    DocumentRequest.init(),
+    Admission.init(),
+    Certificate.init(),
+    Scheme.init(),
+  ]);
   await Promise.all([
     FollowUp.init(),
     Release.init(),
@@ -159,7 +166,13 @@ export const initAcademic = async () => {
   await initTeaching();
   await initOperations();
   await Promise.all([Company.init(), Opening.init(), Application.init()]);
-  await Promise.all([Facility.init(), Allocation.init()]);
+  await Promise.all([
+    BankItem.init(),
+    Visit.init(),
+    Booking.init(),
+    Facility.init(),
+    Allocation.init(),
+  ]);
   return Promise.all(
     [
       ...Object.values(resources),

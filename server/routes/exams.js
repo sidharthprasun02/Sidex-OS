@@ -5,7 +5,15 @@ import { id } from "../config/academicValidation.js";
 import { phases } from "../models/Teaching.js";
 import { checkPermission } from "../middleware/auth.js";
 import { ok, fail, validate } from "../utils/http.js";
-import { examList, roster, schedule, changeExam, seating } from "../services/exams.js";
+import {
+  resultBatch,
+  admissionCard,
+  examList,
+  roster,
+  schedule,
+  changeExam,
+  seating,
+} from "../services/exams.js";
 export const exams = Router();
 const allow = (action) => checkPermission("exams", action);
 const version = z.number().int().nonnegative();
@@ -38,6 +46,9 @@ exams.post(
         course: id,
         source: id.optional(),
         supplement: id.optional(),
+        opens: z.iso.date().optional(),
+        closes: z.iso.date().optional(),
+        requireClearance: z.boolean().optional(),
         checkAttendance: z.boolean().optional(),
         internalMax: z.number().int().min(1).max(99).optional(),
         version: version.nullable(),
@@ -54,10 +65,28 @@ exams.post(
   ),
   async (req, res) => ok(res, await schedule(req.user, req.body)),
 );
+for (const release of [true, false])
+  exams.post(
+    release ? "/exams/results/publish" : "/exams/results/summary",
+    allow(release ? "publish" : "report"),
+    validate(
+      z.strictObject({
+        papers: z
+          .array(z.strictObject({ exam: id, version }))
+          .min(1)
+          .max(40)
+          .refine((arr) => new Set(arr.map((r) => r.exam.toLowerCase())).size === arr.length),
+      }),
+    ),
+    async (req, res) => ok(res, await resultBatch(req.user, { papers: req.body.papers, release })),
+  );
 exams.param("id", (req, res, next, value) => {
   if (!id.safeParse(value).success) fail(400, "Invalid exam ID.");
   next();
 });
+exams.get("/exams/:id/card", allow("request"), async (req, res) =>
+  ok(res, await admissionCard(req.user, req.params.id)),
+);
 exams.get("/exams/:id/seating", allow("report"), async (req, res) =>
   ok(res, await seating(req.user, req.params.id)),
 );
@@ -70,6 +99,8 @@ const scores = {
   external: z.number().int().min(0).max(99),
 };
 const actions = {
+  apply: {},
+  decide: { student: id, decision: z.enum(["Approved", "Detained"]), note: text(300).min(8) },
   score: scores,
   submit: {},
   approve: { note: text(500).optional() },
@@ -88,6 +119,8 @@ for (const [action, fields] of Object.entries(actions)) {
     "/exams/:id/" + action,
     allow(
       {
+        apply: "request",
+        decide: "approve",
         backlog: "request",
         withdraw: "request",
         release: "publish",

@@ -1,6 +1,7 @@
 import { active, working, scaleFor, checkScore } from "../config/rules.js";
 import { Exam, Mark, Supplement } from "../models/Teaching.js";
 import { Enrollment } from "../models/Academic.js";
+import { Invoice } from "../models/Operations.js";
 import { User } from "../models/User.js";
 import { Lecture } from "../models/Lecture.js";
 import { grade } from "../config/grading.js";
@@ -16,6 +17,33 @@ const match = (q, ...values) => values.join(" ").toLowerCase().includes(q.toLowe
 const requireState = (ok, text = "Refresh the exam and check its current status.") => {
   if (!ok) fail(409, text);
 };
+const permitted = (e, c) => !e.opens || c.application === "Approved";
+async function clearance(student) {
+  return !(await Invoice.exists({
+    student,
+    $expr: { $gt: ["$amount", { $add: ["$paid", { $ifNull: ["$aid", 0] }] }] },
+  }));
+}
+export async function admissionCard(actor, id) {
+  if (actor.role !== "student") fail(403, "Student access required.");
+  const e = await find(actor, id);
+  const c = e.candidates.find((r) => same(r.student, actor._id));
+  requireState(
+    e.phase === "Scheduled" && e.date >= today() && permitted(e, c),
+    "Admission unavailable. Check the exam date and application decision.",
+  );
+  if (e.requireClearance && !(await clearance(actor._id)))
+    fail(409, "Outstanding balance. Contact Finance before downloading.");
+  await e.populate("course", "code name batch section semester");
+  const enrollment = await Enrollment.findOne({ student: actor._id }).select("erpNumber");
+  return {
+    ...summary(e, e.course),
+    seat: c.seat,
+    rollNumber: c.rollNumber,
+    erpNumber: enrollment?.erpNumber,
+    edition: e.edition || 1,
+  };
+}
 function summary(e, c) {
   return {
     _id: e._id,
@@ -33,6 +61,9 @@ function summary(e, c) {
     capacity: e.capacity,
     phase: e.phase,
     source: e.source,
+    opens: e.opens,
+    closes: e.closes,
+    requireClearance: e.requireClearance,
     minimum: e.minimum,
     publishAt: e.publishAt,
     publishedAt: e.publishedAt,
@@ -85,10 +116,12 @@ export async function examList(actor, q) {
       const c = e.candidates.find((c) => same(c.student, actor._id));
       return {
         ...row,
-        seat: c.seat,
+        application: c.application,
+        ruling: c.ruling,
+        seat: permitted(e, c) ? c.seat : null,
         attendance: c.attendance,
         rollNumber: c.rollNumber,
-        ...(e.phase === "Published"
+        ...(e.phase === "Published" && permitted(e, c)
           ? {
               held: c.held,
               request: c.request,
@@ -118,11 +151,13 @@ export async function seating(actor, id) {
   await e.populate("candidates.student", "name");
   return {
     exam: summary(e, e.course),
-    items: e.candidates.map((c) => ({
-      seat: c.seat,
-      rollNumber: c.rollNumber,
-      name: c.student.name,
-    })),
+    items: e.candidates
+      .filter((c) => permitted(e, c))
+      .map((c) => ({
+        seat: c.seat,
+        rollNumber: c.rollNumber,
+        name: c.student.name,
+      })),
   };
 }
 export async function roster(actor, id, q) {
@@ -136,6 +171,8 @@ export async function roster(actor, id, q) {
     _id: c.student._id,
     name: c.student.name,
     rollNumber: c.rollNumber,
+    application: c.application,
+    ruling: c.ruling,
     seat: c.seat,
     held: c.held,
     request: c.request,
@@ -202,6 +239,20 @@ export function schedule(actor, input) {
         ? await Supplement.findOne({ _id: supplement, source, course: id })
         : null
       : await Exam.findOne({ course: id });
+    if (
+      !!fields.opens !== !!fields.closes ||
+      (fields.opens && (fields.opens > fields.closes || fields.closes > fields.date))
+    )
+      fail(400, "Use an ordered application window ending on or before the exam.");
+    if (
+      old &&
+      (old.opens || fields.opens) &&
+      (old.candidates.some((c) => c.application || c.result) ||
+        (!parent && (await Mark.exists({ course: id }))))
+    )
+      fail(409, "Applications or scores lock this schedule.");
+    if (fields.opens && !parent && (await Mark.exists({ course: id })))
+      fail(409, "Open applications before grading.");
     if (supplement && !old) fail(404, "Supplementary schedule unavailable.");
     if (parent)
       requireState(
@@ -255,7 +306,7 @@ export function schedule(actor, input) {
       : await Enrollment.find(cohort(course)).sort({ rollNumber: 1 }).lean();
     const minimum = parent ? null : checkAttendance ? active().attendanceMinimum : null;
     const attendance = minimum ? await summaries({ course: course._id }, "student") : null;
-    if (minimum) {
+    if (minimum && !fields.opens) {
       const blocked = enrolled.filter((r) => {
         const a = attendance(r.student);
         return !a.held || a.low;
@@ -320,7 +371,18 @@ export function schedule(actor, input) {
       for (const c of enrolled) c.nextExam = exam._id;
       await parent.save();
     }
-    exam.set({ ...fields, scale, minimum, invigilator, candidates, updatedBy: actor._id });
+    exam.set({
+      opens: fields.opens,
+      closes: fields.closes,
+      requireClearance: !!fields.requireClearance,
+      edition: old ? (old.edition || 1) + 1 : 1,
+      ...fields,
+      scale,
+      minimum,
+      invigilator,
+      candidates,
+      updatedBy: actor._id,
+    });
     if (old) exam.increment();
     await exam.save();
     if (!parent) await Mark.updateMany({ course: id }, { $set: { withheld: true } });
@@ -333,6 +395,7 @@ async function publish(e) {
   const index = new Map(marks.map((m) => [String(m.student), m]));
   const writes = [];
   for (const c of e.candidates) {
+    if (!permitted(e, c)) continue;
     const current = index.get(String(c.student));
     const score = e.source ? c.result : current;
     requireState(score && grade(score).total != null, "Incomplete candidate marks.");
@@ -413,7 +476,39 @@ export function changeExam(actor, id, action, input) {
         { upsert: true, runValidators: true },
       );
     };
+    if (c && !permitted(e, c) && !["apply", "decide"].includes(action))
+      fail(409, "Candidate has no approved registration.");
     switch (action) {
+      case "apply":
+        requireState(
+          e.phase === "Scheduled" &&
+            e.opens &&
+            e.opens <= today() &&
+            today() <= e.closes &&
+            !c.application,
+          "Registration unavailable or already submitted.",
+        );
+        c.application = "Pending";
+        c.appliedAt = new Date();
+        break;
+      case "decide": {
+        requireState(
+          e.phase === "Scheduled" &&
+            e.opens &&
+            e.date >= today() &&
+            ["Pending", "Detained"].includes(c.application),
+          "Select a submitted application before the exam.",
+        );
+        if (input.decision === "Approved" && e.requireClearance && !(await clearance(c.student)))
+          fail(409, "Finance clearance required.");
+        if (e.minimum)
+          c.attendance = (await summaries({ course: e.course }, "student"))(c.student).percent;
+        c.application = input.decision;
+        c.ruling = input.note;
+        c.reviewedBy = actor._id;
+        c.reviewedAt = new Date();
+        break;
+      }
       case "cancel":
         requireState(
           e.phase === "Scheduled" &&
@@ -436,6 +531,11 @@ export function changeExam(actor, id, action, input) {
           e.phase === "Scheduled" && e.date <= today(),
           "Submit results on or after the exam date.",
         );
+        const admitted = e.candidates.filter((r) => permitted(e, r));
+        requireState(
+          admitted.length && !e.candidates.some((r) => r.application === "Pending"),
+          "Resolve pending applications and approve at least one candidate.",
+        );
         const graded = e.source
           ? e.candidates.filter((r) => grade(r.result).total != null).length
           : await Mark.countDocuments({
@@ -444,10 +544,7 @@ export function changeExam(actor, id, action, input) {
               internal: { $ne: null },
               external: { $ne: null },
             });
-        requireState(
-          graded === e.candidates.length,
-          "Complete all candidate marks before submission.",
-        );
+        requireState(graded === admitted.length, "Complete all candidate marks before submission.");
         e.phase = "Submitted";
         break;
       }
@@ -515,4 +612,50 @@ export function changeExam(actor, id, action, input) {
     await e.save();
     return { id: e.id };
   });
+}
+
+export async function resultBatch(actor, { papers, release }) {
+  async function run() {
+    const items = [];
+    let cohortId;
+    for (const paper of papers) {
+      const exam = await find(actor, paper.exam);
+      requireState(
+        exam.__v === paper.version && exam.phase === (release ? "Approved" : "Published"),
+        "Paper status changed. Reload examinations.",
+      );
+      const course = await target("courses", exam.course, actor);
+      const group = [course.program, course.batch, course.semester].join("/");
+      if (cohortId && cohortId !== group)
+        fail(400, "Select papers from one programme, batch and semester.");
+      cohortId = group;
+      if (release) {
+        exam.updatedBy = actor._id;
+        await publish(exam);
+        await exam.save();
+      }
+      const released = exam.candidates.filter((c) => permitted(exam, c) && !c.held && c.result);
+      const marks = released.map((c) => grade(c.result));
+      const passed = marks.filter((g) => g.points > 0).length;
+      items.push({
+        code: course.code,
+        section: course.section,
+        semester: course.semester,
+        batch: course.batch,
+        title: exam.title,
+        date: exam.date,
+        attempt: exam.source ? "Supplementary" : "Regular",
+        released: marks.length,
+        withheld: exam.candidates.filter((c) => c.held).length,
+        detained: exam.candidates.filter((c) => c.application === "Detained").length,
+        passed,
+        failed: marks.length - passed,
+        average: marks.length
+          ? Number((marks.reduce((s, m) => s + m.total, 0) / marks.length).toFixed(2))
+          : null,
+      });
+    }
+    return { id: papers[0].exam, saved: release ? items.length : 0, items };
+  }
+  return release ? mutate(run) : run();
 }

@@ -189,6 +189,19 @@ try {
     await s.reload();
     await s.getByText("Bonafide · Submitted", { exact: false }).waitFor();
     await s.goto(origin + "/fees");
+    await s
+      .locator(".op-actions")
+      .filter({ hasText: "Test checkout" })
+      .first()
+      .getByRole("button", { name: "Demand letter" })
+      .click();
+    await s.locator("[name=recipient]").fill("Synthetic sponsor");
+    const letter = s.waitForResponse(
+      (r) => r.url().endsWith("/letter") && r.request().method() === "POST",
+    );
+    await s.getByRole("button", { name: "Request letter" }).click();
+    assert.equal((await letter).status(), 200);
+    await s.goto(origin + "/fees");
     await s.getByRole("button", { name: "Test checkout" }).first().click();
     const payment = s.waitForResponse((r) => r.url().endsWith("/demo-checkout"));
     await s.getByRole("button", { name: "Simulate payment" }).click();

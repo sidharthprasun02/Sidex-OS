@@ -22,7 +22,11 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
         ? new Date(payload.publishAt + ":00+05:30").toISOString()
         : null;
     if (!payload.note) delete payload.note;
+    if (action === "decide") payload.student = c._id;
     if (scheduling) {
+      if (!payload.opens) delete payload.opens;
+      if (!payload.closes) delete payload.closes;
+      payload.requireClearance = !!payload.requireClearance;
       if (repeat) payload.source = e._id;
       else if (e?.source) {
         payload.source = e.source;
@@ -114,10 +118,33 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
                 </small>
                 <label>
                   <input type="checkbox" name="checkAttendance" defaultChecked={!!e?.minimum} />{" "}
-                  Require the institution’s attendance minimum for every seat
+                  Check attendance minimum (individual review with registration dates)
                 </label>
               </>
             )}
+            <details>
+              <summary>Paper registration and fee clearance</summary>
+              <p>
+                Enter both dates to require individual approval. Leave both blank for automatic
+                seating. Applications lock schedule edits.
+              </p>
+              {input("Applications open · IST", "opens", "date", {
+                required: false,
+                defaultValue: repeat ? "" : e?.opens || "",
+              })}
+              {input("Applications close · IST", "closes", "date", {
+                required: false,
+                defaultValue: repeat ? "" : e?.closes || "",
+              })}
+              <label>
+                <input
+                  type="checkbox"
+                  name="requireClearance"
+                  defaultChecked={e?.requireClearance}
+                />{" "}
+                Require all invoice balances cleared before admission
+              </label>
+            </details>
             {input("Exam title", "title", "text", { maxLength: 90 })}
             {input("Exam date", "date", "date", repeat ? { defaultValue: "" } : {})}
             <div className="flex gap-3">
@@ -167,6 +194,25 @@ export default function ExamDialog({ action, exam: e, candidate: c, title, close
               Results become available on the first academic request at or after this time. Held
               results stay private. {e.publishAt && "Leave blank to cancel the scheduled release."}
             </small>
+          </>
+        )}
+        {action === "apply" && (
+          <p>Submit a registration for this paper. Your seat is confirmed after approval.</p>
+        )}
+        {action === "decide" && (
+          <>
+            <p>
+              Attendance {c.attendance ?? "Unrecorded"} · Minimum {e.minimum ?? "Not required"}.
+              Explain any attendance exemption in your decision.
+            </p>
+            <label>
+              Decision
+              <select name="decision">
+                <option>Approved</option>
+                <option>Detained</option>
+              </select>
+            </label>
+            {input("Reason shared with student", "note", "text", { minLength: 8, maxLength: 300 })}
           </>
         )}
         {action === "backlog" && (

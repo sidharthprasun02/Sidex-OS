@@ -14,6 +14,13 @@ const facility = new Schema(
     details: line(400),
     stops: { type: [String], default: undefined },
     capacity: { type: Number, min: 1, max: 1000, required: true, validate: Number.isInteger },
+    author: String,
+    publisher: String,
+    edition: String,
+    isbn: String,
+    subject: String,
+    branch: String,
+    rack: String,
     used: { type: Number, min: 0, default: 0 },
     archived: { type: Boolean, default: false },
     dailyFine: { type: Number, min: 0, max: 1000, validate: Number.isInteger },
@@ -37,6 +44,7 @@ const allocation = new Schema(
     unit: { type: Number, min: 1, max: 1000 },
     due: String,
     issued: String,
+    fineInvoice: Schema.Types.ObjectId,
     dailyFine: { type: Number, min: 0, max: 1000, validate: Number.isInteger },
     closed: String,
     decision: { type: String, maxlength: 240 },
@@ -52,3 +60,44 @@ allocation.index(
   { unique: true, partialFilterExpression: { status: "Active" } },
 );
 export const Allocation = tenantModel("Allocation", allocation, "erp_allocations");
+
+const visit = new Schema(
+  {
+    student: ref("User"),
+    operator: ref("User"),
+    branch: line(32),
+    station: line(32),
+    erp: line(48),
+    date: line(10),
+    open: { type: Boolean, default: true },
+    exit: Date,
+    exitOperator: Schema.Types.ObjectId,
+    exitStation: String,
+    correction: String,
+  },
+  options,
+);
+visit.index({ student: 1, branch: 1 }, { unique: true, partialFilterExpression: { open: true } });
+visit.index({ branch: 1, date: 1, createdAt: -1 });
+export const Visit = tenantModel("Visit", visit, "erp_visits");
+const booking = new Schema(
+  {
+    facility: ref("Facility"),
+    operator: ref("User"),
+    student: Schema.Types.ObjectId,
+    unit: { type: Number, min: 1, max: 1000, required: true },
+    start: line(10),
+    end: line(10),
+    expires: Date,
+    status: {
+      type: String,
+      enum: ["Hold", "Reserved", "Maintenance", "Cancelled", "Checked in"],
+      required: true,
+    },
+    allocation: Schema.Types.ObjectId,
+  },
+  options,
+);
+booking.index({ facility: 1, unit: 1, start: 1, end: 1 });
+booking.index({ student: 1, start: 1, end: 1 });
+export const Booking = tenantModel("Booking", booking, "erp_bookings");

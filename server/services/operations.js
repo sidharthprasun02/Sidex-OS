@@ -38,13 +38,21 @@ const models = {
   submissions: Submission,
 };
 const textFields = {
-  fees: ["title", "payments.reference", "requests.detail"],
+  fees: ["title", "payments.reference", "cheques.reference", "requests.detail"],
   notices: ["title", "body"],
   audit: ["name", "action", "resource", "target"],
   assignments: ["title"],
   submissions: ["body"],
 };
-export const statuses = ["Paid", "Pending", "Overdue", "Transfers", "Scholarships", "Reversals"];
+export const statuses = [
+  "Paid",
+  "Pending",
+  "Overdue",
+  "Transfers",
+  "Scholarships",
+  "Reversals",
+  "Pending cheques",
+];
 export const status = (row) =>
   row.paid + (row.aid || 0) === row.amount ? "Paid" : row.due < today() ? "Overdue" : "Pending";
 export async function list(user, key, { q, page, size, filter, sort, order, assignment }) {
@@ -59,7 +67,8 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
   if (key === "notices") Object.assign(where, await noticesFor(user));
   if (key === "fees") Object.assign(where, feeScope(user));
   if (filter) {
-    if (key === "fees" && filter === "Reversals") {
+    if (key === "fees" && filter === "Pending cheques") where["cheques.state"] = "Pending";
+    else if (key === "fees" && filter === "Reversals") {
       if (user.role === "student") fail(403, "Office review only.");
       where["reversals.status"] = "Pending";
     } else if (key === "fees" && ["Transfers", "Scholarships"].includes(filter)) {
@@ -163,6 +172,11 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
             status,
             reviewedAt,
           }));
+        for (const c of r.cheques || []) {
+          delete c.receivedBy;
+          delete c.reviewer;
+          delete c.note;
+        }
         for (const p of r.payments) delete p.receivedBy;
       } else for (const x of r.reversals || []) x.own = String(x.requestedBy) === String(user._id);
     }

@@ -1,9 +1,18 @@
-import { Facility, Allocation } from "../models/Campus.js";
+import { Booking, Facility, Allocation } from "../models/Campus.js";
+import { Invoice } from "../models/Operations.js";
 import { User } from "../models/User.js";
 import { fail } from "../utils/http.js";
 import { today } from "./operations.js";
 
 const conflict = (message) => fail(409, message);
+export const overlaps = (start, end) => ({
+  start: { $lt: end },
+  end: { $gt: start },
+  $or: [
+    { status: { $in: ["Reserved", "Maintenance"] } },
+    { status: "Hold", expires: { $gt: new Date() } },
+  ],
+});
 const open = { $in: ["Pending", "Active"] };
 const queueOrder = { createdAt: 1, _id: 1 };
 export function assessment(row, day = today()) {
@@ -112,7 +121,66 @@ export async function catalog(user, q) {
     if (filter === "Available" || filter === "On shelf")
       where.$expr = { $lt: ["$used", "$capacity"] };
     if (filter === "Full" || filter === "All loaned") where.$expr = { $eq: ["$used", "$capacity"] };
-    if (q.q) where.$or = [...search, { stops: pattern }];
+    if (kind === "Hostel" && where.$expr && !q.report) {
+      const day = today();
+      const tomorrow = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
+      const blocked = await Booking.aggregate([
+        { $match: overlaps(day, tomorrow) },
+        { $group: { _id: "$facility", units: { $addToSet: "$unit" } } },
+        {
+          $lookup: {
+            from: Facility.collection.name,
+            localField: "_id",
+            foreignField: "_id",
+            as: "room",
+          },
+        },
+        { $unwind: "$room" },
+        {
+          $lookup: {
+            from: Allocation.collection.name,
+            localField: "_id",
+            foreignField: "facility",
+            pipeline: [{ $match: { status: "Active" } }],
+            as: "active",
+          },
+        },
+        {
+          $match: {
+            $expr: {
+              $gte: [{ $size: { $setUnion: ["$units", "$active.unit"] } }, "$room.capacity"],
+            },
+          },
+        },
+        { $project: { _id: 1 } },
+      ]);
+      const ids = blocked.map((b) => b._id);
+      if (filter === "Available") where._id = { $nin: ids };
+      else where.$expr = { $or: [where.$expr, { $in: ["$_id", ids] }] };
+    }
+    if (q.q && kind === "Library") {
+      const fields = q.field
+        ? [q.field]
+        : [
+            "name",
+            "code",
+            "details",
+            "author",
+            "publisher",
+            "edition",
+            "isbn",
+            "subject",
+            "branch",
+            "rack",
+          ];
+      const words = q.match ? q.q.trim().split(/\s+/) : [q.q];
+      if (words.length > 8) fail(400, "Use up to eight terms.");
+      where[q.match === "Any" ? "$or" : "$and"] = words.map((word) => ({
+        $or: fields.map((field) => ({
+          [field]: { $regex: word.replace(/[^a-zA-Z0-9 ]/g, "\\$&"), $options: "i" },
+        })),
+      }));
+    } else if (q.q) where.$or = [...search, { stops: pattern }];
   } else {
     if (student) where.student = user._id;
     if (filter === "Overdue") {
@@ -195,6 +263,27 @@ export async function catalog(user, q) {
       if (inventory || r.status === "Pending")
         r.availableUnits = [...(availability.get(String(inventory ? r._id : r.facility)) || [])];
   }
+  if (kind === "Hostel" && inventory) {
+    const busy = await Booking.find({
+      facility: { $in: items.map((r) => r._id) },
+      ...overlaps(today(), new Date(Date.parse(today()) + 86400000).toISOString().slice(0, 10)),
+    })
+      .select("facility unit")
+      .lean();
+    const current = await Allocation.find({
+      facility: { $in: items.map((r) => r._id) },
+      status: "Active",
+    })
+      .select("facility unit")
+      .lean();
+    for (const row of items) {
+      const units = new Set(
+        [...busy, ...current].filter((b) => b.facility.equals(row._id)).map((b) => b.unit),
+      );
+      row.used = units.size;
+      if (row.availableUnits) row.availableUnits = row.availableUnits.filter((n) => !units.has(n));
+    }
+  }
   if (kind === "Library") await libraryRows(items, inventory);
   if (!inventory)
     for (const row of items) {
@@ -237,6 +326,11 @@ export async function manage(actor, action, id, input) {
     validateStops(item.kind);
     if (item.kind !== "Library" && fields.dailyFine !== undefined)
       fail(400, "Fine rates apply only to books.");
+    if (
+      item.kind === "Hostel" &&
+      (await Booking.exists({ facility: id, ...overlaps(today(), "9999-12-31") }))
+    )
+      conflict("Resolve bed reservations first.");
     if (item.used || (await Allocation.exists({ facility: id, status: "Pending" })))
       conflict("Finish open requests and allocations first.");
     if (action === "archive") item.archived = !item.archived;
@@ -290,6 +384,26 @@ export async function manage(actor, action, id, input) {
     entry = await load(Allocation, id, version, action === "cancel" ? { student: actor._id } : {});
     item = await Facility.findById(entry.facility);
     if (!item) fail(404, "Resource unavailable.");
+    if (action === "fine") {
+      const amount = assessment(entry).fine * 100;
+      if (
+        item.kind !== "Library" ||
+        entry.status !== "Closed" ||
+        entry.fineInvoice ||
+        !amount ||
+        amount > 1000000000
+      )
+        conflict("No unposted return fine.");
+      const invoice = await Invoice.create({
+        student: entry.student,
+        amount,
+        title: "Library fine · " + item.code + " · " + entry.id,
+        lines: [{ label: "Overdue return", amount }],
+        due: today(),
+      });
+      entry.fineInvoice = invoice._id;
+      return entry.save();
+    }
     const active = ["close", "renew"].includes(action);
     if (entry.status !== (active ? "Active" : "Pending"))
       conflict("This action is no longer available.");
@@ -321,6 +435,16 @@ export async function manage(actor, action, id, input) {
           conflict("Another reader is waiting for this copy.");
       }
       if (input.due <= entry.due || input.due < today()) fail(400, "Choose a later date.");
+      if (
+        item.kind === "Hostel" &&
+        (await Booking.exists({
+          $and: [
+            overlaps(today(), input.due),
+            { $or: [{ student: entry.student }, { facility: item._id, unit: entry.unit }] },
+          ],
+        }))
+      )
+        conflict("Extension overlaps another booking.");
       entry.due = input.due;
       return entry.save();
     }
@@ -343,6 +467,13 @@ export async function manage(actor, action, id, input) {
   const taken = new Set(
     await Allocation.distinct("unit", { facility: item._id, status: "Active" }),
   );
+  if (item.kind === "Hostel") {
+    if (input.due <= today()) fail(400, "Checkout must be after check-in.");
+    const range = overlaps(today(), input.due);
+    if (await Booking.exists({ ...range, student: entry.student }))
+      conflict("Student has another reservation.");
+    for (const n of await Booking.distinct("unit", { facility: item._id, ...range })) taken.add(n);
+  }
   if (
     input.unit !== undefined &&
     (item.kind === "Library" || input.unit > item.capacity || taken.has(input.unit))

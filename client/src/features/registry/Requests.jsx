@@ -1,3 +1,4 @@
+import Registration from "./Registration";
 import { useEffect, useState } from "react";
 import { api, message } from "../../api/http";
 import { useAuth } from "../../hooks/useAuth";
@@ -63,6 +64,7 @@ export default function Requests() {
   }
   return (
     <Card>
+      <Registration />
       <h2>Document requests</h2>
       <button onClick={load} disabled={busy}>
         Refresh requests

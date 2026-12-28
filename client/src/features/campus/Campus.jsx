@@ -8,6 +8,7 @@ import { useList } from "../teaching/data";
 import { api, message } from "../../api/http";
 import "./campus.css";
 import { Pass } from "../registry/Document";
+import Station from "./Station";
 import Library from "./Library";
 import { occupancy, parseStops } from "./occupancy";
 import { download } from "../exams/files";
@@ -98,6 +99,12 @@ function Editor({ kind, dialog, close, done, today }) {
             {row.student.name} · {row.student.email}
           </p>
         )}
+        {action === "fine" && (
+          <p>
+            Post INR {row.fine} as a new invoice due today for this overdue return. This does not
+            collect payment.
+          </p>
+        )}
         {action === "create" &&
           field("code", "Unique code", {
             maxLength: 32,
@@ -132,6 +139,10 @@ function Editor({ kind, dialog, close, done, today }) {
                 </small>
               </label>
             )}
+            {kind === "Library" &&
+              ["author", "publisher", "edition", "isbn", "subject", "branch", "rack"].map((k) => (
+                <div key={k}>{field(k, k, { required: false, maxLength: 90 })}</div>
+              ))}
             {kind === "Library" &&
               field("dailyFine", "Overdue estimate · ₹ per day", {
                 type: "number",
@@ -258,6 +269,13 @@ function Panel({ kind, view, switchView }) {
       <p>
         {r.code} · {r.details}
       </p>
+      {kind === "Library" && (
+        <small>
+          {[r.author, r.publisher, r.edition, r.isbn, r.subject, r.branch, r.rack]
+            .filter(Boolean)
+            .join(" · ")}
+        </small>
+      )}
       {r.stops?.length > 0 && (
         <details>
           <summary className="cursor-pointer">Pickup times · IST</summary>
@@ -355,7 +373,7 @@ function Panel({ kind, view, switchView }) {
             )}
             {r.lateDays > 0 && (
               <p>
-                {r.lateDays} days late · ₹{r.fine} estimated
+                {r.lateDays} days late · ₹{r.fine} {r.fineInvoice ? "invoiced" : "estimated"}
               </p>
             )}
           </>
@@ -393,6 +411,12 @@ function Panel({ kind, view, switchView }) {
               ) : (
                 act(r, "cancel", "Cancel request")
               ))}
+            {staff &&
+              kind === "Library" &&
+              r.status === "Closed" &&
+              r.fine > 0 &&
+              !r.fineInvoice &&
+              act(r, "fine", "Post fine to finance")}
             {staff && r.status === "Active" && (
               <>
                 {(kind !== "Library" || (r.due >= list.data.today && r.waiting <= r.free)) &&
@@ -431,8 +455,38 @@ function Panel({ kind, view, switchView }) {
           </Button>
         )}
       </div>
+      {staff && inventory && kind !== "Transport" && (
+        <Station beds={kind === "Hostel"} refresh={list.reload} />
+      )}
       {error && <p role="alert">{error}</p>}
       <Card>
+        {inventory && kind === "Library" && (
+          <div className="flex flex-wrap gap-3">
+            <label>
+              Search in
+              <select onChange={(e) => list.change({ field: e.target.value || undefined })}>
+                <option value="">All fields</option>
+                {["name", "code", "author", "publisher", "subject", "isbn"].map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Match
+              <select onChange={(e) => list.change({ match: e.target.value || undefined })}>
+                <option value="">Exact phrase</option>
+                <option value="All">All terms</option>
+                <option value="Any">Any term</option>
+              </select>
+            </label>
+            <button
+              className="student-link"
+              onClick={() => list.change({ sort: "createdAt", order: "desc" })}
+            >
+              New arrivals
+            </button>
+          </div>
+        )}
         <Tools
           list={list}
           placeholder={
@@ -460,7 +514,12 @@ function Panel({ kind, view, switchView }) {
           }
           sorts={
             inventory
-              ? { name: "Name", code: "Code", capacity: service.capacity }
+              ? {
+                  name: "Name",
+                  code: "Code",
+                  capacity: service.capacity,
+                  ...(kind === "Library" ? { createdAt: "Arrival date" } : {}),
+                }
               : { createdAt: "Requested", status: "Status", due: "End date", unit: service.unit }
           }
         />

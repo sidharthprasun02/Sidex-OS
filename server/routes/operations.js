@@ -1,3 +1,4 @@
+import { demands } from "./demands.js";
 import { attachment, learning } from "./learning.js";
 import { feePlans } from "./feePlans.js";
 import { Router } from "express";
@@ -22,7 +23,7 @@ import { User } from "../models/User.js";
 import { mutate, target } from "../services/registrar.js";
 import { assignmentFor, list, today, statuses } from "../services/operations.js";
 export const operations = Router();
-operations.use(learning);
+operations.use(learning, demands);
 operations.use(feePlans);
 const resources = {
   fees: [statuses, ["due", "amount", "title"]],
@@ -182,7 +183,41 @@ write(
   async (user, data, key) => {
     const invoice = await Invoice.findById(key);
     if (!invoice) fail(404, "Invoice unavailable.");
-    recordPayment(invoice, data, user);
+    if (await Invoice.exists({ "cheques.reference": data.reference }))
+      fail(409, "Reference already used for a cheque.");
+    if (data.method === "Cheque") {
+      if (
+        data.amount > invoice.amount - invoice.paid - (invoice.aid || 0) ||
+        (await Invoice.exists({ "payments.reference": data.reference }))
+      )
+        fail(409, "Check the balance and cheque number.");
+      invoice.cheques.push({
+        reference: data.reference,
+        amount: data.amount,
+        receivedBy: user._id,
+      });
+    } else recordPayment(invoice, data, user);
+    return invoice.save();
+  },
+);
+write(
+  "post",
+  "/fees/:id/cheques",
+  "authorizeReversal",
+  { cheque: id, state: z.enum(["Cleared", "Bounced"]), note: z.string().trim().min(5).max(240) },
+  async (user, data, key) => {
+    const invoice = await Invoice.findById(key);
+    const cheque = invoice?.cheques.id(data.cheque);
+    if (!cheque || cheque.state !== "Pending")
+      fail(409, "Cheque unavailable or already reconciled.");
+    if (cheque.receivedBy.equals(user._id)) fail(403, "Independent reviewer required.");
+    if (data.state === "Cleared")
+      recordPayment(
+        invoice,
+        { amount: cheque.amount, method: "Cheque", reference: cheque.reference },
+        user,
+      );
+    cheque.set({ reviewer: user._id, reviewed: new Date(), state: data.state, note: data.note });
     return invoice.save();
   },
 );

@@ -79,3 +79,23 @@ export const DocumentRequest = model(
   },
   { student: 1, createdAt: -1 },
 );
+
+const registration = new mongoose.Schema(
+  {
+    student: ref("User"),
+    term: ref("AcademicTerm"),
+    semester: Number,
+    snapshot: mongoose.Schema.Types.Mixed,
+    address: line(300),
+    status: {
+      type: String,
+      enum: ["Submitted", "Correction", "Approved", "Rejected"],
+      required: true,
+    },
+    history: [mongoose.Schema.Types.Mixed],
+  },
+  { timestamps: true, strict: "throw", optimisticConcurrency: true },
+);
+registration.index({ student: 1, term: 1, semester: 1 }, { unique: true });
+registration.index({ status: 1, updatedAt: -1 });
+export const Registration = tenantModel("Registration", registration, "erp_registrations");

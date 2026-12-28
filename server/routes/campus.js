@@ -26,7 +26,9 @@ const query = z.discriminatedUnion("view", [
     view: z.literal("catalog"),
     report: z.literal("all").optional(),
     filter: z.enum(["Available", "Full", "Archived", "On shelf", "All loaned"]).optional(),
-    sort: z.enum(["name", "code", "capacity"]).default("name"),
+    match: z.enum(["Any", "All"]).optional(),
+    field: z.enum(["name", "author", "publisher", "subject", "isbn", "code"]).optional(),
+    sort: z.enum(["name", "code", "capacity", "createdAt"]).default("name"),
   }),
   z.strictObject({
     ...common,
@@ -44,6 +46,12 @@ campus.get("/campus", checkPermission("campus", "read"), async (req, res) => {
 });
 const text = (n) => z.string().trim().min(1).max(n);
 const detail = {
+  ...Object.fromEntries(
+    ["author", "publisher", "edition", "isbn", "subject", "branch", "rack"].map((k) => [
+      k,
+      z.string().trim().max(90).optional(),
+    ]),
+  ),
   name: text(120),
   details: text(400),
   capacity: z.number().int().min(1).max(1000),
@@ -83,6 +91,7 @@ const actions = {
   decline: ["allocate", { version, decision: text(240) }],
   renew: ["allocate", { version, due }],
   close: ["allocate", { version }],
+  fine: ["manage", { version }],
 };
 for (const [action, [permission, fields]] of Object.entries(actions)) {
   campus.post(

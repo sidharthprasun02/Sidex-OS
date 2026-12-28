@@ -18,7 +18,7 @@ Node 24.24.0. npm.cmd unavailable in this environment. Use installed lockfile de
 | Timed delivery | server/services/notifications.js | staff | durable jobs | pending | retry and outage drills |
 | Academic leadership | server/config/permissions.js | Dean, registrar, VC, Chancellor | approved mandates | teaching.test.js and local registrar browser passed | attendance reports only, institution apex designation and policy actions pending |
 | Section transfers | server/services/transfers.js and client/src/features/registrar/Transfer.jsx | HOD | matching courses, capacity and history | two-college browser and API regression passed | future scheduling verified locally, exceptional review pending |
-| Dedicated desks | server/services/campus.js | library, hostel, gate | workstation scope | pending | distinct grants, visit records and dated holds |
+| Dedicated desks | server/services/campus.js | library, hostel, gate | workstation scope | visit and dated hold API tests | distinct workstation grants pending |
 | C6 and compliance | server/routes/registry.js | admissions and quality | college policy | pending | validate reporting templates before activation |
 
 ## Local verification
@@ -62,7 +62,7 @@ Each entry below is a release gap. Evidence paths identify the starting area. Ex
 | Academic · Document requests | server/routes/registry.js | Student | Academic policy | local browser subset | Office policy and attachments |
 | Academic · Attendance | server/routes/registry.js | Student | Academic policy | local browser subset | Dated lectures and eligibility review |
 | Academic · ID card form | server/routes/registry.js | Student | Academic policy | full acceptance pending | Revocable printed credential |
-| Academic · Semester registration | server/routes/registry.js | Student | Academic policy | full acceptance pending | Eligibility snapshot |
+| Academic · Semester registration | server/routes/registration.js | Student and office | Academic policy | API correction and approval | Electives pending |
 | Academic · Timetable | server/routes/registry.js | Student | Academic policy | full acceptance pending | Effective version history and substitute mapping |
 | Academic · Assignments | server/routes/registry.js | Student | Academic policy | full acceptance pending | Revision history and grading rubric |
 | Academic · Degree application | server/routes/registry.js | Student | Academic policy | full acceptance pending | Unicode documents |
@@ -73,7 +73,7 @@ Each entry below is a release gap. Evidence paths identify the starting area. Ex
 | Academic · PhD committee records | server/routes/registry.js | Student | Academic policy | full acceptance pending | Optional approval |
 | Academic · Online classes | server/routes/registry.js | Student | Academic policy | full acceptance pending | Authorised links |
 | Fee · Fee submission | server/routes/operations.js | Student | Fee policy | local browser subset | Simulated only for demo |
-| Fee · Demand letters | server/routes/operations.js | Student | Fee policy | full acceptance pending | Independent approval |
+| Fee · Demand letters | server/routes/demands.js | Student and finance | Fee policy | Independent approval and staleness tests | Official template pending |
 | Fee · Fee receipts | server/routes/operations.js | Student | Fee policy | full acceptance pending | Reprint reconciliation |
 | Fee · Transaction verification | server/routes/operations.js | Student | Fee policy | full acceptance pending | Merchant acceptance required |
 | Fee · Printing and scanning | server/routes/operations.js | Student | Fee policy | full acceptance pending | Price and fulfilment |
@@ -224,3 +224,21 @@ Verification from the 94-test baseline. Both ESLint runs passed. Server node --e
 No new environment values, packages or paid worker. Before rollout verify the unique erp_followup course/student/revision index per tenant, rehearse calendar and approval changes on a restored staging copy and verify destination academic and fee policy. To revert, freeze writes, settle pending drafts and scheduled jobs, restore compatible rule settings and preserve follow-up history and enrolment intervals. Reverting code does not undo approved transfers. No production approval.
 
 Verification from 95 server tests. Both ESLint checks passed. Initial failures exposed an incorrect MongoDB aggregation reference and a missing version in the synthetic login fixture. After correction, server node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand passed 96/96 in 10 suites (107.337 seconds). Client node --test tests/*.test.js passed 35/35. Root node demo.mjs --test passed on local synthetic colleges 4176 and 4177, including draft submission and independent approval. Calendar, intervention and prior-record visibility checks ran through the API. Vite built in 11.83 seconds with a chunk warning over 500 kB. Staging review only.
+
+## University workflows after f5a1914
+
+Review branch only. Use disposable synthetic colleges. No external services, environment changes or live data required. Each row describes an independently testable increment. Server writes use the existing transaction and audit infrastructure.
+
+| Area | Workflow and evidence | Remaining acceptance |
+| --- | --- | --- |
+| Exams | In Exams set the paper application dates and optional invoice clearance. Students apply for regular or supplementary papers. Review each candidate before allocating seats. Recheck eligibility through GET /api/exams/:id/card. See server/services/exams.js and client/src/features/exams. | Legacy no-window schedules keep automatic eligibility. Confirm exemption rules and clearance scope. Photo, signed verification and revocation of downloaded copies remain open. |
+| Results | Select up to 40 matching papers for publication or performance summary. Test stale versions and verify withheld scores stay out of CSV statistics. See server/routes/exams.js. | Reconcile a complete institutional award run and grade rules before release. |
+| Library | Use a fresh student Library code at the office station for each entry or exit. Test replay, correction and inside counts. Search the catalogue by field, phrase, any or all terms and arrival date. Close an overdue loan and post the returned loan fine once to Fees. See server/routes/facilities.js and server/services/campus.js. | No hardware integration or turnstile control. Confirm station access, branch policy, retention and fine tariff. Backfill bibliographic metadata separately. |
+| Hostel | At the room board choose a numbered unit and dates. A temporary hold lasts 15 minutes. Confirm and check in to create an allocation or block the unit for maintenance. The end date is exclusive. The catalogue reflects today's holds while allocation reports track occupied beds. | Test warden privileges, cancellations and turnover policy. Check old pending requests before check-in. |
+| Learning | Assigned faculty create individual questions or paste CSV in Course library. A separate reviewer approves or returns work. Only approved practice prompts reach student clients. See server/routes/learning.js and client/src/features/operations/Questions.jsx. | No automatic examination generation or formal paper export. Check diagram permissions before linking external material. |
+| Finance | Students request an invoice demand letter. Finance prepares it and an independent approver reviews it. Recheck the current edition before PDF generation. A payment invalidates the snapshot. For cheques, record a pending reference and clear or bounce separately. Only successful clearance counts as payment. See server/routes/demands.js and operations.js. | Manual bank evidence only. No bank API, electronic signature or revocation of saved PDFs. Validate templates, bank reconciliation and reversal controls. |
+| Registration | In Documents confirm address and current course selection. Review term, amount due and pending moves. Office can return for correction or approve after revalidation. See server/routes/registration.js and client/src/features/registry/Registration.jsx. | All current courses are required. Elective selection and capacity allocation remain open. Confirm policy for students with no explicit term. |
+
+Before staging, verify tenant indexes for bookings, open visits, bank items, demand editions, cheque references and registrations. Rehearse with a restored isolated copy. Review access and audit events per institution. For rollback freeze writes, reconcile new invoices, pending cheques, seat decisions, bookings and registrations, retain history and restore compatible readers before reopening. Older code cannot enforce these new constraints. A Git revert alone is insufficient.
+
+Verification on synthetic data only. The first full run exposed a revoked test session and a subsequent fixture missed the hidden credential version. After fixing the fixture, Jest passed 103/103 tests across 10 suites in 101.702 seconds. Node client tests passed 35/35. Both ESLint runs passed. The two-college browser suite passed on 4176 and 4177 including the new demand request. Other new workflows received API coverage, not full browser acceptance. Vite built in 13.14 seconds with a 599.97 kB main chunk warning. Review only. No production approval.

@@ -25,3 +25,31 @@ const Lesson = tenantModel("Lesson", lesson),
   Attempt = tenantModel("LessonAttempt", attempt);
 
 export { Lesson, Attempt };
+
+const bank = new mongoose.Schema(
+  {
+    course: ref("Course"),
+    author: ref("User"),
+    kind: { type: String, enum: ["Practice", "Restricted"], required: true },
+    prompt: String,
+    key: String,
+    unit: String,
+    topic: String,
+    outcome: String,
+    difficulty: String,
+    type: String,
+    marks: Number,
+    year: Number,
+    regulation: String,
+    diagram: String,
+    solution: { type: String, select: false },
+    stage: { type: String, enum: ["Draft", "Approved", "Returned"], default: "Draft" },
+    reviewer: mongoose.Schema.Types.ObjectId,
+    note: String,
+    history: { type: [mongoose.Schema.Types.Mixed], select: false, default: [] },
+  },
+  { timestamps: true, strict: "throw", optimisticConcurrency: true },
+);
+bank.index({ course: 1, key: 1 }, { unique: true });
+bank.index({ course: 1, kind: 1, stage: 1, createdAt: -1 });
+export const BankItem = tenantModel("BankItem", bank, "erp_bank_items");
