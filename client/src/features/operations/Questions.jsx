@@ -1,3 +1,4 @@
+import Paper from "./Paper";
 import { useState } from "react";
 import { Button, Modal } from "../../components/ui";
 import { Records, Tools } from "../teaching/Controls";
@@ -103,6 +104,7 @@ export default function Questions({ course }) {
           ? "Approved practice questions for this course."
           : "Restricted items and solutions stay with the author and reviewers. Changes require fresh approval."}
       </p>
+      {review && <Paper course={course} />}
       {create && (
         <div className="flex gap-3 my-3">
           <Button onClick={() => set({})}>New question</Button>

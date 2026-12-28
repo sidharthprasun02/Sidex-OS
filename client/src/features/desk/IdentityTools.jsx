@@ -3,6 +3,7 @@ import { Button, Input } from "../../components/ui";
 import { useAuth } from "../../hooks/useAuth";
 import { api, message } from "../../api/http";
 import { useList, today } from "../teaching/data";
+import Printed from "./Printed";
 import { Code } from "./Code";
 
 export function StudentCode({ compact = false }) {
@@ -34,6 +35,7 @@ export function StudentCode({ compact = false }) {
   }
   return (
     <div className="my-4">
+      {!compact && <Printed />}
       <form onSubmit={generate} className="flex flex-wrap gap-3 items-end">
         <label className="field">
           Show ID for
@@ -228,6 +230,7 @@ export function IdentityOffice() {
   return (
     <details className="my-5">
       <summary className="cursor-pointer font-medium">Issue or revoke a student ID</summary>
+      <Printed verify />
       <form onSubmit={save}>
         <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 w-full min-w-0">
           <Input label="Student email" name="email" type="email" required />

@@ -182,6 +182,18 @@ try {
       .first()
       .click();
     assert.match((await download).suggestedFilename(), /CS10[12]-.*\.ics$/);
+    await s.goto(origin + "/services");
+    await s.getByRole("button", { name: "New request" }).click();
+    await s.locator("select[name=course]").selectOption({ index: 1 });
+    await s.locator("textarea[name=note]").fill("Synthetic attendance question");
+    const submitted = s.waitForResponse(
+      (r) => r.url().endsWith("/services") && r.request().method() === "POST",
+    );
+    await s.getByRole("button", { name: "Submit request" }).click();
+    assert.equal((await submitted).status(), 201);
+    await s.reload();
+    await s.getByRole("button", { name: "Review", exact: true }).first().click();
+    await s.getByText("Synthetic attendance question").waitFor();
     await s.goto(origin + "/documents");
     await s.locator("[name=note]").fill("Synthetic test application");
     await s.getByRole("button", { name: "Request document" }).click();
@@ -212,6 +224,10 @@ try {
     await s.close();
     const finance = await login("accountant");
     await finance.goto(origin + "/fees");
+    await finance.getByText("Compare payment statement", { exact: true }).click();
+    await finance.locator("textarea[name=entries]").fill("SYNTHETIC-MISSING,100.55");
+    await finance.getByRole("button", { name: "Compare entries" }).click();
+    await finance.getByText("0 of 1 entries matched").waitFor();
     await finance.getByRole("button", { name: "Finance enrolment" }).click();
     await finance.locator("[name=offer]").selectOption({ index: 1 });
     await finance.locator("[name=intake]").selectOption({ index: 1 });

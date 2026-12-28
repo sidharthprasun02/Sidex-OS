@@ -13,6 +13,7 @@ const academic = { ...base, attendance: read, marks: read, assignments: read };
 const community = ["read", "events", "alumni"];
 const employee = [...community, "leave", "payslips"];
 const office = {
+  services: ["read", "finance"],
   institution: [...employee, "review", "assets", "organize", "moderate", "report"],
   registry: ["read", "review", "documents", "issue", "fund"],
   support: ["read", "report", "resolve", "summary"],
@@ -44,6 +45,10 @@ export const academicEscalation = [
   "Chancellor",
 ];
 export const delegatedDuties = {
+  appeals: { base: "admin", institution: true, action: "appeals" },
+  warden: { base: "faculty", institution: true, action: "leave" },
+  gate: { base: "faculty", institution: true, action: "crossing" },
+  librarian: { base: "faculty", institution: true, action: "archive" },
   dean: {
     base: "faculty",
     action: "reviewAttendance",
@@ -108,6 +113,7 @@ export const permissions = {
     notices: manage,
   },
   faculty: {
+    services: ["read"],
     institution: employee,
     support: ["read", "report"],
     desk: ["read", "verify", "issue", "report", "complete"],
@@ -121,6 +127,7 @@ export const permissions = {
     notices: manage,
   },
   student: {
+    services: ["read", "request"],
     institution: [...community, "profile"],
     registry: ["read", "documents"],
     support: ["read", "submit"],
@@ -137,6 +144,7 @@ export const permissions = {
     assignments: ["read", "submit"],
   },
   accountant: {
+    services: ["read", "finance"],
     institution: [...employee, "payroll"],
     registry: ["read", "fund"],
     profile: base.profile,

@@ -14,6 +14,27 @@ export default function Registration() {
   const current = list.data?.items.find(
     (r) => r.term === target?.term && r.semester === target?.semester,
   );
+  async function publish(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const data = Object.fromEntries(new FormData(form));
+    set(true);
+    fail("");
+    try {
+      await api.post(path + "/elective", {
+        ...data,
+        capacity: Number(data.capacity),
+        semester: Number(data.semester),
+      });
+      announce("Elective published");
+      form.reset();
+      list.reload();
+    } catch (err) {
+      fail(message(err));
+    } finally {
+      set(false);
+    }
+  }
   async function submit(e, r) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
@@ -30,6 +51,7 @@ export default function Registration() {
         await api.post(path, {
           version: current?.__v ?? null,
           address: data.get("address"),
+          elective: data.get("elective") || undefined,
           courses: data.getAll("course"),
           term: target.term,
         });
@@ -45,6 +67,37 @@ export default function Registration() {
     <details className="my-4">
       <summary>Semester registration</summary>
       {error && <p role="alert">{error}</p>}
+      {can("review", "registry") && (
+        <details>
+          <summary>Offer a semester elective</summary>
+          <form className="campus-form" onSubmit={publish}>
+            <p>
+              Optional seats are shared across sections. Submitting reserves one seat. A correction
+              or rejection releases it. This does not change compulsory teaching registers.
+            </p>
+            {Object.entries({
+              program: "Program code",
+              session: "Session name",
+              semester: "Semester",
+              code: "Elective code",
+              name: "Elective name",
+              capacity: "Seats",
+            }).map(([k, v]) => (
+              <label key={k}>
+                {v}
+                <input
+                  required
+                  name={k}
+                  type={["semester", "capacity"].includes(k) ? "number" : "text"}
+                  min={1}
+                  max={k === "semester" ? 30 : 5000}
+                />
+              </label>
+            ))}
+            <Button busy={busy}>Publish elective</Button>
+          </form>
+        </details>
+      )}
       {target && (
         <>
           <p>
@@ -65,6 +118,17 @@ export default function Registration() {
                   · {c.credits} credits
                 </label>
               ))}
+              <label>
+                Optional elective
+                <select name="elective">
+                  <option value="">No additional elective</option>
+                  {list.data.electives.map((o) => (
+                    <option key={o._id} value={o._id} disabled={o.available <= 0}>
+                      {o.code} · {o.name} ({o.available} seats left)
+                    </option>
+                  ))}
+                </select>
+              </label>
               <label>
                 Verified correspondence address
                 <textarea
@@ -104,6 +168,11 @@ export default function Registration() {
             <details>
               <summary>{r.status}</summary>
               <p>{r.address}</p>
+              {r.snapshot.elective && (
+                <p>
+                  Elective · {r.snapshot.elective.code} · {r.snapshot.elective.name}
+                </p>
+              )}
               <p>{r.snapshot.courses.map((c) => c.code).join(", ")}</p>
               {r.history.map((h, i) => (
                 <p key={i}>

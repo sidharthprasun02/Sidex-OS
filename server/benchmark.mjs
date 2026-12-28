@@ -1,0 +1,197 @@
+// Local, disposable smoke measurements. No external URI, server or credentials accepted.
+import os from "node:os";
+import mongoose from "mongoose";
+import request from "supertest";
+import { MongoMemoryReplSet } from "mongodb-memory-server";
+import { createApp } from "./app.js";
+import {
+  initAcademic,
+  Department,
+  Program,
+  Course,
+  Enrollment,
+  numberFor,
+} from "./models/Academic.js";
+import { User } from "./models/User.js";
+import { Mark, Attendance } from "./models/Teaching.js";
+import { Invoice } from "./models/Operations.js";
+import { mutationStats } from "./services/registrar.js";
+import { issue, randomToken } from "./services/session.js";
+process.env.NODE_ENV = "test";
+const config = {
+  CLIENT_ORIGIN: "http://127.0.0.1:5174",
+  JWT_SECRET: randomToken(),
+  production: false,
+};
+const app = createApp(config);
+const stages = [
+  [1000, 10],
+  [5000, 50],
+  [10000, 100],
+];
+const max = Number(process.argv[2] || 1000);
+if (!stages.some(([n]) => n === max)) throw Error("Choose 1000, 5000 or 10000");
+const start = performance.now();
+const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+try {
+  await mongoose.connect(db.getUri("sidex_disposable_bench"), { maxPoolSize: 50 });
+  await initAcademic();
+  const mongo = mongoose.connection.db;
+  const waits = [];
+  mongoose.connection.getClient().on("connectionCheckedOut", (e) => waits.push(e.durationMS));
+  console.log(
+    JSON.stringify({
+      cpu: os.cpus()[0].model,
+      cores: os.cpus().length,
+      ramGiB: Math.round(os.totalmem() / 2 ** 30),
+      node: process.version,
+      startupMs: Math.round(performance.now() - start),
+    }),
+  );
+  const dept = await Department.create({ code: "SYN", name: "Synthetic" });
+  const p = await Program.create({
+    code: "BENCH",
+    name: "Synthetic program",
+    semesters: 8,
+    department: dept._id,
+  });
+  const cohort = { program: p._id, department: dept._id, semester: 1, batch: 2026 };
+  const person = (name, role) => ({
+    name,
+    email: name + "@load.test",
+    role,
+    department: dept._id,
+    mustChangePassword: false,
+    passwordHash: "no-login",
+  });
+  const teacher = await User.create(person("teacher", "faculty"));
+  async function token(u) {
+    return (await issue({ cookie() {} }, u, config)).accessToken;
+  }
+  const staff = await token(teacher);
+  const students = [],
+    courses = [],
+    tokens = [];
+  function percentile(values, p) {
+    return values.slice().sort((a, b) => a - b)[Math.ceil(values.length * p) - 1] ?? null;
+  }
+  for (const [size, concurrency] of stages) {
+    if (size > max) break;
+    while (courses.length * 60 < size) {
+      const section = "S" + courses.length;
+      courses.push(
+        await Course.create({
+          ...cohort,
+          name: "Synthetic class",
+          code: "CS101",
+          section,
+          credits: 3,
+          faculty: teacher._id,
+        }),
+      );
+    }
+    while (students.length < size) {
+      const base = students.length;
+      const users = await User.insertMany(
+        Array.from({ length: Math.min(500, size - base) }, (_, i) =>
+          person("s" + (base + i), "student"),
+        ),
+      );
+      const course = (i) => courses[Math.floor((base + i) / 60)];
+      await Enrollment.insertMany(
+        users.map((u, i) => ({
+          ...cohort,
+          section: course(i).section,
+          student: u._id,
+          rollNumber: u.name.toUpperCase(),
+          erpNumber: numberFor(u._id),
+        })),
+      );
+      await Invoice.insertMany(
+        users.map((u) => ({
+          student: u._id,
+          title: "Bill " + u.name,
+          amount: 5000,
+          due: "2099-01-01",
+        })),
+      );
+      await Mark.insertMany(
+        users.map((u, i) => ({
+          student: u._id,
+          course: course(i)._id,
+          internal: 25,
+          external: 50,
+          updatedBy: teacher._id,
+        })),
+      );
+      students.push(...users);
+    }
+    while (tokens.length < concurrency) tokens.push(await token(students[tokens.length]));
+    async function run(path, n, period) {
+      waits.length = 0;
+      const before = mutationStats.retries;
+      const begin = performance.now();
+      const results = await Promise.all(
+        Array.from({ length: n }, async (_, i) => {
+          const t = performance.now();
+          const r = period
+            ? await request(app)
+                .post("/api/attendance")
+                .set("Origin", config.CLIENT_ORIGIN)
+                .auth(staff, { type: "bearer" })
+                .send({
+                  course: courses[i].id,
+                  date: "2026-01-01",
+                  period,
+                  rows: students
+                    .slice(i * 60, i * 60 + 60)
+                    .map((u) => ({ student: u.id, version: null, status: "Present" })),
+                })
+            : await request(app)
+                .get("/api/" + path)
+                .auth(tokens[i], { type: "bearer" });
+          const valid =
+            r.status === 200 &&
+            (path !== "fees" || r.body.data.items[0]?.title === "Bill " + students[i].name);
+          return {
+            ms: Math.round(performance.now() - t),
+            error: valid ? null : r.body.error?.message || "Incorrect response",
+          };
+        }),
+      );
+      const elapsed = performance.now() - begin;
+      const times = results.map((r) => r.ms),
+        errors = results.filter((r) => r.error);
+      const written = period
+        ? await Attendance.countDocuments({ period, status: "Present" })
+        : undefined;
+      const stats = await mongo.stats();
+      console.log(
+        JSON.stringify({
+          size,
+          path,
+          n,
+          perSecond: +((n * 1000) / elapsed).toFixed(1),
+          p50: percentile(times, 0.5),
+          p95: percentile(times, 0.95),
+          p99: percentile(times, 0.99),
+          errors: errors.length,
+          firstError: errors[0]?.error,
+          retries: mutationStats.retries - before,
+          rssMiB: Math.round(process.memoryUsage().rss / 2 ** 20),
+          poolWaitP95: percentile(waits, 0.95),
+          dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
+          written,
+        }),
+      );
+      if (errors.length || (period && written !== n * 60))
+        throw Error("Stop after an incorrect response or write");
+    }
+    await run("dashboard", 1);
+    for (const path of ["dashboard", "fees", "marks/mine"]) await run(path, concurrency);
+    await run("attendance", concurrency, stages.findIndex(([s]) => s === size) + 1);
+  }
+} finally {
+  await mongoose.disconnect();
+  await db.stop();
+}

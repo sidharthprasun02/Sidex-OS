@@ -1,3 +1,4 @@
+import { connection } from "../config/tenant.js";
 import { Release } from "../models/Support.js";
 import { SectionMove } from "../models/SectionMove.js";
 import { Duty, activeDuty } from "../models/Duty.js";
@@ -111,8 +112,29 @@ export async function register(actor, kind, query) {
     exam,
   };
 }
+// Register transactions already contend on the same tenant catalog document.
+// Wait outside MongoDB instead of repeatedly starting doomed transactions.
+// The database lock remains authoritative across processes.
+const registerQueues = new WeakMap();
 export async function writeRegister(original, kind, input) {
-  return mutate(() => saveRegister(original, kind, input));
+  const db = connection();
+  const queue = registerQueues.get(db) || { tail: Promise.resolve(), depth: 0 };
+  if (queue.depth >= 150) fail(503, "Too many pending register saves. Please retry shortly.");
+  registerQueues.set(db, queue);
+  queue.depth++;
+  const before = queue.tail;
+  let release;
+  queue.tail = new Promise((resolve) => {
+    release = resolve;
+  });
+  await before;
+  try {
+    return await mutate(() => saveRegister(original, kind, input));
+  } finally {
+    queue.depth--;
+    release();
+    if (!queue.depth) registerQueues.delete(db);
+  }
 }
 // Called only inside mutate(), including review of a correction.
 export async function saveRegister(original, kind, input) {

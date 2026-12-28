@@ -97,5 +97,21 @@ const registration = new mongoose.Schema(
   { timestamps: true, strict: "throw", optimisticConcurrency: true },
 );
 registration.index({ student: 1, term: 1, semester: 1 }, { unique: true });
+registration.index({ "snapshot.elective._id": 1, status: 1 });
 registration.index({ status: 1, updatedAt: -1 });
 export const Registration = tenantModel("Registration", registration, "erp_registrations");
+
+const elective = new mongoose.Schema(
+  {
+    program: ref("Program"),
+    term: ref("AcademicTerm"),
+    semester: { type: Number, required: true, min: 1 },
+    code: line(32),
+    name: line(100),
+    capacity: { type: Number, min: 1, max: 5000, required: true },
+    issuer: ref("User"),
+  },
+  { timestamps: true, strict: "throw" },
+);
+elective.index({ program: 1, term: 1, semester: 1, code: 1 }, { unique: true });
+export const Elective = tenantModel("Elective", elective, "erp_electives");

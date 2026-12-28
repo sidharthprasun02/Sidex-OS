@@ -24,6 +24,7 @@ import { Brand, Modal, Button } from "../ui";
 const links = [
   ["/inbox", "Inbox", Bell, "notices"],
   ["/", "Overview", LayoutDashboard, "dashboard"],
+  ["/services", "Student requests", ScrollText, "services"],
   ["/desk", "Academic desk", QrCode, "desk"],
   ["/support", "Student support", HeartHandshake, "support"],
   ["/registry", "College records", ScrollText, "registry"],

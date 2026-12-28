@@ -13,8 +13,12 @@ export async function logMutation(result) {
     req.baseUrl === "/api/university" ? "university/" + req.path.slice(1) : req.path.slice(1)
   ).split("/");
   const action =
-    (resource === "releases" ? req.body.action : null) ||
+    (["services", "releases"].includes(resource) ? req.body.action : null) ||
     (resource === "university" ? id : null) ||
+    (["registration", "questions"].includes(resource) &&
+    ["decision", "paper", "elective"].includes(id)
+      ? id
+      : null) ||
     verb ||
     (["administration", "attendance"].includes(resource) && id ? id : null) ||
     { PATCH: "update", DELETE: "delete" }[req.method] ||

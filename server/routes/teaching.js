@@ -66,6 +66,7 @@ for (const kind of ["attendance", "marks"]) {
       page(["rollNumber", "name", attendance ? "percent" : "total"], {
         course: id,
         ...details,
+        ...(attendance ? { size: z.coerce.number().int().min(1).max(60).default(20) } : {}),
         filter: attendance
           ? z.enum(["Present", "Absent", "Excused", "Unmarked", "Low"]).optional()
           : gradeFilter,
@@ -83,7 +84,10 @@ for (const kind of ["attendance", "marks"]) {
       z.strictObject({
         course: id,
         ...(attendance ? { date, period } : {}),
-        rows: z.array(record).min(1).max(50),
+        rows: z
+          .array(record)
+          .min(1)
+          .max(attendance ? 60 : 50),
       }),
     ),
     async (req, res) => ok(res, await writeRegister(req.user, kind, req.body)),

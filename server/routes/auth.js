@@ -31,6 +31,7 @@ import { teaching } from "./teaching.js";
 import { academics } from "./academics.js";
 import { activateTransfers } from "../services/transfers.js";
 import { university } from "./university.js";
+import { services } from "./services.js";
 import { track } from "../services/audit.js";
 import { operations } from "./operations.js";
 import { paymentRoutes } from "./payments.js";
@@ -131,7 +132,7 @@ export function routes(config, gateway) {
   }
   paymentRoutes(router, gateway, limit);
   router.use("/university", university);
-  router.use(operations);
+  router.use(services, operations);
   router.use(academics);
   router.use(registrar);
   router.use(teaching);

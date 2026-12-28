@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
-import { AcademicTerm, Enrollment, Course } from "../models/Academic.js";
-import { Registration } from "../models/Registry.js";
+import { Program, AcademicTerm, Enrollment, Course } from "../models/Academic.js";
+import { Elective, Registration } from "../models/Registry.js";
 import { Invoice } from "../models/Operations.js";
 import { SectionMove } from "../models/SectionMove.js";
 import { mutate, scope } from "../services/registrar.js";
@@ -51,6 +51,66 @@ async function eligibility(student) {
     erpNumber,
   };
 }
+const reserved = ["Submitted", "Approved"];
+function cohort(snapshot) {
+  return { program: snapshot.program, term: snapshot.term, semester: snapshot.semester };
+}
+async function options(snapshot) {
+  if (!snapshot?.term) return [];
+  const rows = await Elective.find(cohort(snapshot))
+    .select("code name capacity")
+    .sort({ code: 1 })
+    .lean();
+  const taken = await Registration.aggregate([
+    {
+      $match: {
+        "snapshot.elective._id": { $in: rows.map((r) => r._id) },
+        status: { $in: reserved },
+      },
+    },
+    { $group: { _id: "$snapshot.elective._id", n: { $sum: 1 } } },
+  ]);
+  return rows.map((row) => ({
+    ...row,
+    available: row.capacity - (taken.find((t) => t._id.equals(row._id))?.n || 0),
+  }));
+}
+registration.post(
+  path + "/elective",
+  checkPermission("registry", "review"),
+  validate(
+    z.strictObject({
+      program: z.string().trim().toUpperCase().min(1).max(32),
+      session: z.string().trim().min(1).max(120),
+      semester: z.number().int().min(1).max(30),
+      code: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[A-Z0-9_-]{1,32}$/),
+      name: z.string().trim().min(2).max(100),
+      capacity: z.number().int().min(1).max(5000),
+    }),
+  ),
+  async (req, res) => {
+    const { program, session, ...fields } = req.body;
+    ok(
+      res,
+      await mutate(async () => {
+        const p = await Program.findOne({ code: program }),
+          t = await AcademicTerm.findOne({ name: session, end: { $gte: today() } });
+        if (!p || !t || fields.semester > p.semesters)
+          fail(400, "Check program code, semester and session name.");
+        const key = { term: t._id, program: p._id, semester: fields.semester };
+        if ((await Elective.countDocuments(key)) >= 50)
+          fail(409, "Maximum 50 options per semester.");
+        const row = await Elective.create({ ...key, ...fields, issuer: req.user._id });
+        return { id: row.id };
+      }),
+      201,
+    );
+  },
+);
 const access = checkPermission("registry", "documents");
 registration.get(path, access, async (req, res) => {
   const p = z
@@ -80,12 +140,14 @@ registration.get(path, access, async (req, res) => {
     .skip((page - 1) * size)
     .populate("student", "name")
     .lean();
+  const target = student ? await eligibility(req.user._id) : null;
   ok(res, {
+    electives: await options(target),
     items,
     total: await Registration.countDocuments(where),
     page,
     size,
-    eligibility: student ? await eligibility(req.user._id) : undefined,
+    eligibility: target,
   });
 });
 const note = z.string().trim().min(5).max(300);
@@ -96,6 +158,7 @@ registration.post(
   validate(
     z.strictObject({
       term: id,
+      elective: id.optional(),
       courses: z.array(id).min(1).max(100),
       address: z.string().trim().min(8).max(300),
       version: z.number().int().nonnegative().nullable(),
@@ -119,6 +182,21 @@ registration.post(
         const prior = await Registration.findOne(key);
         if ((prior?.__v ?? null) !== version || (prior && prior.status !== "Correction"))
           fail(409, "Registration already submitted or changed.");
+        if (req.body.elective) {
+          const selected = await Elective.findOne({ ...cohort(snapshot), _id: req.body.elective })
+            .select("code name capacity")
+            .lean();
+          if (
+            !selected ||
+            (await Registration.countDocuments({
+              "snapshot.elective._id": selected._id,
+              status: { $in: reserved },
+            })) >= selected.capacity
+          )
+            fail(409, "Elective unavailable. Refresh the options.");
+          delete selected.capacity;
+          snapshot.elective = selected;
+        }
         const row = prior || new Registration(key);
         row.set({ snapshot, address, status: "Submitted" });
         row.history.push({ status: row.status, by: student, at: new Date(), address, snapshot });
@@ -153,6 +231,13 @@ registration.post(
         if (!row) fail(409, "Record changed. Refresh the list.");
         if (status === "Approved") {
           const current = await eligibility(row.student);
+          if (row.snapshot.elective)
+            current.elective = await Elective.findOne({
+              ...cohort(current),
+              _id: row.snapshot.elective._id,
+            })
+              .select("code name")
+              .lean();
           if (current.blockers.length || JSON.stringify(current) !== JSON.stringify(row.snapshot))
             fail(409, "Academic details or fee eligibility changed. Return for correction.");
         }

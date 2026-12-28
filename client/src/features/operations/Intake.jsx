@@ -130,6 +130,10 @@ export default function Intake() {
                           </option>
                           <option value="chancellor">Office admin · Chancellor summary</option>
                           <option value="finance_enrolment">Accountant · enrolment</option>
+                          <option value="appeals">Office admin · Confidential appeals</option>
+                          <option value="warden">Faculty · Hostel warden</option>
+                          <option value="gate">Faculty · Hostel gate</option>
+                          <option value="librarian">Faculty · Library requests</option>
                           <option value="acting_hod">Faculty · attendance overrides</option>
                         </select>
                       </label>

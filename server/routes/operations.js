@@ -25,6 +25,56 @@ import { assignmentFor, list, today, statuses } from "../services/operations.js"
 export const operations = Router();
 operations.use(learning, demands);
 operations.use(feePlans);
+operations.post(
+  "/fees/statement/compare",
+  checkPermission("fees", "report"),
+  validate(
+    z.strictObject({
+      lines: z
+        .array(
+          z.strictObject({
+            reference: z.string().trim().min(2).max(64),
+            amount: z.number().int().min(1).max(1000000000),
+          }),
+        )
+        .min(1)
+        .max(100),
+    }),
+  ),
+  async (req, res) => {
+    const { lines } = req.body;
+    const refs = lines.map((r) => r.reference);
+    if (new Set(refs).size !== refs.length) fail(400, "Use each payment reference once.");
+    const docs = await Invoice.find({ "payments.reference": { $in: refs } })
+      .select("payments reversals")
+      .lean();
+    const entries = new Map();
+    for (const doc of docs)
+      for (const p of doc.payments) {
+        const reversed = doc.reversals
+          .filter((v) => v.status === "Approved" && v.payment.equals(p._id))
+          .reduce((n, r) => n + r.amount, 0);
+        entries.set(p.reference, {
+          gross: p.amount,
+          reversed,
+          net: p.amount - reversed,
+          method: p.method,
+        });
+      }
+    const items = lines.map(({ reference, amount }) => {
+      const entry = entries.get(reference);
+      const status = !entry
+        ? "Missing"
+        : entry.method === "Demo"
+          ? "Simulated"
+          : entry.net !== amount
+            ? "Mismatch"
+            : "Matched";
+      return { reference, amount, ...entry, status };
+    });
+    ok(res, { items, matched: items.filter((i) => i.status === "Matched").length });
+  },
+);
 const resources = {
   fees: [statuses, ["due", "amount", "title"]],
   notices: [["Course", "General", "Important"], ["title"]],
@@ -50,6 +100,9 @@ const resources = {
   audit: [
     [
       "fees",
+      "services",
+      "questions",
+      "registration",
       "terms",
       "administration",
       "exams",

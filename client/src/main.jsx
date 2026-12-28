@@ -9,6 +9,7 @@ import ProtectedRoute from "./routes/ProtectedRoute";
 import Shell from "./components/layout/Shell";
 import Teaching from "./features/teaching/Teaching";
 import { lazy, Suspense } from "react";
+const Services = lazy(() => import("./pages/Services"));
 const Exams = lazy(() => import("./features/exams/Exams"));
 const Campus = lazy(() => import("./features/campus/Campus"));
 const Family = lazy(() => import("./features/family/Family"));
@@ -109,6 +110,16 @@ function App() {
               element={
                 <Suspense fallback={<p>Opening student support…</p>}>
                   <Support />
+                </Suspense>
+              }
+            />
+          </Route>
+          <Route element={<ProtectedRoute resource="services" />}>
+            <Route
+              path="/services"
+              element={
+                <Suspense fallback={<p>Opening requests…</p>}>
+                  <Services />
                 </Suspense>
               }
             />

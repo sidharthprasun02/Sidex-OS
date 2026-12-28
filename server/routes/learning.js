@@ -217,6 +217,70 @@ learning.get("/questions", bankAccess("read"), async (req, res) => {
     .lean();
   ok(res, { items, page, size, total: await BankItem.countDocuments(where) });
 });
+learning.post(
+  "/questions/paper",
+  bankAccess("review"),
+  validate(
+    z.strictObject({
+      course: id,
+      marks: z.number().int().min(1).max(500),
+      regulation: text(50),
+      kind: z.enum(["Practice", "Restricted"]),
+      difficulty: z.enum(["Easy", "Medium", "Hard"]).optional(),
+    }),
+  ),
+  async (req, res) => {
+    const { course, marks, regulation, kind, difficulty } = req.body;
+    ok(
+      res,
+      await mutate(async () => {
+        const subject = await target("courses", course, req.user);
+        const pool = await BankItem.find({
+          course,
+          regulation,
+          kind,
+          stage: "Approved",
+          marks: { $lte: marks },
+          ...(difficulty ? { difficulty } : {}),
+        })
+          .select("prompt marks type unit diagram")
+          .sort({ updatedAt: -1, _id: 1 })
+          .limit(501)
+          .lean();
+        if (pool.length > 500) fail(409, "Narrow the selection to 500 items using difficulty.");
+        // Descending sums prevent using a prompt twice. Prefer fewer questions for the same total.
+        const paths = new Map([[0, []]]);
+        for (const q of pool) {
+          for (let total = marks; total >= q.marks; total--) {
+            const prev = paths.get(total - q.marks);
+            if (
+              prev &&
+              prev.length < 50 &&
+              (!paths.has(total) || paths.get(total).length > prev.length + 1)
+            )
+              paths.set(total, [...prev, q]);
+          }
+          if (paths.get(marks)?.length === 1) break;
+        }
+        if (!paths.has(marks))
+          fail(
+            409,
+            "No exact combination of up to 50 approved questions. Adjust the marks or filters.",
+          );
+        return {
+          id: course,
+          code: subject.code,
+          name: subject.name,
+          marks,
+          regulation,
+          kind,
+          items: paths.get(marks),
+          saved: paths.get(marks).length,
+        };
+      }),
+    );
+  },
+);
 const normalize = (s) => s.toLowerCase().replace(/\s+/g, " ");
 learning.post(
   "/questions",

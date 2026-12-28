@@ -11,6 +11,8 @@ import { initTeaching } from "./Teaching.js";
 import { initOperations } from "./Operations.js";
 import { Company, Opening, Application } from "./Careers.js";
 import { Visit, Booking, Facility, Allocation } from "./Campus.js";
+import { Elective } from "./Registry.js";
+import { ServiceCase } from "./ServiceCase.js";
 import { FollowUp, Release, PlannerTemplate, Feedback, Grievance } from "./Support.js";
 import { Registration, DocumentRequest, Admission, Certificate, Scheme } from "./Registry.js";
 const { Schema } = mongoose;
@@ -35,6 +37,7 @@ export function numberFor(student) {
 function model(name, fields, indexes = []) {
   const schema = new Schema(fields, { timestamps: true, strict: "throw" });
   for (const index of indexes) schema.index(index, { unique: true });
+  if (name === "StudentIdentity") schema.index({ serial: 1 }, { unique: true, sparse: true });
   if (name === "Enrollment") {
     schema.index({ erpNumber: 1 }, { unique: true, sparse: true });
     schema.pre("validate", function () {
@@ -119,6 +122,7 @@ export const StudentIdentity = model(
     photo: { type: String, maxlength: 95000 },
     start: text,
     end: text,
+    serial: String,
     revoked: Boolean,
     updatedBy: ref("User"),
   },
@@ -150,6 +154,8 @@ export const resources = {
 export const initAcademic = async () => {
   await initInstitution();
   await Promise.all([
+    Elective.init(),
+    ServiceCase.init(),
     Registration.init(),
     DocumentRequest.init(),
     Admission.init(),

@@ -82,6 +82,7 @@ function audience(r) {
       .join(" · ") || "Campus"
   );
 }
+import Statement from "./Statement";
 import Intake from "./Intake";
 export default function Operations({ kind, task, onBack, refresh }) {
   const [editor, set] = useState(null);
@@ -344,7 +345,12 @@ export default function Operations({ kind, task, onBack, refresh }) {
       )}
       <div className="op-heading flex flex-wrap justify-between items-center gap-3">
         <h1>{task?.title || title}</h1>
-        {kind === "fees" && can("report", "fees") && <Reports />}
+        {kind === "fees" && can("report", "fees") && (
+          <>
+            <Reports />
+            <Statement />
+          </>
+        )}
         {kind === "fees" && can("create", "fees") && <FeePlans reload={list.reload} />}
         {create && can("create", kind) && (
           <Button onClick={() => set({ label: create, mode: kind, path: "/" + kind })}>

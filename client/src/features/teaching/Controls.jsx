@@ -142,7 +142,7 @@ export function Records({ list, columns, caption, disabled, empty = "No matching
           value={p.size}
           onChange={(e) => change({ size: Number(e.target.value) })}
         >
-          {[10, 20, 50].map((n) => (
+          {(list.path === "/attendance" ? [10, 20, 50, 60] : [10, 20, 50]).map((n) => (
             <option key={n} value={n}>
               {n} per page
             </option>

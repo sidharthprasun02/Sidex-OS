@@ -343,6 +343,41 @@ export function desk() {
       message: { success: false, error: { message: "Try scanning again in one minute." } },
     }),
   );
+  router.get("/print", permit("card"), async (req, res) => {
+    const record = await identityFor(req.user, true);
+    const enrollment = await Enrollment.findOne({ student: req.user._id });
+    const issued = await StudentIdentity.findOne({
+      student: req.user._id,
+      enrollment: enrollment?._id,
+      revoked: false,
+    });
+    if (!issued?.serial || !record.erpNumber)
+      fail(409, "Ask the office to issue a printable ID first.");
+    ok(res, { ...record, serial: issued.serial });
+  });
+  router.post(
+    "/printed",
+    permit("identity"),
+    body({
+      serial: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^[0-9A-F]{24}$/),
+    }),
+    async (req, res) => {
+      req.identityAction = "verify-print";
+      const result = await mutate(async () => {
+        const issued = await StudentIdentity.findOne({ serial: req.body.serial, revoked: false });
+        const user =
+          issued && (await User.findOne({ _id: issued.student, active: true, role: "student" }));
+        if (!user || !(await Enrollment.exists({ _id: issued.enrollment, student: user._id })))
+          fail(404, "Card unavailable or superseded.");
+        return { id: user.id, record: await identityFor(user, true) };
+      });
+      ok(res, result.record);
+    },
+  );
   router.patch(
     "/identity",
     permit("identity"),
@@ -368,6 +403,7 @@ export function desk() {
           {
             $set: {
               enrollment: e._id,
+              serial: randomBytes(12).toString("hex").toUpperCase(),
               start,
               end,
               revoked,

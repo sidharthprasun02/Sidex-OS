@@ -10,7 +10,7 @@ const groups = [
   ["Finance", ["/fees"]],
   ["Campus", ["/campus"]],
   ["Placements", ["/careers"]],
-  ["Communication", ["/notices", "/support"]],
+  ["Communication", ["/notices", "/support", "/services"]],
   ["Administration", ["/programs", "/users", "/audit", "/settings"]],
   ["Directory", []],
   ["Account", ["/profile", "/access"]],
@@ -23,6 +23,7 @@ const shortcuts = {
   accountant: ["/", "/fees", "/registry", "/institution"],
 };
 const synonyms = {
+  "/services": "hostel leave gate pass mentor exam query library receipt review",
   "/inbox": "email reminders notifications alerts",
   "/institution": "events alumni",
   "/registry": "scholarships",

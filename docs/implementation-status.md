@@ -61,19 +61,19 @@ Each entry below is a release gap. Evidence paths identify the starting area. Ex
 |---|---|---|---|---|---|
 | Academic · Document requests | server/routes/registry.js | Student | Academic policy | local browser subset | Office policy and attachments |
 | Academic · Attendance | server/routes/registry.js | Student | Academic policy | local browser subset | Dated lectures and eligibility review |
-| Academic · ID card form | server/routes/registry.js | Student | Academic policy | full acceptance pending | Revocable printed credential |
-| Academic · Semester registration | server/routes/registration.js | Student and office | Academic policy | API correction and approval | Electives pending |
+| Academic · ID card form | server/routes/registry.js | Student | Academic policy | full acceptance pending | Serial check and invalidation tested, institutional card approval pending |
+| Academic · Semester registration | server/routes/registration.js | Student and office | Academic policy | API correction and approval | Optional seat reservation tested, teaching roster mapping pending |
 | Academic · Timetable | server/routes/registry.js | Student | Academic policy | full acceptance pending | Effective version history and substitute mapping |
-| Academic · Assignments | server/routes/registry.js | Student | Academic policy | full acceptance pending | Revision history and grading rubric |
+| Academic · Assignments | server/routes/registry.js | Student | Academic policy | full acceptance pending | Existing rubric and submission history covered by teaching tests |
 | Academic · Degree application | server/routes/registry.js | Student | Academic policy | full acceptance pending | Unicode documents |
-| Academic · Mentor questions | server/routes/registry.js | Student | Academic policy | full acceptance pending | Private threads |
+| Academic · Mentor questions | server/routes/registry.js | Student | Academic policy | full acceptance pending | Scoped faculty replies tested, mentor reassignment policy pending |
 | Academic · Value-added course content | server/routes/registry.js | Student | Academic policy | full acceptance pending | Programme scope |
 | Academic · LMS videos | server/routes/registry.js | Student | Academic policy | full acceptance pending | Authorised media |
 | Academic · Online LMS answers | server/routes/registry.js | Student | Academic policy | full acceptance pending | Submission receipt |
 | Academic · PhD committee records | server/routes/registry.js | Student | Academic policy | full acceptance pending | Optional approval |
 | Academic · Online classes | server/routes/registry.js | Student | Academic policy | full acceptance pending | Authorised links |
 | Fee · Fee submission | server/routes/operations.js | Student | Fee policy | local browser subset | Simulated only for demo |
-| Fee · Demand letters | server/routes/demands.js | Student and finance | Fee policy | Independent approval and staleness tests | Official template pending |
+| Fee · Demand letters | server/routes/demands.js | Student and finance | Fee policy | Independent approval, staleness and browser request tests | Official template pending |
 | Fee · Fee receipts | server/routes/operations.js | Student | Fee policy | full acceptance pending | Reprint reconciliation |
 | Fee · Transaction verification | server/routes/operations.js | Student | Fee policy | full acceptance pending | Merchant acceptance required |
 | Fee · Printing and scanning | server/routes/operations.js | Student | Fee policy | full acceptance pending | Price and fulfilment |
@@ -92,8 +92,8 @@ Each entry below is a release gap. Evidence paths identify the starting area. Ex
 | Placement · Placement scanner attendance | server/routes/careers.js | Student | Placement policy | full acceptance pending | Disabled pending acceptance |
 | Clubs · Ranked membership | server/routes/institution.js | Student | Clubs policy | full acceptance pending | Capacity and preferences |
 | Clubs · Achievements | server/routes/institution.js | Student | Clubs policy | full acceptance pending | Verified evidence |
-| Residence · Hostel leave and outpass | server/routes/campus.js | Student | Residence policy | full acceptance pending | Warden and gate decisions |
-| Support · Grievances | server/routes/support.js | Student | Support policy | full acceptance pending | Confidential case escalation |
+| Residence · Hostel leave and outpass | server/routes/campus.js | Student | Residence policy | full acceptance pending | Independent warden and gate API tested, stakeholder acceptance pending |
+| Support · Grievances | server/routes/support.js | Student | Support policy | full acceptance pending | Appeal duty isolation tested, retention policy pending |
 | OPAC · New arrivals | server/routes/campus.js | Student | OPAC policy | full acceptance pending | Catalog timestamps |
 | OPAC · Simple search | server/routes/campus.js | Student | OPAC policy | full acceptance pending | Bibliographic titles |
 | OPAC · Boolean search | server/routes/campus.js | Student | OPAC policy | full acceptance pending | Bounded operators |
@@ -242,3 +242,69 @@ Review branch only. Use disposable synthetic colleges. No external services, env
 Before staging, verify tenant indexes for bookings, open visits, bank items, demand editions, cheque references and registrations. Rehearse with a restored isolated copy. Review access and audit events per institution. For rollback freeze writes, reconcile new invoices, pending cheques, seat decisions, bookings and registrations, retain history and restore compatible readers before reopening. Older code cannot enforce these new constraints. A Git revert alone is insufficient.
 
 Verification on synthetic data only. The first full run exposed a revoked test session and a subsequent fixture missed the hidden credential version. After fixing the fixture, Jest passed 103/103 tests across 10 suites in 101.702 seconds. Node client tests passed 35/35. Both ESLint runs passed. The two-college browser suite passed on 4176 and 4177 including the new demand request. Other new workflows received API coverage, not full browser acceptance. Vite built in 13.14 seconds with a 599.97 kB main chunk warning. Review only. No production approval.
+
+## Eight workstreams after 272ba27
+
+All evidence below is local and synthetic. Run node demo.mjs from the root for manual review. Use a new synthetic profile for new permissions or sign in again. No new dependencies, production configuration or paid services. Changes are additive except for stricter checks. Existing registrations without electives and existing digital IDs remain usable.
+
+| Phase | Delivered and where to try it | Verification and remaining work |
+|---|---|---|
+| 1 · Authority and identity | Super Admin → Fees → Duties and intake assigns expiring warden, gate or librarian duties to faculty and an appeals duty to office admins. Academic desk → Issue or revoke ID creates a new serial. Students load printable cards. An office reviewer checks the serial online. See server/routes/desk.js and client/src/features/desk/Printed.jsx. | Reissue invalidates older serials. Never use a static serial as an entry token. Existing cards require office reissue before printing. Confirm card design and staff mandates. No dedicated leadership suite or physical hardware test. |
+| 2 · Academics | Documents → Semester registration. Office can offer optional seats by session, programme and semester. Submission reserves one across sections. Correction or rejection releases it. See server/routes/registration.js. Attendance accepts up to 60 rows and retains the server lock. | Test seat reservation and release. Compulsory course membership stays intact. No elective substitution in marks, attendance or timetable. Confirm conflict handling, historical schedule reconciliation and alerts. |
+| 3 · Exams | Course library → Question bank → Build a question paper. Reviewers select regulation, difficulty, practice or restricted bank and total marks. The server chooses up to 50 distinct approved prompts from at most 500 candidates. Print or save the draft. See server/routes/learning.js. | Exact total, insufficient pool, restricted access and solution exclusion covered. No automatic official publication, balancing of outcomes or proctored online exams. Recheck diagram links before printing. |
+| 4 · Finance | Fees → Compare payment statement accepts up to 100 reference and rupee amount pairs. The server compares posted net payments including approved reversals. Student requests → Receipt review uses a reference owned by the signed-in student. | Read only. Does not import bank credentials, prove settlement, account for processor charges or alter balances. Demo payments are labelled simulated. Merchant validation, reconciliation sign-off, official document templates and evidence storage remain. |
+| 5 · Campus | Student requests → Hostel leave requires a covering active allocation. Warden approves or denies. Another gate operator logs departure and return. A gate-only operator sees dates and identity without private messages. Library requests for past papers and syllabuses go to active librarians. | Overlap, revocation, self-approval separation and duplicate movement checks. Duties cover one tenant, not individual buildings. Resolve stale requests and arrange backup gate coverage before revocation. No digital publication archive or transport telemetry. |
+| 6 · Learning and support | Student requests → Attendance, Exam query, Mentoring or Placement advice starts a thread with the current course instructor. Answer, reply or close with a version check. Existing assignment revision history and rubrics remain available. | No forwarding of private history to replacement faculty. Student can close and reopen with the new instructor. Placement advice is distinct from an employer application. A student may appeal a resolved grievance through Student requests. Only active admin appeal officers other than the original resolving reviewer may see that thread. Existing office access to the original case is unchanged. Configure an independent officer in Duties and intake first. Counselling, resume approvals and specialised workflows remain gated. |
+| 7 · Experience and reporting | Shell → Student requests includes scoped counts, filters, saved views, search, history and aggregate CSV for staff. See client/src/pages/Services.jsx and server/routes/services.js. Audit filters include services, questions and registration. | Browser check submits and reopens a request at both institutions. Service audit records omit the message. No institution-certified compliance templates or full accessibility audit. |
+| 8 · Reliability | server/benchmark.mjs creates only a temporary local replica. Run node server/benchmark.mjs 10000 from root. Server register writes wait per tenant before opening a transaction. The existing cross-process lock remains authoritative. At 150 waiting or active saves additional requests receive 503. | See local performance evidence below. No cross-host guarantee. Production backup recovery, provider outage tests, privacy approval and a signed rollout are outstanding. |
+
+Before any pilot inspect per-tenant unique sparse serial and elective indexes and request indexes. Require verified active users, authoritative programme/session codes, evidence for assignments and a restored staging copy. Freeze writes before rollback, reconcile held seats and residents outside, revoke outstanding printed cards, preserve service threads and audit history. Do not run old readers as if they enforce the new permissions. Restore a compatible snapshot in isolation first. No go for live records.
+
+### Synthetic load evidence
+
+AMD Ryzen 5 7520U, eight logical cores, 15 GiB reported RAM, Node 24.24.0. Supertest on one machine with disposable MongoDB and a pool of 50. Each stage adds records to the preceding fixture. One warm-up dashboard request followed by one burst per operation. Reads use different student sessions, writes use a single synthetic faculty session across different sections of 60. Checks HTTP status, fee title ownership and attendance counts. No external provider, production traffic or sustained soak. Database and index startup took 4352 ms before queueing and 3056 ms after. The first attempt rejected every 60-row register due to a 50-row cap. Both runs below use the corrected cap.
+
+| Queue | Students | Operation | Concurrent | req/s | p50 ms | p95 ms | p99 ms | Errors | Retries | RSS MiB | Pool p95 ms | DB MiB | Rows written |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Before | 1000 | dashboard | 1 | 3.4 | 292 | 292 | 292 | 0 | 0 | 179 | 1 | 0.9 | – |
+| Before | 1000 | dashboard | 10 | 10.7 | 924 | 934 | 934 | 0 | 0 | 201 | 24 | 0.9 | – |
+| Before | 1000 | fees | 10 | 42.4 | 230 | 235 | 235 | 0 | 0 | 201 | 0 | 0.9 | – |
+| Before | 1000 | marks/mine | 10 | 35.1 | 277 | 285 | 285 | 0 | 0 | 202 | 0 | 0.9 | – |
+| Before | 1000 | attendance | 10 | 5.2 | 1311 | 1917 | 1917 | 0 | 71 | 237 | 1 | 1.1 | 600 |
+| Before | 5000 | dashboard | 1 | 14.5 | 69 | 69 | 69 | 0 | 0 | 270 | 0 | 4.6 | – |
+| Before | 5000 | dashboard | 50 | 21.9 | 2240 | 2274 | 2277 | 0 | 0 | 280 | 240 | 4.6 | – |
+| Before | 5000 | fees | 50 | 71.7 | 676 | 695 | 696 | 0 | 0 | 286 | 49 | 4.6 | – |
+| Before | 5000 | marks/mine | 50 | 51.9 | 922 | 959 | 961 | 0 | 0 | 292 | 0 | 4.6 | – |
+| Before | 5000 | attendance | 50 | 8.2 | 3512 | 5693 | 6058 | 0 | 844 | 317 | 0 | 5.5 | 3000 |
+| Before | 10000 | dashboard | 1 | 18.5 | 54 | 54 | 54 | 0 | 0 | 366 | 1 | 10 | – |
+| Before | 10000 | dashboard | 100 | 24.3 | 4052 | 4102 | 4106 | 0 | 0 | 394 | 491 | 10 | – |
+| Before | 10000 | fees | 100 | 87.5 | 1086 | 1131 | 1137 | 0 | 0 | 409 | 134 | 10 | – |
+| Before | 10000 | marks/mine | 100 | 62.7 | 1533 | 1584 | 1591 | 0 | 0 | 416 | 55 | 10 | – |
+| Before | 10000 | attendance | 100 | 6.7 | 9197 | 13894 | 14546 | 0 | 3200 | 416 | 53 | 11.7 | 6000 |
+| After | 1000 | dashboard | 1 | 5.2 | 192 | 192 | 192 | 0 | 0 | 195 | 1 | 0.9 | – |
+| After | 1000 | dashboard | 10 | 19 | 521 | 526 | 526 | 0 | 0 | 197 | 15 | 0.9 | – |
+| After | 1000 | fees | 10 | 62 | 156 | 161 | 161 | 0 | 0 | 200 | 0 | 0.9 | – |
+| After | 1000 | marks/mine | 10 | 42.8 | 227 | 233 | 233 | 0 | 0 | 211 | 1 | 0.9 | – |
+| After | 1000 | attendance | 10 | 12.5 | 518 | 796 | 796 | 0 | 0 | 223 | 0 | 1.1 | 600 |
+| After | 5000 | dashboard | 1 | 14.6 | 68 | 68 | 68 | 0 | 0 | 265 | 0 | 4.6 | – |
+| After | 5000 | dashboard | 50 | 22.9 | 2152 | 2184 | 2186 | 0 | 0 | 269 | 215 | 4.6 | – |
+| After | 5000 | fees | 50 | 91.1 | 528 | 542 | 548 | 0 | 0 | 271 | 40 | 4.6 | – |
+| After | 5000 | marks/mine | 50 | 61.9 | 785 | 805 | 807 | 0 | 0 | 276 | 0 | 4.6 | – |
+| After | 5000 | attendance | 50 | 13.7 | 2037 | 3514 | 3639 | 0 | 0 | 297 | 0 | 5.5 | 3000 |
+| After | 10000 | dashboard | 1 | 17.2 | 58 | 58 | 58 | 0 | 0 | 346 | 0 | 10 | – |
+| After | 10000 | dashboard | 100 | 22.4 | 4389 | 4451 | 4455 | 0 | 0 | 374 | 466 | 10 | – |
+| After | 10000 | fees | 100 | 74.9 | 1279 | 1328 | 1332 | 0 | 0 | 388 | 169 | 10 | – |
+| After | 10000 | marks/mine | 100 | 60.7 | 1553 | 1639 | 1643 | 0 | 0 | 397 | 62 | 10 | – |
+| After | 10000 | attendance | 100 | 11.5 | 5216 | 8318 | 8590 | 0 | 0 | 401 | 133 | 11.7 | 6000 |
+
+The queue removed local write retries in this sample. At 100 simultaneous saves the attendance p95 fell from 13.894 s to 8.318 s. This still exceeds the 1.5 s goal. Dashboard and ordinary read targets were missed at high concurrency. Stop before 250 users. Profile the student dashboard queries and transaction critical section, then repeat with representative histories, multi-tenant traffic and sustained loads. Background activity differed between runs. These values are observations, not capacity guarantees.
+
+### API and verification notes
+
+- GET /api/services returns scoped request history, counts and form options. POST /api/services creates a request. POST /api/services/:id/respond requires a permitted action and the latest version. Answers and appeals stay inside the ERP. Email and upload services are unnecessary. Original grievance content is not forwarded into appeals.
+- GET /api/desk/print loads a current office-issued ID. POST /api/desk/printed checks a serial for authorised staff and records successful verification. Old serials fail after replacement. A screenshot is not live evidence.
+- POST /api/registry/registration/elective publishes an offering. The existing semester request accepts an optional elective ID. Check capacity and names before publishing. There is no self-service rollback for incorrect offerings.
+- POST /api/questions/paper assembles a reviewer-only draft. It does not persist an official exam paper. POST /api/fees/statement/compare returns an in-memory comparison for finance report holders without posting the input to the ledger.
+- Local regression started from 103 server tests. Synthetic service accounts initially required password change, corrected in the fixture. A subsequent independent appeal test found a missing User import, corrected before rerun. The 60-row benchmark separately caught an attendance request limit. No live data was used.
+- Commands from server are node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand and node node_modules/eslint/bin/eslint.js . From client run node --test tests/*.test.js and node node_modules/eslint/bin/eslint.js . For a local build set VITE_API_URL to /api and run node node_modules/vite/bin/vite.js build then node e2e/dashboard-local.mjs. From root run node demo.mjs --test with demo ports free. The seven role dashboards and platform passed with mocked APIs. This does not verify real accounts or integrations.
+- Final regression passed 105/105 server tests across 10 suites in 143.718 seconds, 35/35 client tests and both ESLint checks. The synthetic build completed in 18.15 seconds with the chunk size warning over 500 kB. Both local colleges on ports 4176 and 4177 passed, including request creation and reload, unmatched statement entry and simulated checkout. Print layout and complete multi-role acceptance for the new features still need manual review.
