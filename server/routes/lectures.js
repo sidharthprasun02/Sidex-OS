@@ -9,7 +9,7 @@ const date = z.iso.date().refine((d) => d >= "2000-01-01" && d < "2200-01-01");
 const query = z.strictObject({
   date,
   q: z.string().trim().max(80).default(""),
-  filter: z.enum(["Scheduled", "Covered", "Uncovered", "Completed"]).optional(),
+  filter: z.enum(["Scheduled", "Covered", "Uncovered", "Completed", "Unmarked"]).optional(),
   sort: z.enum(["when", "department", "instructor", "code", "status"]).default("when"),
   order: z.enum(["asc", "desc"]).default("asc"),
   page: z.coerce.number().int().positive().max(100000).default(1),
@@ -27,7 +27,10 @@ for (const [action, fields] of Object.entries({
     period: z.number().int().min(1).max(16).optional(),
     email: z.email().max(254).toLowerCase().nullable(),
   },
-  complete: { topic: z.string().trim().min(3).max(300) },
+  complete: {
+    period: z.number().int().min(1).max(16).optional(),
+    topic: z.string().trim().min(3).max(300),
+  },
 })) {
   lectures.post(
     "/" + action,

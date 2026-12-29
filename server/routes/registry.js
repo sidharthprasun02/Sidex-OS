@@ -87,6 +87,12 @@ export function publicRegistry(router, config, limit) {
 }
 const query = z.strictObject({
   view: z.enum(["admissions", "certificates", "schemes"]),
+  round: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9_-]{1,32}$/)
+    .optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   size: z.coerce.number().int().min(1).max(50).default(10),
   sort: z.enum(["createdAt", "name", "subject", "deadline", "amount"]).default("createdAt"),
@@ -140,6 +146,49 @@ export function registry(config) {
               : ["name", "subject"];
         where.$and = [{ $or: fields.map((k) => ({ [k]: regex })) }];
       }
+      if (req.options.round) {
+        if (Model !== Admission) fail(400, "Merit rounds only apply to admissions.");
+        const [result] = await Admission.aggregate([
+          {
+            $match: { "merit.round": req.options.round, status: { $in: ["Reviewing", "Offered"] } },
+          },
+          {
+            $project: {
+              _id: 1,
+              program: 1,
+              name: 1,
+              subject: 1,
+              email: 1,
+              status: 1,
+              createdAt: 1,
+              __v: 1,
+              merit: 1,
+              statement: 1,
+              reply: 1,
+              walkIn: 1,
+            },
+          },
+          {
+            $setWindowFields: {
+              partitionBy: "$program",
+              sortBy: { "merit.score": -1 },
+              output: { rank: { $rank: {} } },
+            },
+          },
+          { $match: where },
+          {
+            $facet: {
+              items: [
+                { $sort: { subject: 1, program: 1, rank: 1, _id: 1 } },
+                { $skip: (page - 1) * size },
+                { $limit: size },
+              ],
+              total: [{ $count: "n" }],
+            },
+          },
+        ]);
+        return ok(res, { items: result.items, total: result.total[0]?.n || 0, page, size });
+      }
       const items = await Model.find(where)
         .sort({ [sort]: order === "asc" ? 1 : -1, _id: 1 })
         .skip((page - 1) * size)
@@ -163,6 +212,45 @@ export function registry(config) {
     ok(res, { code: code(config, "a", row.id) });
   });
   router.patch(
+    "/admissions/:id/merit",
+    permit("review"),
+    body({
+      version: z.number().int().nonnegative(),
+      round: line(1, 32)
+        .toUpperCase()
+        .regex(/^[A-Z0-9_-]+$/),
+      score: z.number().min(0).max(100).multipleOf(0.01),
+      reference: line(8, 160),
+    }),
+    async (req, res) => {
+      if (!id.safeParse(req.params.id).success) fail(400, "Invalid application.");
+      const { version, ...input } = req.body;
+      const merit = { ...input, reviewer: req.user._id };
+      ok(
+        res,
+        await mutate(async () => {
+          const result = await Admission.updateOne(
+            {
+              _id: req.params.id,
+              status: "Reviewing",
+              __v: version,
+              "walkIn.operator": { $ne: req.user._id },
+            },
+            {
+              $set: { merit },
+              $push: { assessments: { ...merit, at: new Date() } },
+              $inc: { __v: 1 },
+            },
+            { runValidators: true },
+          );
+          if (result.modifiedCount !== 1)
+            fail(409, "Assessment changed or unavailable. Reload the list.");
+          return { id: req.params.id };
+        }),
+      );
+    },
+  );
+  router.patch(
     "/admissions/:id/review",
     permit("review"),
     body({
@@ -179,6 +267,7 @@ export function registry(config) {
           const row = await Admission.findOneAndUpdate(
             {
               _id: req.params.id,
+              "walkIn.operator": { $ne: req.user._id },
               __v: version,
               status: status === "Reviewing" ? "Submitted" : "Reviewing",
             },

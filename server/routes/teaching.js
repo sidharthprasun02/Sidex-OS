@@ -165,6 +165,7 @@ teaching.get(
   checkPermission("timetable", "read"),
   list(
     page(["week", "name", "room", "faculty"], {
+      asOf: date.optional(),
       day: z.coerce.number().int().min(1).max(7).optional(),
       batch: z.coerce.number().int().min(1900).max(2200).optional(),
       program: z

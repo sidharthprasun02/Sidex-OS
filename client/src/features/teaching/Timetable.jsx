@@ -7,7 +7,7 @@ import { Plus } from "lucide-react";
 import { Card, Button, Modal, Input } from "../../components/ui";
 import { useAuth } from "../../hooks/useAuth";
 import { api, message } from "../../api/http";
-import { days, useList } from "./data";
+import { days, useList, today } from "./data";
 import { CoursePicker, Records, Tools } from "./Controls";
 
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Choose a time.");
@@ -94,7 +94,8 @@ function SlotForm({ slot, finish }) {
 export default function Timetable() {
   const list = useList("/timetable", { sort: "week" });
   const { can, announce } = useAuth();
-  const edit = can("update", "timetable");
+  const historical = !!list.params.asOf;
+  const edit = !historical && can("update", "timetable");
   const [dialog, show] = useState(null);
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
@@ -140,8 +141,10 @@ export default function Timetable() {
       </>
     ),
     Room: (r) => r.room,
-    "Next scheduled class": (r) =>
-      r.nextDate ? (
+    [historical ? "Snapshot date" : "Next scheduled class"]: (r) =>
+      historical ? (
+        list.params.asOf
+      ) : r.nextDate ? (
         <button
           className="student-link"
           onClick={async () => {
@@ -199,6 +202,29 @@ export default function Timetable() {
           </Button>
         )}
       </div>
+      <div className="flex flex-wrap gap-3 items-center my-4">
+        <label>
+          Weekly schedule as of{" "}
+          <input
+            type="date"
+            max={today()}
+            value={list.params.asOf || ""}
+            onChange={(e) => list.change({ asOf: e.target.value || undefined })}
+          />
+        </label>
+        {historical && (
+          <button className="student-link" onClick={() => list.change({ asOf: undefined })}>
+            Return to current week
+          </button>
+        )}
+      </div>
+      {historical && (
+        <p className="teaching-note">
+          Read-only schedule at the end of the selected date in IST, based on recorded changes.
+          Course labels and faculty reflect the current catalogue. Earlier records may be
+          incomplete.
+        </p>
+      )}
       {list.data?.transfer && (
         <p className="teaching-note">
           Section {list.data.transfer.section} is scheduled from {list.data.transfer.effective} IST.

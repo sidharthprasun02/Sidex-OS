@@ -12,7 +12,9 @@ import { applyDue } from "../services/transfers.js";
 import { publishDue } from "../services/planner.js";
 import { Lecture } from "../models/Lecture.js";
 import { Intake, Duty } from "../models/Duty.js";
-import { Admission } from "../models/Registry.js";
+import { Release } from "../models/Support.js";
+import { seatFilter } from "../services/electiveSeats.js";
+import { Registration, Elective, Admission } from "../models/Registry.js";
 import { Audit, Invoice, FeePlan } from "../models/Operations.js";
 import { expired } from "../services/registerClock.js";
 import {
@@ -340,6 +342,20 @@ test("weekly timetable rejects room, cohort and faculty overlaps but allows adja
   await call("hod", "patch", "timetable/" + first.id, { ...data, day: 2, version: 0 }).expect(200);
   await call("hod", "delete", "timetable/" + first.id, { version: 0 }).expect(409);
   await call("hod", "delete", "timetable/" + first.id, { version: 1 }).expect(200);
+  const oldDate = new Date("2022-03-01T10:00:00Z");
+  await Release.collection.updateOne(
+    { "entries.slot": new mongoose.Types.ObjectId(first.id), kind: "Added" },
+    { $set: { createdAt: oldDate } },
+  );
+  const past = "timetable?asOf=2022-03-02";
+  const before = await get("faculty", past);
+  expect(before.total).toBe(1);
+  expect(before.items[0]).toMatchObject({ day: 1, room: "LAB 1" });
+  expect(before.items[0].nextDate).toBeUndefined();
+  expect((await get("faculty2", past)).total).toBe(0);
+  expect((await get("student", past)).total).toBe(0);
+  expect((await get("faculty", "timetable?asOf=2022-02-28")).total).toBe(0);
+  await call("faculty", "get", "timetable?asOf=2999-01-01").expect(400);
 });
 test("ranked club allocation serializes scarce seats and scopes evidence", async () => {
   const path = "institution/clubs";
@@ -470,6 +486,10 @@ test("course lessons protect solutions, grade once and keep student progress pri
     prompt: "Two plus two?",
     options: ["3", "4", "5"],
   });
+  const rollup = "lessons?view=outcomes&page=1&size=10&q=PSO2&sort=program&order=asc";
+  await call("student", "get", rollup).expect(403);
+  expect((await get("faculty2", rollup)).total).toBe(0);
+  expect((await get("faculty", rollup + "&filter=No%20submissions")).items[0].mean).toBeNull();
   const send = (answers) => call("student", "post", "lessons/complete", { lesson, answers });
   await send([]).expect(400);
   expect((await send([1]).expect(201)).body.data.score).toBe(1);
@@ -477,6 +497,18 @@ test("course lessons protect solutions, grade once and keep student progress pri
   expect((await get("student", path)).done).toBe(1);
   expect((await get("student2", path)).done).toBe(0);
   expect((await get("faculty", path)).items[0].mean).toBe(1);
+  const summary = (await get("hod", rollup)).items[0];
+  expect(summary).toMatchObject({
+    program: "BT",
+    po: "PO1",
+    pso: "PSO2",
+    attempts: 1,
+    quizzes: 1,
+    met: 1,
+    mean: 100,
+  });
+  expect(summary.student).toBeUndefined();
+  expect(summary.answers).toBeUndefined();
   expect((await get("faculty", path)).items[0].receipt).toBeUndefined();
   expect((await get("student", path)).items[0].receipt).toMatch(/^[a-f0-9]{24}$/);
   const review = (role, stage, version) =>
@@ -1292,6 +1324,20 @@ test("session validation, atomic student import and guarded promotion", async ()
   const roster = (await promote(old).expect(200)).body.data;
   await promote({ ...old, confirm: roster.digest }).expect(200);
   expect(await Enrollment.countDocuments({ semester: 2, term: id })).toBe(2);
+  const promoted = await Enrollment.findOne({ student: users.student })
+    .select("+transitions.archive")
+    .lean();
+  expect(promoted.transitions.at(-1).archive.courses.map(String)).toEqual(
+    expect.arrayContaining([c1, c2]),
+  );
+  expect(promoted.transitions.at(-1).archive.courses.map(String)).not.toContain(c3);
+  await Enrollment.collection.updateOne(
+    { _id: promoted._id },
+    { $set: { createdAt: new Date("2021-01-01") } },
+  );
+  expect((await get("student", "timetable?asOf=2022-03-02")).items.map((s) => s.course)).toContain(
+    c1,
+  );
   expect((await get("student", "profile")).enrollment.term.name).toBe("Current");
   expect((await get("admin", "audit?filter=administration")).total).toBe(2);
   await promote({ ...old, confirm: roster.digest }).expect(400);
@@ -1567,6 +1613,36 @@ test("opt-in email respects targeting and expiry and does not send twice", async
   expect(out[0].to).toEqual(["parent@college.test"]);
   expect(out[0].text).not.toContain(fields.body);
   expect((await get("parent", "notices?filter=Important")).total).toBe(1);
+  await Subscription.updateOne(
+    { user: users.parent },
+    { checked: time, noticeLease: new Date(Date.now() - 1) },
+  );
+  const keys = [];
+  const outage = async (_, opts) => {
+    keys.push(opts.headers["Idempotency-Key"]);
+    return { ok: false, status: 503 };
+  };
+  await Promise.all([dispatch(settings, outage), dispatch(settings, outage)]);
+  expect(keys.length).toBe(1);
+  const now = Date.now();
+  for (let i = 1; i <= 4; i++) await dispatch(settings, outage, new Date(now + 3600000 * i));
+  expect(keys.length).toBe(5);
+  expect(new Set(keys).size).toBe(1);
+  await call("student", "get", "notifications/failures").expect(403);
+  const job = (await get("super_admin", "notifications/failures")).notice.items[0];
+  expect(job.noticeAttempts).toBe(5);
+  expect(job.user).toBeUndefined();
+  const retry = () =>
+    request(enabled)
+      .post("/api/notifications/retry")
+      .auth(tokens.super_admin, { type: "bearer" })
+      .set("Origin", config.CLIENT_ORIGIN)
+      .send({ subscription: job._id, kind: "notice", failedAt: job.noticeFailed });
+  await retry().expect(200);
+  await retry().expect(409);
+  await Promise.all([dispatch(settings, send), dispatch(settings, send)]);
+  expect(out).toHaveLength(2);
+  expect((await get("super_admin", "notifications/failures")).notice.total).toBe(0);
   await subscribe(false).expect(200);
   expect((await get("parent", "notifications")).enabled).toBe(false);
 });
@@ -2059,10 +2135,44 @@ test("admissions status requires both contact and tracking code, with versioned 
     });
   await decide("Offered", 0).expect(409);
   await decide("Reviewing", 0).expect(200);
-  await decide("Offered", 1).expect(200);
+  const assess = (role, score, version) =>
+    call(role, "patch", "registry/admissions/" + item._id + "/merit", {
+      version,
+      round: "Demo-1",
+      score,
+      reference: "Panel assessment",
+    });
+  await assess("student", 91, 1).expect(403);
+  await assess("admin", 101, 1).expect(400);
+  await assess("admin", 91.25, 1).expect(200);
+  await assess("admin", 96, 1).expect(409);
+  const ties = await Admission.insertMany(
+    [91.25, 80].map((score, i) => ({
+      name: "Ranked " + i,
+      email: "rank" + i + "@college.test",
+      program,
+      subject: item.subject,
+      status: "Reviewing",
+      statement: "Private statement",
+      digest: randomToken(),
+      merit: { score, round: "DEMO-1" },
+    })),
+  );
+  const merit = await get("admin", "registry?view=admissions&round=demo-1");
+  expect(merit.items.map((r) => r.rank)).toEqual([1, 1, 3]);
+  expect((await get("admin", "registry?view=admissions&round=demo-1&q=rank1")).items[0].rank).toBe(
+    3,
+  );
+  await Admission.deleteMany({ _id: { $in: ties.map((r) => r._id) } });
+  expect(merit.items[0]).toMatchObject({ rank: 1, merit: { score: 91.25 } });
+  expect(merit.items[0].digest).toBeUndefined();
+  expect(merit.items[0].assessments).toBeUndefined();
+  await decide("Offered", 2).expect(200);
+  await assess("admin", 95, 3).expect(409);
   const final = (await pub("track", { tracking, email }).expect(200)).body.data;
   expect(final.status).toBe("Offered");
   expect(final.statement).toBeUndefined();
+  expect(final.merit).toBeUndefined();
 });
 test("certificate ownership, signed verification and revocation", async () => {
   const data = {
@@ -2247,7 +2357,7 @@ test("approved leave, scoped cover and lecture completion", async () => {
   await call("faculty", "post", "lectures/complete", done).expect(403);
   await call("faculty2", "post", "lectures/complete", done).expect(409);
   await call("hod", "post", "lectures/cover", { ...cover, email: null, version: 0 }).expect(200);
-  const past = { ...done, date: "2025-02-03", version: null };
+  const past = { ...done, date: "2025-02-03", version: null, period: 16 };
   await call("faculty", "post", "lectures/complete", past).expect(409);
   await Slot.collection.updateOne(
     { _id: new mongoose.Types.ObjectId(slot) },
@@ -2259,6 +2369,37 @@ test("approved leave, scoped cover and lecture completion", async () => {
   await call("hod", "delete", "timetable/" + slot, { version: 0 }).expect(200);
   const saved = await get("hod", "lectures?date=" + past.date + "&report=all&filter=Completed");
   expect(saved.report[0].topic).toBe(past.topic);
+  expect(saved.unmarked).toBe(1);
+  const yesterday = new Date(Date.parse(today()) - 86400000).toISOString().slice(0, 10);
+  const overdue = await Lecture.create({
+    slot: new mongoose.Types.ObjectId(),
+    course: c1,
+    department: (await Course.findById(c1)).department,
+    teacher: users.faculty,
+    instructor: users.faculty2,
+    updatedBy: users.hod,
+    date: yesterday,
+    period: 16,
+    code: "ALERT101",
+    start: "08:00",
+    end: "09:00",
+  });
+  const alerts = async (role) => (await get(role, "inbox?filter=Attendance&q=ALERT101")).total;
+  expect(await alerts("hod")).toBe(1);
+  expect(await alerts("faculty2")).toBe(1);
+  expect(await alerts("faculty")).toBe(0);
+  expect(await alerts("student")).toBe(0);
+  const record = await Attendance.create({
+    course: c1,
+    date: yesterday,
+    period: 16,
+    student: users.student,
+    status: "Absent",
+    updatedBy: users.faculty2,
+  });
+  expect(await alerts("hod")).toBe(0);
+  await record.deleteOne();
+  await overdue.deleteOne();
   expect(saved.completed).toBe(1);
 });
 test("receipt reversals require a second reviewer, preserve history and reconcile aging", async () => {
@@ -2518,11 +2659,52 @@ test("finance intake needs an explicit live duty and retries preserve identity a
     rollNumber: "N001",
     evidence: "Verified offer acceptance",
   };
+  const direct = {
+    intake,
+    name: "Walk In",
+    email: "Walk-In@college.test",
+    statement: "Applying in person at finance",
+    evidence: "Signed form WA123",
+  };
+  const apply = () => post("accountant", "walk-in", direct);
+  await apply().expect(403);
   const submit = () => post("accountant", "enrol", data);
   await submit().expect(403);
   await post("admin", "grant", grant).expect(403);
   const issued = (await post("super_admin", "grant", grant).expect(200)).body.data.id;
   expect((await get("accountant", "university")).offers.some((o) => o._id === offer.id)).toBe(true);
+  const extra = (
+    await post("super_admin", "capacity", { plan: plan.id, capacity: 1, section: "W" }).expect(200)
+  ).body.data.id;
+  direct.intake = extra;
+  await post("admin", "walk-in", direct).expect(403);
+  const { id: walkId, tracking } = (await apply().expect(201)).body.data;
+  await apply().expect(409);
+  expect(await User.exists({ email: direct.email.toLowerCase() })).toBeNull();
+  const review = (version, status) =>
+    call("admin", "patch", "registry/admissions/" + walkId + "/review", {
+      version,
+      status,
+      reply: "Verified signed walk-in form",
+    });
+  await review(0, "Offered").expect(409);
+  await review(0, "Reviewing").expect(200);
+  await review(1, "Offered").expect(200);
+  const tracked = (
+    await request(app)
+      .post("/api/public/track")
+      .set("Origin", config.CLIENT_ORIGIN)
+      .send({ email: direct.email, tracking })
+      .expect(200)
+  ).body.data;
+  expect(tracked.status).toBe("Offered");
+  expect(tracked.walkIn).toBeUndefined();
+  const convert = (intake) =>
+    post("accountant", "enrol", { ...data, intake, offer: walkId, rollNumber: "W001" });
+  await convert(intake).expect(409);
+  const converted = (await convert(extra).expect(200)).body.data;
+  expect((await convert(extra).expect(200)).body.data.erpNumber).toBe(converted.erpNumber);
+  expect(await Invoice.countDocuments({ student: converted.student })).toBe(1);
   const results = await Promise.all([submit().expect(200), submit().expect(200)]);
   const [a, b] = results.map((r) => r.body.data);
   expect(a.erpNumber).toMatch(/^SID-/);
@@ -3033,6 +3215,44 @@ test("a promoted learner keeps earlier marks and attendance after registrar tran
     term,
     transitions: [{ from: 1, to: 2, actor: users.admin, date: new Date(), term }],
   });
+  const groups = [];
+  for (const p of [src, dest]) {
+    const offer = await Elective.create({
+      program: p._id,
+      issuer: users.admin,
+      term,
+      semester: 2,
+      batch: 2041,
+      sections: ["G"],
+      code: "LINK41",
+      name: "Linked elective",
+      capacity: 1,
+    });
+    await Course.create({
+      ...base,
+      program: p._id,
+      department: p.department,
+      code: offer.code,
+      name: offer.name,
+      faculty: users.faculty,
+      credits: 2,
+      elective: offer._id,
+      electiveTerm: term,
+    });
+    groups.push(offer);
+  }
+  await Enrollment.updateOne(
+    { _id: row._id },
+    { $set: { elective: groups[0]._id, electiveSince: today() } },
+  );
+  const registration = await Registration.create({
+    student: student._id,
+    term,
+    semester: 2,
+    address: "Synthetic address",
+    status: "Approved",
+    snapshot: { elective: { _id: groups[0]._id } },
+  });
   const key = { course: old._id, student: student._id, updatedBy: users.faculty };
   const mark = await Mark.create({ ...key, internal: 23, external: 55, withheld: true });
   await mongoose
@@ -3046,6 +3266,19 @@ test("a promoted learner keeps earlier marks and attendance after registrar tran
     reason: "Verified promotion transfer",
   };
   const send = (body) => call("hod", "post", "university/transfer", body);
+  const held = await Registration.create({
+    student: users.student,
+    term,
+    semester: 2,
+    address: "Synthetic address",
+    status: "Submitted",
+    snapshot: { elective: { _id: groups[1]._id } },
+  });
+  await send(data).expect(409);
+  await held.deleteOne();
+  await Course.updateOne({ elective: groups[1]._id }, { $set: { credits: 3 } });
+  await send(data).expect(409);
+  await Course.updateOne({ elective: groups[1]._id }, { $set: { credits: 2 } });
   expect((await send(data).expect(200)).body.data.blockers.join(" ")).toContain("prior-semester");
   await Mark.updateOne({ _id: mark._id }, { $set: { withheld: false } });
   const preview = (await send(data).expect(200)).body.data;
@@ -3076,6 +3309,12 @@ test("a promoted learner keeps earlier marks and attendance after registrar tran
   expect(String(changed.program)).toBe(dest.id);
   expect(changed.erpNumber).toBe(row.erpNumber);
   expect(changed.transitions).toHaveLength(1);
+  expect(String(changed.elective)).toBe(groups[1].id);
+  expect(await Registration.countDocuments(seatFilter([groups[0]._id]))).toBe(0);
+  expect(await Registration.countDocuments(seatFilter([groups[1]._id]))).toBe(1);
+  const evidence = await Registration.findById(registration._id);
+  expect(String(evidence.snapshot.elective._id)).toBe(groups[0].id);
+  expect(evidence.history.at(-1).status).toBe("Transferred");
   tokens.promoted = (
     await issue(
       { cookie: () => {} },

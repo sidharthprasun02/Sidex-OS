@@ -1,3 +1,4 @@
+import { equivalent } from "./electiveSeats.js";
 import { Lecture } from "../models/Lecture.js";
 import { Course, Enrollment, Program } from "../models/Academic.js";
 import { SectionMove, reserved } from "../models/SectionMove.js";
@@ -34,16 +35,31 @@ async function inspect(actor, { enrollment, section, programCode, reason, effect
   const intake = await Intake.findOne({ plan: { $in: plans }, section });
   if (!intake) fail(409, "Configure destination intake first.");
   const used = (await Enrollment.countDocuments(dest)) + (await reserved(dest));
-  if (row.elective)
-    fail(409, "An approved linked elective requires programme equivalence review before transfer.");
+  const link = await equivalent(row, source, dest);
   const courses = await Course.find({ ...source, elective: null })
     .sort({ code: 1 })
     .lean();
   const next = await Course.find({ ...dest, elective: null }).lean();
+  if (link) {
+    courses.push(link.from);
+    next.push(link.to);
+  }
   const mapping = courses.map((c) => ({
     code: c.code,
     source: c._id,
-    destination: next.find((n) => n.code === c.code && n.credits === c.credits)?._id,
+    ...(c.elective
+      ? {
+          elective: true,
+          credits: c.credits,
+          available: link.available,
+          from: c.elective,
+          to: link.to.elective,
+        }
+      : {}),
+    destination: next.find(
+      (n) =>
+        n.code === c.code && n.credits === c.credits && Boolean(n.elective) === Boolean(c.elective),
+    )?._id,
   }));
   const all = { course: { $in: [...courses, ...next].map((c) => c._id) } };
   const impact = {
@@ -65,7 +81,7 @@ async function inspect(actor, { enrollment, section, programCode, reason, effect
     String(promotion.term) === String(row.term);
   if (
     !advanced &&
-    (row.term ||
+    ((row.term && !link) ||
       row.sectionSince ||
       row.transitions?.length ||
       semester !== 1 ||
@@ -127,7 +143,7 @@ async function inspect(actor, { enrollment, section, programCode, reason, effect
       JSON.stringify([row.id, row.updatedAt, student, source, dest, reason, effective, result]),
     )
     .digest("hex");
-  return { result, digest, row, dest };
+  return { result, digest, row, dest, link };
 }
 export function propose(actor, input) {
   async function run() {
@@ -190,7 +206,7 @@ export function decide(actor, { move, reason, approve }) {
         department: m.department,
       });
       if (!hod) fail(409, "Source authority changed.");
-      const { row, result, dest, digest } = await inspect(hod, m);
+      const { row, result, dest, digest, link } = await inspect(hod, m);
       if (digest !== m.digest || result.blockers.length)
         fail(409, "Transfer changed or blocked. Reject and request a fresh preview.");
       const changed = await User.updateOne(
@@ -198,10 +214,25 @@ export function decide(actor, { move, reason, approve }) {
         { $set: { department: dest.department } },
       );
       if (!changed.modifiedCount) fail(409, "Student changed.");
+      if (link) {
+        const { registration, from, to } = link;
+        registration.allocatedElective = to.elective;
+        registration.history.push({
+          status: "Transferred",
+          at: new Date(),
+          by: actor._id,
+          move: m._id,
+          from: from.elective,
+          to: to.elective,
+          reason,
+        });
+        await registration.save();
+      }
       const interval = {
         from: row.section,
         to: dest.section,
         program: row.program,
+        electiveSince: row.electiveSince,
         start: row.sectionSince || "0001-01-01",
         end: m.effective,
         semester: row.semester,
@@ -211,7 +242,14 @@ export function decide(actor, { move, reason, approve }) {
       };
       const saved = await Enrollment.updateOne(
         { _id: row._id, updatedAt: row.updatedAt },
-        { $set: { ...dest, sectionSince: m.effective }, $push: { sectionHistory: interval } },
+        {
+          $set: {
+            ...dest,
+            ...(link ? { elective: link.to.elective, electiveSince: m.effective } : {}),
+            sectionSince: m.effective,
+          },
+          $push: { sectionHistory: interval },
+        },
         { runValidators: true },
       );
       if (!saved.modifiedCount) fail(409, "Enrollment changed.");

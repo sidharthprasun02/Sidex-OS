@@ -929,7 +929,16 @@ function Placements() {
               <p>
                 {r.invoiceCount} invoices ·{" "}
                 {JSON.parse(r.mapping)
-                  .map((m) => m.code)
+                  .map((m) =>
+                    m.elective
+                      ? m.code +
+                        " (elective, " +
+                        m.credits +
+                        " credits, " +
+                        m.available +
+                        " seats available)"
+                      : m.code,
+                  )
                   .join(", ")}
               </p>
             </>

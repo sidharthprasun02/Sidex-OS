@@ -17,6 +17,22 @@ export default function Alerts() {
       });
     return () => controller.abort();
   }, []);
+  const [failures, review] = useState();
+  async function check(payload) {
+    wait(true);
+    fail("");
+    try {
+      if (payload) {
+        await api.post("/notifications/retry", payload);
+        announce("Queued for another delivery attempt.");
+      }
+      review((await api.get("/notifications/failures")).data.data);
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      wait(false);
+    }
+  }
   async function toggle(key) {
     wait(true);
     fail("");
@@ -63,6 +79,45 @@ export default function Alerts() {
             )}
           </>
         ))}
+      {user.role === "super_admin" && (
+        <details className="w-full">
+          <summary>Email delivery failures</summary>
+          <p>
+            Check provider credentials and quotas before retrying. The oldest 20 failures per type
+            appear here.
+          </p>
+          <Button busy={busy} onClick={() => check()}>
+            Refresh delivery queue
+          </Button>
+          {failures &&
+            Object.entries(failures).map(([kind, group]) => (
+              <section key={kind}>
+                <h3>
+                  {kind === "notice" ? "Notices" : "Daily reminders"} · {group.total}
+                </h3>
+                {group.items.map((r) => (
+                  <p key={r._id}>
+                    {new Date(r[kind + "Failed"]).toLocaleString()} · Attempts{" "}
+                    {r[kind + "Attempts"]} ·{" "}
+                    {r[kind + "Code"]
+                      ? "Provider status " + r[kind + "Code"]
+                      : "Connection or processing error"}{" "}
+                    <button
+                      type="button"
+                      className="student-link"
+                      disabled={busy || !data?.configured}
+                      onClick={() =>
+                        check({ subscription: r._id, kind, failedAt: r[kind + "Failed"] })
+                      }
+                    >
+                      Retry
+                    </button>
+                  </p>
+                ))}
+              </section>
+            ))}
+        </details>
+      )}
       {error && <p role="alert">{error}</p>}
     </div>
   );

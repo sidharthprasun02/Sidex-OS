@@ -1,3 +1,4 @@
+import { unmarkedFor } from "./unmarked.js";
 import { Release } from "../models/Support.js";
 import { SectionMove } from "../models/SectionMove.js";
 import { Course } from "../models/Academic.js";
@@ -25,6 +26,21 @@ export async function inboxItems(user, remindersOnly = false) {
     rows.push({ _id, kind, path, title, date, detail, important });
   }
   const head = user.role === "hod" && user.department;
+  if (head || user.role === "faculty") {
+    for (const r of await unmarkedFor(user, offset(-29), day)) {
+      add(
+        r,
+        "Attendance",
+        "/desk?view=lectures&date=" + r.date,
+        "Attendance not started",
+        r.date,
+        [r.code, r.section, "Period " + r.period, r.start + "–" + r.end]
+          .filter(Boolean)
+          .join(" · "),
+        true,
+      );
+    }
+  }
   if (head || user.role === "student" || user.role === "faculty") {
     const scope = head
       ? { department: user.department, status: "Pending" }

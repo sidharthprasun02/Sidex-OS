@@ -2,7 +2,7 @@ import { propose, decide, queue } from "../services/placement.js";
 import { Router } from "express";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Withdrawal, ApexDecision, Duty, Intake, activeDuty } from "../models/Duty.js";
 import { Course, Department, Enrollment, Program, StudentIdentity } from "../models/Academic.js";
 import { User } from "../models/User.js";
@@ -104,13 +104,22 @@ university.get("/", staff, async (req, res) => {
       status: "Offered",
       "conversion.student": { $exists: false },
     })
-      .select("name program subject")
+      .select("name program subject walkIn.intake")
       .sort({ _id: 1 })
       .limit(100);
     const plans = await FeePlan.distinct("_id", { program: { $in: programs }, semester: 1 });
     data.intakes = await Intake.find({ plan: { $in: plans } })
       .limit(200)
-      .populate("plan", "title batch program");
+      .populate("plan", "title batch program")
+      .lean();
+    const codes = new Map(
+      (
+        await Program.find({ _id: { $in: programs } })
+          .select("code")
+          .lean()
+      ).map((p) => [String(p._id), p.code]),
+    );
+    for (const entry of data.intakes) entry.programCode = codes.get(String(entry.plan?.program));
   }
   ok(res, data);
 });
@@ -194,6 +203,67 @@ university.post(
     ),
 );
 university.post(
+  "/walk-in",
+  authorize("accountant"),
+  body({
+    intake: id,
+    name: z.string().trim().min(2).max(100),
+    email: z.email().max(254).toLowerCase(),
+    evidence: reason,
+    statement: z.string().trim().min(10).max(800),
+  }),
+  async (req, res) => {
+    const { intake, name, email, evidence, statement } = req.body;
+    const tracking = randomBytes(24).toString("base64url");
+    const result = await mutate(async () => {
+      const entry = await Intake.findById(intake);
+      const plan = entry && (await FeePlan.findOne({ _id: entry.plan, semester: 1 }));
+      const program = plan && (await Program.findById(plan.program));
+      if (
+        !program ||
+        !(await Duty.exists({
+          ...activeDuty(req.user, "finance_enrolment"),
+          department: program.department,
+        }))
+      )
+        fail(403, "Active enrolment duty required for this programme.");
+      if (
+        (await User.exists({ email })) ||
+        (await Admission.exists({ email, status: { $ne: "Declined" } }))
+      )
+        fail(
+          409,
+          "Existing account or application. Refer the candidate to admissions for duplicate review.",
+        );
+      const cohort = {
+        program: program._id,
+        batch: plan.batch,
+        semester: 1,
+        section: entry.section,
+      };
+      if ((await Enrollment.countDocuments(cohort)) + (await reserved(cohort)) >= entry.capacity)
+        fail(409, "Section full.");
+      const row = await Admission.create({
+        name,
+        email,
+        statement,
+        program: program._id,
+        subject: program.name,
+        digest: createHash("sha256").update(tracking).digest("hex"),
+        walkIn: {
+          operator: req.user._id,
+          intake,
+          section: entry.section,
+          batch: plan.batch,
+          evidence,
+        },
+      });
+      return { id: row.id };
+    });
+    ok(res, { ...result, tracking }, 201);
+  },
+);
+university.post(
   "/enrol",
   authorize("accountant"),
   body({ offer: id, intake: id, rollNumber: forms.enrollments.shape.rollNumber, evidence: reason }),
@@ -224,6 +294,13 @@ university.post(
             student: admission.conversion.student,
             invoice: admission.conversion.invoice,
           };
+        if (
+          admission.walkIn?.intake &&
+          (!admission.walkIn.intake.equals(intake) ||
+            !admission.reviewer ||
+            admission.walkIn.operator.equals(admission.reviewer))
+        )
+          fail(409, "Walk-in requires an independently reviewed offer for this intake.");
         if (String(admission.reviewer) === req.user.id) fail(403, "Independent review required.");
         const entry = await Intake.findById(intake);
         const plan =

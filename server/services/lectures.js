@@ -1,3 +1,4 @@
+import { overdueKeys, registerKey } from "./unmarked.js";
 import { working } from "../config/rules.js";
 import { Lecture } from "../models/Lecture.js";
 import { Course, Department } from "../models/Academic.js";
@@ -56,6 +57,7 @@ export async function register(actor, p) {
       entries.set(key, snapshot(s, byId.get(String(s.course)), date));
   }
   const records = [...entries.values()];
+  const overdue = await overdueKeys(records);
   const ids = records.flatMap((r) => [r.teacher, r.instructor]);
   const users = await User.find({ _id: { $in: ids } })
     .select("name")
@@ -90,6 +92,7 @@ export async function register(actor, p) {
         _id: r.slot,
         course: r.course,
         period: r.period,
+        unmarked: overdue.has(registerKey(r)),
         canMark:
           faculty &&
           !!r.period &&
@@ -121,7 +124,7 @@ export async function register(actor, p) {
     })
     .filter(
       (r) =>
-        (!p.filter || r.status === p.filter) &&
+        (!p.filter || r.status === p.filter || (p.filter === "Unmarked" && r.unmarked)) &&
         [r.department, r.code, r.teacher, r.instructor, r.section, r.room, r.topic, r.date]
           .join(" ")
           .toLowerCase()
@@ -138,6 +141,7 @@ export async function register(actor, p) {
     end,
     completed,
     uncovered,
+    unmarked: rows.filter((r) => r.unmarked).length,
     due,
     ...(p.report ? { report: rows } : {}),
   };
@@ -215,6 +219,17 @@ export function updateLecture(actor, p, assign) {
       if (instant(p.date, s.start) > Date.now()) fail(409, "The lecture has not started.");
       if (await StaffLeave.exists(leave(actor._id, p.date)))
         fail(409, "Approved leave covers this date.");
+      if (p.period) {
+        if (row.period && p.period !== row.period)
+          fail(409, "The assigned attendance period cannot change.");
+        const key = { course: c._id, date: p.date, period: p.period };
+        if (await Lecture.exists({ ...key, slot: { $ne: s._id } }))
+          fail(409, "Period already linked to another class.");
+        const clock = await RegisterClock.findOne(key);
+        if (clock && !same(clock.teacher, actor._id))
+          fail(409, "Register assigned to another instructor.");
+        row.period = p.period;
+      }
       row.topic = p.topic;
       row.completedAt = new Date();
     }

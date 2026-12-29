@@ -16,6 +16,10 @@ function model(name, fields, unique) {
   const schema = new Schema(fields, { timestamps: true, strict: "throw" });
   schema.index({ createdAt: -1 });
   if (name === "Assignment") schema.index({ course: 1, due: 1, _id: 1 });
+  if (name === "Subscription") {
+    schema.index({ notices: 1, noticeFailed: 1, checked: 1 });
+    schema.index({ digest: 1, digestFailed: 1, digestCheck: 1 });
+  }
   if (name === "Invoice") schema.index({ student: 1, due: 1 });
   if (name === "Audit") schema.index({ resource: 1, createdAt: -1, _id: -1 });
   if (unique) schema.index(unique, { unique: true });
@@ -217,6 +221,14 @@ export const Subscription = model(
     digestDay: String,
     digestCheck: Date,
     digestLease: Date,
+    noticeLease: Date,
+    noticeAttempts: Number,
+    digestAttempts: Number,
+    noticeFailed: Date,
+    digestFailed: Date,
+    noticeCode: Number,
+    digestCode: Number,
+    digestRetry: Date,
     retryAfter: Date,
   },
   { user: 1 },

@@ -164,32 +164,55 @@ export async function advance(actor, data) {
       )
         fail(409, "Promotion blocked by the configured backlog limit.");
     }
-    const digest = fingerprint([cohort, term.id, items, rules.version]);
+    const offered = await Course.find(cohort)
+      .select("elective electiveTerm")
+      .sort({ _id: 1 })
+      .lean();
+    const archives = rows.map((r) => ({
+      program: r.program,
+      section: r.section,
+      batch: r.batch,
+      start: r.sectionSince,
+      electiveSince: r.electiveSince,
+      courses: offered
+        .filter(
+          (c) =>
+            !c.elective || (c.elective.equals(r.elective) && c.electiveTerm?.equals(r.term?._id)),
+        )
+        .map((c) => c._id),
+    }));
+    const digest = fingerprint([cohort, term.id, items, rules.version, archives]);
     if (data.confirm && data.confirm !== digest) fail(409, "The class has changed. Preview again.");
-    return { digest, items, program, cohort, term };
+    return { digest, items, program, cohort, term, archives };
   }
   if (!data.confirm) {
     const { items, digest, program } = await check();
     return { items, digest, program };
   }
   return mutate(async () => {
-    const { items, cohort, term } = await check();
-    const result = await Enrollment.updateMany(
-      { ...cohort, _id: { $in: items.map((r) => r.id) } },
-      {
-        $set: { term: term._id },
-        $unset: { elective: 1, electiveSince: 1 },
-        $inc: { semester: 1 },
-        $push: {
-          transitions: {
-            from: data.semester,
-            to: data.semester + 1,
-            actor: actor._id,
-            term: term._id,
-            date: new Date(),
+    const { items, cohort, term, archives } = await check();
+    const date = new Date();
+    const result = await Enrollment.bulkWrite(
+      items.map((item, i) => ({
+        updateOne: {
+          filter: { ...cohort, _id: item.id, updatedAt: item.updated },
+          update: {
+            $set: { term: term._id },
+            $unset: { elective: 1, electiveSince: 1 },
+            $inc: { semester: 1 },
+            $push: {
+              transitions: {
+                from: data.semester,
+                to: data.semester + 1,
+                actor: actor._id,
+                term: term._id,
+                date,
+                archive: archives[i],
+              },
+            },
           },
         },
-      },
+      })),
     );
     if (result.modifiedCount !== items.length) fail(409, "Roster changed. Preview again.");
     return { id: term.id, saved: items.length };

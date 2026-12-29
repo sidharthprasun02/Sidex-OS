@@ -42,6 +42,7 @@ export function config(env = process.env) {
     MICROSOFT_INSTITUTION_CLIENT_ID: z.string().trim().max(128).optional(),
     MICROSOFT_INSTITUTION_TENANT_ID: z.string().trim().max(128).optional(),
     BACKUP_VERIFIED_AT: z.iso.datetime().optional(),
+    NOTIFICATION_MODE: z.enum(["inline", "external", "worker"]).default("inline"),
     MAIL_TEST_TO: z.email().optional(),
     MAIL_SECRET: z.string().trim().min(48).optional(),
     MAIL_RELAY_URL: z

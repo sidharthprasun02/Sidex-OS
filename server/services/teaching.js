@@ -1,3 +1,4 @@
+import { pastStudentScope, slotsAt } from "./timetableHistory.js";
 import { marksFor, currentCourses } from "./studentReads.js";
 import { connection } from "../config/tenant.js";
 import { Release } from "../models/Support.js";
@@ -347,7 +348,11 @@ export async function weekly(actor, query) {
     ...Object.fromEntries(
       ["section", "batch", "semester"].filter((k) => query[k]).map((k) => [k, query[k]]),
     ),
-    $and: [await scope(actor, "courses")],
+    $and: [
+      query.asOf && actor.role === "student"
+        ? await pastStudentScope(actor, query.asOf)
+        : await scope(actor, "courses"),
+    ],
   })
     .populate("faculty", "name")
     .populate("program", "code")
@@ -363,7 +368,11 @@ export async function weekly(actor, query) {
     filter.course = {
       $in: courses.has(query.course) ? [query.course] : [],
     };
-  const slots = await Slot.find(filter).lean();
+  const slots = query.asOf
+    ? (await slotsAt(filter.course.$in, query.asOf)).filter(
+        (s) => !query.day || s.day === query.day,
+      )
+    : await Slot.find(filter).lean();
   const search = literal(query.q);
   const rows = slots
     .map((s) => {
@@ -385,6 +394,7 @@ export async function weekly(actor, query) {
     })
     .filter((r) => search.test([r.name, r.code, r.room, r.faculty, r.group].join(" ")));
   const page = pageOf(rows, query);
+  if (query.asOf) return { ...page, asOf: query.asOf };
   const now = Date.now();
   const move =
     actor.role === "student"

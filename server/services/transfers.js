@@ -130,6 +130,7 @@ async function processMove(actor, input, scheduled) {
   const history = {
     from: row.section,
     to: section,
+    electiveSince: row.electiveSince,
     start: row.sectionSince || "0001-01-01",
     end: effective,
     semester: row.semester,

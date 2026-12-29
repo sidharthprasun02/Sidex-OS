@@ -209,7 +209,13 @@ export default function Registration() {
               <p>{r.address}</p>
               {r.snapshot.elective && (
                 <p>
-                  Elective · {r.snapshot.elective.code} · {r.snapshot.elective.name}
+                  {r.allocatedElective ? "Original elective" : "Elective"} ·{" "}
+                  {r.snapshot.elective.code} · {r.snapshot.elective.name}
+                </p>
+              )}
+              {r.allocatedElective && (
+                <p>
+                  Transferred elective · {r.allocatedElective.code} · {r.allocatedElective.name}
                 </p>
               )}
               <p>{r.snapshot.courses.map((c) => c.code).join(", ")}</p>

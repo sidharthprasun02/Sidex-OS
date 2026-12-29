@@ -1,3 +1,4 @@
+import { outcomes } from "../services/outcomes.js";
 import { enabled } from "../config/tenant.js";
 import { BankItem, Lesson, Attempt } from "../models/Learning.js";
 import { Router } from "express";
@@ -41,68 +42,88 @@ const query = z.strictObject({
 });
 export const learning = Router();
 const permit = (a) => checkPermission("assignments", a);
-learning.get("/lessons", permit("read"), async (req, res) => {
-  const parsed = query.safeParse(req.query);
-  if (!parsed.success) fail(400, "Invalid lesson filters.");
-  const { course, page, size, q, order, sort, filter } = parsed.data;
-  await target("courses", course, req.user);
-  const where = { course };
-  if (filter === "Quiz") where.quiz = true;
-  else if (filter === "Reading")
-    Object.assign(where, { quiz: false, resource: { $in: [null, "Reading"] } });
-  else if (filter) where.resource = filter;
-  if (q)
-    where.$or = ["title", "session", "outcome", "programOutcome", "specificOutcome"].map(
-      (field) => ({
-        [field]: { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" },
-      }),
-    );
-  const student = req.user.role === "student",
-    dir = order === "asc" ? 1 : -1;
-  const [rows, total, ids] = await Promise.all([
-    Lesson.find(where)
-      .select(student ? "-actions" : "+actions")
-      .sort({ [sort]: dir, _id: dir })
-      .skip((page - 1) * size)
-      .limit(size)
-      .lean(),
-    Lesson.countDocuments(where),
-    Lesson.distinct("_id", { course }),
-  ]);
-  const match = { lesson: { $in: ids }, ...(student ? { student: req.user._id } : {}) };
-  const done = student ? await Attempt.countDocuments(match) : undefined;
-  const stats = await Attempt.aggregate([
-    { $match: { ...match, lesson: { $in: rows.map((r) => r._id) } } },
-    {
-      $group: {
-        _id: "$lesson",
-        count: { $sum: 1 },
-        mean: { $avg: "$score" },
-        receipt: { $first: "$_id" },
-        completedAt: { $first: "$createdAt" },
-        answers: { $first: "$answers" },
-      },
-    },
-  ]);
-  const items = rows.map((r) => {
-    const summary = stats.find((s) => s._id.equals(r._id));
-    const reveal = !student || !!summary;
-    return {
-      ...r,
-      questions: r.questions.map(({ prompt, options, correct, feedback }) => ({
-        prompt,
-        options,
-        ...(reveal ? { correct, feedback } : {}),
-      })),
-      count: summary?.count || 0,
-      mean: summary?.mean,
-      receipt: student ? summary?.receipt : undefined,
-      completedAt: student ? summary?.completedAt : undefined,
-      answers: student ? summary?.answers : undefined,
-    };
+const reportQuery = query
+  .omit({ course: true })
+  .extend({
+    view: z.literal("outcomes"),
+    filter: z.enum(["With submissions", "No submissions"]).optional(),
+    sort: z.enum(["program", "batch", "attempts", "mean", "quizzes"]),
   });
-  ok(res, { items, total, page, size, done, lessons: ids.length });
-});
+learning.get(
+  "/lessons",
+  permit("read"),
+  (req, res, next) => {
+    if (req.query.view !== "outcomes") return next();
+    return checkPermission("performance", "read")(req, res, next);
+  },
+  async (req, res) => {
+    if (req.query.view === "outcomes") {
+      const parsed = reportQuery.safeParse(req.query);
+      if (!parsed.success) fail(400, "Invalid outcome report filters.");
+      return ok(res, await outcomes(req.user, parsed.data));
+    }
+    const parsed = query.safeParse(req.query);
+    if (!parsed.success) fail(400, "Invalid lesson filters.");
+    const { course, page, size, q, order, sort, filter } = parsed.data;
+    await target("courses", course, req.user);
+    const where = { course };
+    if (filter === "Quiz") where.quiz = true;
+    else if (filter === "Reading")
+      Object.assign(where, { quiz: false, resource: { $in: [null, "Reading"] } });
+    else if (filter) where.resource = filter;
+    if (q)
+      where.$or = ["title", "session", "outcome", "programOutcome", "specificOutcome"].map(
+        (field) => ({
+          [field]: { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" },
+        }),
+      );
+    const student = req.user.role === "student",
+      dir = order === "asc" ? 1 : -1;
+    const [rows, total, ids] = await Promise.all([
+      Lesson.find(where)
+        .select(student ? "-actions" : "+actions")
+        .sort({ [sort]: dir, _id: dir })
+        .skip((page - 1) * size)
+        .limit(size)
+        .lean(),
+      Lesson.countDocuments(where),
+      Lesson.distinct("_id", { course }),
+    ]);
+    const match = { lesson: { $in: ids }, ...(student ? { student: req.user._id } : {}) };
+    const done = student ? await Attempt.countDocuments(match) : undefined;
+    const stats = await Attempt.aggregate([
+      { $match: { ...match, lesson: { $in: rows.map((r) => r._id) } } },
+      {
+        $group: {
+          _id: "$lesson",
+          count: { $sum: 1 },
+          mean: { $avg: "$score" },
+          receipt: { $first: "$_id" },
+          completedAt: { $first: "$createdAt" },
+          answers: { $first: "$answers" },
+        },
+      },
+    ]);
+    const items = rows.map((r) => {
+      const summary = stats.find((s) => s._id.equals(r._id));
+      const reveal = !student || !!summary;
+      return {
+        ...r,
+        questions: r.questions.map(({ prompt, options, correct, feedback }) => ({
+          prompt,
+          options,
+          ...(reveal ? { correct, feedback } : {}),
+        })),
+        count: summary?.count || 0,
+        mean: summary?.mean,
+        receipt: student ? summary?.receipt : undefined,
+        completedAt: student ? summary?.completedAt : undefined,
+        answers: student ? summary?.answers : undefined,
+      };
+    });
+    ok(res, { items, total, page, size, done, lessons: ids.length });
+  },
+);
 learning.post(
   "/lessons",
   permit("create"),

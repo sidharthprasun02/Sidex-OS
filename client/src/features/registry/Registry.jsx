@@ -57,19 +57,34 @@ function Panel({ view, title }) {
     )
       return;
     if (admit) values.version = row.__v;
+    const assessment = admit && values.score !== undefined;
+    if (assessment) values.score = Number(values.score);
     if (values.amount) values.amount = Math.round(Number(values.amount) * 100);
     wait(true);
     fail("");
     try {
       if (row)
         await api.patch(
-          "/registry/" + view + "/" + row._id + "/" + (admit ? "review" : "close"),
+          "/registry/" +
+            view +
+            "/" +
+            row._id +
+            "/" +
+            (assessment ? "merit" : admit ? "review" : "close"),
           values,
         );
       else await api.post("/registry/" + view, values);
       form?.reset();
       list.reload();
-      announce(admit ? "Decision saved" : row ? "Record updated" : "Record published");
+      announce(
+        assessment
+          ? "Assessment saved"
+          : admit
+            ? "Decision saved"
+            : row
+              ? "Record updated"
+              : "Record published",
+      );
     } catch (err) {
       fail(message(err));
     } finally {
@@ -81,12 +96,65 @@ function Panel({ view, title }) {
         Applicant: (r) => (
           <>
             <strong>{r.name}</strong>
+            {r.rank != null && <p>Programme rank · {r.rank}</p>}
+            {r.merit?.round && (
+              <p>
+                {r.merit.round} · {r.merit.score}/100 · {r.merit.reference}
+              </p>
+            )}
+            {r.status === "Reviewing" && (
+              <details>
+                <summary>Record merit score</summary>
+                <form className="registry-editor" onSubmit={(e) => send(e, r)}>
+                  <label>
+                    Round code
+                    <input
+                      name="round"
+                      required
+                      maxLength={32}
+                      pattern="[a-zA-Z0-9_\-]+"
+                      defaultValue={r.merit?.round}
+                    />
+                  </label>
+                  <label>
+                    Verified score out of 100
+                    <input
+                      name="score"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.01"
+                      required
+                      defaultValue={r.merit?.score}
+                    />
+                  </label>
+                  <label>
+                    Assessment reference
+                    <input name="reference" minLength={8} maxLength={160} required />
+                  </label>
+                  <Button disabled={busy}>Save assessment</Button>
+                </form>
+              </details>
+            )}
             <p>{r.email}</p>
             {r.subject}
             <p>{r.createdAt.slice(0, 10)}</p>
           </>
         ),
-        Statement: (r) => <p>{r.statement}</p>,
+        Statement: (r) => (
+          <>
+            {r.walkIn?.intake && (
+              <p>
+                <strong>
+                  Walk-in · {r.walkIn.batch} · Section {r.walkIn.section}
+                </strong>
+                <br />
+                Evidence reference · {r.walkIn.evidence}
+              </p>
+            )}
+            <p>{r.statement}</p>
+          </>
+        ),
         Decision: (r) => (
           <>
             <Badge>{r.status}</Badge>
@@ -152,9 +220,48 @@ function Panel({ view, title }) {
       <h2>{title}</h2>
       {admit && (
         <p>
-          Applicants can track your latest reply. Offers require separate enrollment by the
-          registrar. <Link to="/admissions">Public application form</Link>
+          Applicants can track your latest reply. Offers require separate enrollment by the finance
+          desk. <Link to="/admissions">Public application form</Link>
         </p>
+      )}
+      {admit && (
+        <>
+          <form
+            className="registry-editor"
+            onSubmit={(e) => {
+              e.preventDefault();
+              list.change({
+                round: new FormData(e.currentTarget).get("round"),
+                filter: undefined,
+                q: "",
+              });
+            }}
+          >
+            <label>
+              Merit round
+              <input
+                name="round"
+                required
+                maxLength={32}
+                pattern="[a-zA-Z0-9_\-]+"
+                placeholder="Round code"
+              />
+            </label>
+            <Button disabled={busy}>Show merit list</Button>
+          </form>
+          {list.params.round && (
+            <p>
+              Round {list.params.round} · Reviewing and offered candidates ranked within each
+              programme. Equal scores share rank. Scores do not issue offers.{" "}
+              <button
+                className="student-link"
+                onClick={() => list.change({ round: undefined, filter: undefined, q: "" })}
+              >
+                All applications
+              </button>
+            </p>
+          )}
+        </>
       )}
       {manage && (
         <details>
@@ -197,22 +304,26 @@ function Panel({ view, title }) {
         </details>
       )}
       {error && <p role="alert">{error}</p>}
-      <Tools
-        list={list}
-        disabled={busy}
-        filters={
-          admit
-            ? ["Submitted", "Reviewing", "Offered", "Declined"]
-            : cert
-              ? ["Valid", "Revoked"]
-              : ["Open", "Closed"]
-        }
-        sorts={{
-          createdAt: "Date added",
-          subject: admit ? "Program" : "Title",
-          ...(view === "schemes" ? { amount: "Maximum", deadline: "Deadline" } : { name: "Name" }),
-        }}
-      />
+      {!list.params.round && (
+        <Tools
+          list={list}
+          disabled={busy}
+          filters={
+            admit
+              ? ["Submitted", "Reviewing", "Offered", "Declined"]
+              : cert
+                ? ["Valid", "Revoked"]
+                : ["Open", "Closed"]
+          }
+          sorts={{
+            createdAt: "Date added",
+            subject: admit ? "Program" : "Title",
+            ...(view === "schemes"
+              ? { amount: "Maximum", deadline: "Deadline" }
+              : { name: "Name" }),
+          }}
+        />
+      )}
       <Records list={list} caption={title} columns={columns} disabled={busy} />
       {doc && <Document row={doc} close={() => show(null)} />}
     </Card>

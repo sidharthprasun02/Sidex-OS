@@ -19,11 +19,12 @@ export default function Desk() {
   const allow = (a) => can(a, "desk");
   const student = allow("card");
   const [link, setLink] = useState(() => sessionStorage.getItem("deskScan") || "");
-  const { state } = useLocation();
+  const { state, search } = useLocation();
   const [tab, select] = useState(
     link
       ? "scan"
-      : state?.view === "lectures" && allow("report")
+      : (state?.view === "lectures" || new URLSearchParams(search).get("view") === "lectures") &&
+          allow("report")
         ? "lectures"
         : student || allow("review")
           ? "leave"

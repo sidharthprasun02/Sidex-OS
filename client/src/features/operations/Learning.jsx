@@ -14,7 +14,44 @@ export function Attachment({ url }) {
     </a>
   );
 }
+function Outcomes() {
+  const list = useList("/lessons", { view: "outcomes", size: 10, sort: "program", order: "asc" });
+  return (
+    <section className="my-4">
+      <p>
+        Internal quiz evidence by programme, batch and session. Each submission counts once. Target
+        attainment uses the goal set on each quiz. Only courses you can access are included.
+      </p>
+      <Tools
+        list={list}
+        placeholder="Programme, session, PO or PSO"
+        filters={["With submissions", "No submissions"]}
+        sorts={{
+          program: "Programme",
+          batch: "Batch",
+          attempts: "Submissions",
+          mean: "Mean score",
+          quizzes: "Quizzes",
+        }}
+      />
+      <Records
+        list={list}
+        caption="Programme outcomes"
+        columns={{
+          Programme: (r) => [r.program, r.batch, r.session].join(" · "),
+          Outcome: (r) => [r.po, r.pso].filter(Boolean).join(" · "),
+          Quizzes: (r) => r.quizzes,
+          Submissions: (r) => r.attempts,
+          Mean: (r) => (r.mean == null ? "—" : r.mean.toFixed(1) + "%"),
+          "Met target": (r) => (r.attempts ? r.met + " of " + r.attempts : "—"),
+        }}
+      />
+    </section>
+  );
+}
 export default function Learning() {
+  const { can } = useAuth();
+  const [report, toggle] = useState(false);
   const [course, pick] = useState("");
   return (
     <Card>
@@ -23,6 +60,12 @@ export default function Learning() {
           Course library · Notes and quizzes
         </summary>
         <p className="my-3">Select a subject to open lessons and see progress.</p>
+        {can("read", "performance") && (
+          <details onToggle={(e) => toggle(e.currentTarget.open)}>
+            <summary>Programme outcome report</summary>
+            {report && <Outcomes />}
+          </details>
+        )}
         <CoursePicker value={course} onChange={pick} />
         {course && (
           <>

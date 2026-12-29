@@ -116,7 +116,21 @@ export default function Transfer({ row, done }) {
                 <strong>
                   {preview.from} → {preview.to} · {preview.used} of {preview.capacity} seats filled
                 </strong>
-                <p>Courses · {preview.mapping.map((m) => m.code).join(", ")}</p>
+                <p>
+                  Courses ·{" "}
+                  {preview.mapping
+                    .map((m) =>
+                      m.elective
+                        ? m.code +
+                          " (elective, " +
+                          m.credits +
+                          " credits, " +
+                          m.available +
+                          " seats available)"
+                        : m.code,
+                    )
+                    .join(", ")}
+                </p>
                 {Object.entries(preview.impact).map(([key, value]) => (
                   <p key={key}>
                     {key} · {value}

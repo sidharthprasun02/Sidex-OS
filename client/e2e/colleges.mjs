@@ -209,7 +209,7 @@ try {
     await office.getByLabel("Confirm publication of listed periods").check();
     await office.getByRole("button", { name: "Approve publication" }).click();
     await office.getByText("Decision recorded", { exact: true }).first().waitFor();
-    await office.close();
+
     const s = await login("student");
     const summary = s.waitForResponse((r) => r.url().includes("/attendance/mine"));
     await s.goto(origin + "/attendance");
@@ -227,6 +227,19 @@ try {
       .first()
       .click();
     assert.match((await download).suggestedFilename(), /CS10[12]-.*\.ics$/);
+    const snapshotDate = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+    const snapshot = s.waitForResponse(
+      (r) => r.url().includes("/timetable?") && r.url().includes("asOf="),
+    );
+    await s.getByLabel("Weekly schedule as of").fill(snapshotDate);
+    assert.equal((await snapshot).status(), 200);
+    await s.getByText(/Read-only schedule/).waitFor();
+    assert.equal(await s.getByRole("button", { name: /Calendar · / }).count(), 0);
+    await s.getByRole("button", { name: "Return to current week" }).click();
+    await s
+      .getByRole("button", { name: /Calendar · / })
+      .first()
+      .waitFor();
     await s.goto(origin + "/institution");
     const clubs = s.waitForResponse((r) => r.url().includes("/institution/clubs"));
     await s.getByRole("button", { name: "Clubs", exact: true }).click();
@@ -289,14 +302,38 @@ try {
     await finance.getByText("0 of 1 entries matched").waitFor();
     await finance.getByRole("button", { name: "Finance enrolment" }).click();
     await finance.locator("[name=offer]").selectOption({ index: 1 });
-    await finance.locator("[name=intake]").selectOption({ index: 1 });
+    await finance.locator("select[name=intake]:visible").selectOption({ index: 1 });
     await finance.locator("[name=rollNumber]").fill("DEMO2026");
-    await finance.locator("[name=evidence]").fill("Synthetic acceptance");
+    await finance.locator("input[name=evidence]:visible").fill("Synthetic acceptance");
     const registered = finance.waitForResponse((r) => r.url().endsWith("/university/enrol"));
     await finance.getByRole("button", { name: "Enrol and issue invoices" }).click();
     assert.equal((await registered).status(), 200);
     await finance.getByText(/Enrolled · SID-/).waitFor();
+    await finance.getByText("Register a walk-in applicant", { exact: true }).click();
+    const application = finance.locator("form").filter({ hasText: "Send for admissions review" });
+    await application.locator("input[name=name]").fill("Demo Walk In");
+    await application.locator("input[name=email]").fill("walk-in@synthetic.test");
+    await application.locator("select[name=intake]").selectOption({ index: 1 });
+    await application.locator("input[name=evidence]").fill("Signed form reference");
+    await application.locator("textarea").fill("Applying for the synthetic course");
+    await application.getByRole("button", { name: "Send for admissions review" }).click();
+    await finance.getByText(/Application sent for independent/).waitFor();
     await finance.close();
+    await office.goto(origin + "/registry");
+    const applicant = office.getByRole("row").filter({ hasText: "walk-in@synthetic.test" });
+    await applicant.locator("select[name=status]").selectOption("Reviewing");
+    await applicant.locator("textarea[name=reply]").fill("Original evidence verified");
+    await applicant.getByRole("button", { name: "Save decision" }).click();
+    await applicant.getByText("Record merit score").click();
+    await applicant.locator("input[name=round]").fill("DEMO");
+    await applicant.locator("input[name=score]").fill("88.25");
+    await applicant.locator("input[name=reference]").fill("Panel record 01");
+    await applicant.getByRole("button", { name: "Save assessment" }).click();
+    await applicant.getByText(/88.25/).waitFor();
+    await office.getByLabel("Merit round", { exact: true }).fill("DEMO");
+    await office.getByRole("button", { name: "Show merit list" }).click();
+    await applicant.getByText(/Programme rank/).waitFor();
+    await office.close();
     console.log(origin, "passed");
   }
   if (!process.argv.includes("--authority")) assert.equal(ids.size, 2);

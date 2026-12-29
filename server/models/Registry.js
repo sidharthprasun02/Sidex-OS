@@ -5,6 +5,10 @@ const ref = (ref) => ({ type: mongoose.Schema.Types.ObjectId, ref, required: tru
 function model(name, fields, index) {
   const schema = new mongoose.Schema(fields, { timestamps: true, strict: "throw" });
   schema.index(index);
+  if (name === "Admission") {
+    schema.index({ email: 1, status: 1 });
+    schema.index({ "merit.round": 1, program: 1, "merit.score": -1 });
+  }
   return tenantModel(name, schema, "erp_" + name.toLowerCase());
 }
 export const Admission = model(
@@ -23,6 +27,20 @@ export const Admission = model(
     },
     reply: String,
     reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    merit: {
+      round: String,
+      score: { type: Number, min: 0, max: 100 },
+      reference: String,
+      reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    },
+    assessments: { type: [mongoose.Schema.Types.Mixed], select: false, default: undefined },
+    walkIn: {
+      intake: { type: mongoose.Schema.Types.ObjectId, ref: "Intake" },
+      operator: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      section: String,
+      batch: Number,
+      evidence: String,
+    },
     conversion: {
       student: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
       erpNumber: String,
@@ -85,6 +103,7 @@ const registration = new mongoose.Schema(
     student: ref("User"),
     term: ref("AcademicTerm"),
     semester: Number,
+    allocatedElective: { type: mongoose.Schema.Types.ObjectId, ref: "Elective" },
     snapshot: mongoose.Schema.Types.Mixed,
     address: line(300),
     status: {
@@ -97,6 +116,7 @@ const registration = new mongoose.Schema(
   { timestamps: true, strict: "throw", optimisticConcurrency: true },
 );
 registration.index({ student: 1, term: 1, semester: 1 }, { unique: true });
+registration.index({ allocatedElective: 1, status: 1 });
 registration.index({ "snapshot.elective._id": 1, status: 1 });
 registration.index({ status: 1, updatedAt: -1 });
 export const Registration = tenantModel("Registration", registration, "erp_registrations");

@@ -148,6 +148,62 @@ export function family(config) {
     });
   });
   const configured = alertsEnabled(config);
+  router.get("/notifications/failures", authorize("super_admin"), async (req, res) => {
+    const counts = {};
+    for (const kind of ["notice", "digest"]) {
+      const where = {
+        [kind + "Failed"]: { $ne: null },
+        ...(kind === "notice" ? { notices: { $ne: false } } : { digest: true }),
+      };
+      counts[kind] = {
+        total: await Subscription.countDocuments(where),
+        items: await Subscription.find(where)
+          .select(kind + "Code " + kind + "Attempts " + kind + "Failed")
+          .sort({ [kind + "Failed"]: 1 })
+          .limit(20)
+          .lean(),
+      };
+    }
+    ok(res, counts);
+  });
+  router.post(
+    "/notifications/retry",
+    authorize("super_admin"),
+    validate(
+      z.strictObject({
+        subscription: id,
+        kind: z.enum(["notice", "digest"]),
+        failedAt: z.iso.datetime(),
+      }),
+    ),
+    async (req, res) => {
+      if (!configured) fail(409, "Email delivery is not configured.");
+      const { subscription, kind, failedAt } = req.body;
+      ok(
+        res,
+        await mutate(async () => {
+          const row = await Subscription.updateOne(
+            {
+              _id: subscription,
+              [kind + "Failed"]: new Date(failedAt),
+              ...(kind === "notice" ? { notices: { $ne: false } } : { digest: true }),
+            },
+            {
+              $unset: {
+                [kind + "Failed"]: 1,
+                [kind + "Attempts"]: 1,
+                [kind + "Code"]: 1,
+                [kind === "notice" ? "retryAfter" : "digestRetry"]: 1,
+              },
+            },
+          );
+          if (!row.modifiedCount) fail(409, "This delivery changed. Refresh the queue.");
+          return { id: subscription };
+        }),
+      );
+    },
+  );
+
   router.get("/notifications", checkPermission("notices", "read"), async (req, res) => {
     const sub = await Subscription.findOne({ user: req.user._id });
     ok(res, { configured, enabled: !!sub && sub.notices !== false, digest: !!sub?.digest });
@@ -171,6 +227,15 @@ export function family(config) {
             const now = new Date();
             const record = sub || new Subscription({ user, since: now, checked: now });
             if (!record.notices && req.body.enabled) record.checked = now;
+            for (const kind of ["notice", "digest"]) {
+              if (
+                kind === "notice" ? record.notices !== req.body.enabled : record.digest !== digest
+              ) {
+                for (const suffix of ["Failed", "Attempts", "Code", "Lease"])
+                  record[kind + suffix] = undefined;
+                record[kind === "notice" ? "retryAfter" : "digestRetry"] = undefined;
+              }
+            }
             record.notices = req.body.enabled;
             record.digest = digest;
             await record.save();

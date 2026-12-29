@@ -102,6 +102,7 @@ export const Enrollment = model(
           program: { type: Schema.Types.ObjectId, ref: "Program" },
           from: String,
           to: String,
+          electiveSince: String,
           start: String,
           end: String,
           semester: Number,
@@ -115,7 +116,27 @@ export const Enrollment = model(
     },
     term: { type: Schema.Types.ObjectId, ref: "AcademicTerm", index: true },
     transitions: [
-      { from: Number, to: Number, term: ref("AcademicTerm"), actor: ref("User"), date: Date },
+      {
+        from: Number,
+        to: Number,
+        term: ref("AcademicTerm"),
+        actor: ref("User"),
+        date: Date,
+        archive: {
+          type: new Schema(
+            {
+              program: ref("Program"),
+              section: String,
+              batch: Number,
+              start: String,
+              electiveSince: String,
+              courses: [ref("Course")],
+            },
+            { _id: false },
+          ),
+          select: false,
+        },
+      },
     ],
   },
   [{ rollNumber: 1 }, { student: 1 }],

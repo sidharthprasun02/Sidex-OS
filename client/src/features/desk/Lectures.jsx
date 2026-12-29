@@ -10,7 +10,9 @@ import { lectureCSV, departmentsCSV } from "./report";
 
 export default function Lectures() {
   const { announce, can } = useAuth();
-  const list = useList("/lectures", { date: today(), sort: "when", size: 10 });
+  const requested = new URLSearchParams(window.location.search).get("date");
+  const date = /^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/.test(requested) ? requested : today();
+  const list = useList("/lectures", { date, sort: "when", size: 10 });
   const { data, params } = list;
   const [dialog, set] = useState(null),
     [busy, wait] = useState(false),
@@ -113,7 +115,7 @@ export default function Lectures() {
           list={list}
           disabled={busy}
           placeholder="Department, course, faculty or topic"
-          filters={["Uncovered", "Covered", "Scheduled", "Completed"]}
+          filters={["Uncovered", "Covered", "Scheduled", "Completed", "Unmarked"]}
           sorts={{
             when: "Date and time",
             department: "Department",
@@ -132,6 +134,7 @@ export default function Lectures() {
                 "Matching periods": data.total,
                 "Need cover": data.uncovered,
                 Completed: data.completed,
+                "Attendance not started": data.unmarked,
                 "Completion rate": data.due
                   ? Math.round((data.completed / data.due) * 100) + "%"
                   : "—",
@@ -182,6 +185,7 @@ export default function Lectures() {
             Status: (r) => (
               <>
                 <Badge>{r.status}</Badge>
+                {r.unmarked && <p>Attendance not started · Period {r.period}</p>}
                 {r.topic && <p className="whitespace-normal max-w-xs">{r.topic}</p>}
               </>
             ),
@@ -242,6 +246,16 @@ export default function Lectures() {
             )}
             {dialog.action === "complete" && (
               <>
+                <Input
+                  type="number"
+                  name="period"
+                  label="Attendance period"
+                  min="1"
+                  max="16"
+                  defaultValue={dialog.row.period}
+                  readOnly={!!dialog.row.period}
+                  required
+                />
                 <Input label="Topic taught" name="topic" required minLength={3} maxLength={300} />
                 <p>This saves a final lecture record. Student attendance is managed separately.</p>
               </>

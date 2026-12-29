@@ -1,3 +1,4 @@
+import { seatFilter } from "../services/electiveSeats.js";
 import { User } from "../models/User.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -52,7 +53,7 @@ async function eligibility(student) {
     erpNumber,
   };
 }
-const reserved = ["Submitted", "Approved"];
+
 function cohort(snapshot) {
   return {
     program: snapshot.program,
@@ -69,12 +70,14 @@ async function options(snapshot) {
     .lean();
   const taken = await Registration.aggregate([
     {
-      $match: {
-        "snapshot.elective._id": { $in: rows.map((r) => r._id) },
-        status: { $in: reserved },
+      $match: seatFilter(rows.map((r) => r._id)),
+    },
+    {
+      $group: {
+        _id: { $ifNull: ["$allocatedElective", "$snapshot.elective._id"] },
+        n: { $sum: 1 },
       },
     },
-    { $group: { _id: "$snapshot.elective._id", n: { $sum: 1 } } },
   ]);
   return rows.map((row) => ({
     ...row,
@@ -199,6 +202,7 @@ registration.get(path, access, async (req, res) => {
     .limit(size)
     .skip((page - 1) * size)
     .populate("student", "name")
+    .populate("allocatedElective", "code name")
     .lean();
   const target = student ? await eligibility(req.user._id) : null;
   ok(res, {
@@ -248,10 +252,7 @@ registration.post(
             .lean();
           if (
             !selected ||
-            (await Registration.countDocuments({
-              "snapshot.elective._id": selected._id,
-              status: { $in: reserved },
-            })) >= selected.capacity
+            (await Registration.countDocuments(seatFilter([selected._id]))) >= selected.capacity
           )
             fail(409, "Elective unavailable. Refresh the options.");
           delete selected.capacity;

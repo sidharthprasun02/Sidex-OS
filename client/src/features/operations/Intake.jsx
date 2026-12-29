@@ -23,6 +23,7 @@ export default function Intake() {
         announce("Saved.");
       }
       set((await api.get("/university")).data.data);
+      return true;
     } catch (e) {
       fail(message(e));
     } finally {
@@ -41,7 +42,10 @@ export default function Intake() {
             values.revision = Number(values.revision);
             values.grant = values.grant || null;
           }
-          load(action, values);
+          const form = e.currentTarget;
+          load(action, values).then((saved) => {
+            if (saved && action === "walk-in") form.reset();
+          });
         }}
       >
         <h3>{title}</h3>
@@ -81,6 +85,12 @@ export default function Intake() {
         >
           {error && <p role="alert">{error}</p>}
           {busy && <p>Working…</p>}
+          {result?.tracking && (
+            <p role="status">
+              Application sent for independent admissions review. Give the applicant this private
+              tracking code once · <strong>{result.tracking}</strong>
+            </p>
+          )}
           {result?.erpNumber && (
             <div role="status">
               Enrolled · {result.erpNumber}
@@ -238,6 +248,51 @@ export default function Intake() {
                   )}
                 </>
               )}
+              {data.intakes?.length > 0 && (
+                <details>
+                  <summary>Register a walk-in applicant</summary>
+                  <p>
+                    Verify the evidence before submission. Admissions must offer a place before
+                    finance can enrol the applicant. Submission does not reserve a seat.
+                  </p>
+                  {form(
+                    "walk-in",
+                    "Send for admissions review",
+                    <>
+                      <label>
+                        Full name
+                        <input name="name" required minLength={2} maxLength={100} />
+                      </label>
+                      <label>
+                        Applicant email
+                        <input type="email" name="email" required maxLength={254} />
+                      </label>
+                      <label>
+                        First-semester intake
+                        <select name="intake" required defaultValue="">
+                          <option value="">Select intake</option>
+                          {data.intakes
+                            .filter((i) => i.plan)
+                            .map((i) => (
+                              <option key={i._id} value={i._id}>
+                                {i.programCode} · {i.plan.title} · {i.plan.batch} · Section{" "}
+                                {i.section}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label>
+                        Evidence reference
+                        <input name="evidence" required minLength={8} maxLength={300} />
+                      </label>
+                      <label>
+                        Application statement
+                        <textarea name="statement" required minLength={10} maxLength={800} />
+                      </label>
+                    </>,
+                  )}
+                </details>
+              )}
               {data.offers &&
                 (data.offers.length ? (
                   form(
@@ -267,8 +322,11 @@ export default function Intake() {
                           {data.intakes
                             .filter(
                               (i) =>
+                                (!data.offers.find((o) => o._id === offer)?.walkIn?.intake ||
+                                  data.offers.find((o) => o._id === offer).walkIn.intake ===
+                                    i._id) &&
                                 i.plan?.program ===
-                                data.offers.find((o) => o._id === offer)?.program,
+                                  data.offers.find((o) => o._id === offer)?.program,
                             )
                             .map((i) => (
                               <option key={i._id} value={i._id}>
