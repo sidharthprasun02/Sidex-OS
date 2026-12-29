@@ -86,6 +86,15 @@ try {
     const picker = f.locator(".course-pick select");
     await picker.locator("option").nth(1).waitFor({ state: "attached" });
     await picker.selectOption({ index: 1 });
+    let registerAttempts = 0;
+    await f.route(origin + "/api/attendance", (route) => {
+      if (route.request().method() === "POST" && ++registerAttempts === 1)
+        return route.fulfill({
+          status: 503,
+          json: { success: false, error: { code: "REGISTER_BUSY", message: "Queue busy" } },
+        });
+      return route.continue();
+    });
     for (const status of ["Absent", "Present"]) {
       const row = f
         .locator(".status-picker")
@@ -93,12 +102,16 @@ try {
         .getByRole("button", { name: new RegExp(status + "$") });
       await row.click();
       const saved = f.waitForResponse(
-        (r) => r.url() === origin + "/api/attendance" && r.request().method() === "POST",
+        (r) =>
+          r.status() !== 503 &&
+          r.url() === origin + "/api/attendance" &&
+          r.request().method() === "POST",
       );
       await f.getByRole("button", { name: "Save attendance" }).click();
       assert.equal((await saved).status(), 200);
       await f.getByText(/Faculty deadline/).waitFor();
     }
+    assert.equal(registerAttempts, 3);
     const tenant = { _id: String(ids.size + 1).repeat(24) };
     await within(tenant, async () => {
       const result = await RegisterClock.collection.updateOne(

@@ -122,7 +122,8 @@ const registerQueues = new WeakMap();
 export async function writeRegister(original, kind, input) {
   const db = connection();
   const queue = registerQueues.get(db) || { tail: Promise.resolve(), depth: 0 };
-  if (queue.depth >= 150) fail(503, "Too many pending register saves. Please retry shortly.");
+  if (queue.depth >= 150)
+    fail(503, "Too many pending register saves. Please retry shortly.", "REGISTER_BUSY");
   registerQueues.set(db, queue);
   queue.depth++;
   const before = queue.tail;

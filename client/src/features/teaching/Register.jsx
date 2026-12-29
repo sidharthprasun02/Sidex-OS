@@ -1,8 +1,8 @@
 import Corrections from "./Corrections";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Card, Button, Modal } from "../../components/ui";
-import { api, message } from "../../api/http";
+import { api, message, saveRegister } from "../../api/http";
 import { useAuth } from "../../hooks/useAuth";
 import { useList, today } from "./data";
 import { CoursePicker, Tools, Records, History, percent, statuses } from "./Controls";
@@ -29,6 +29,8 @@ function Sheet({ course, kind, lock }) {
   const { state } = useLocation();
   const session = state?.course === course ? state : null;
   const { can, announce } = useAuth();
+  const pendingSave = useRef(null);
+  useEffect(() => () => pendingSave.current?.abort(), []);
   const attendance = kind === "attendance";
   const list = useList("/" + kind, {
     course,
@@ -179,9 +181,11 @@ function Sheet({ course, kind, lock }) {
         rows,
         ...(attendance ? { date: params.date, period: Number(params.period) } : {}),
       };
-      await api.post(
+      pendingSave.current = new AbortController();
+      await saveRegister(
         master ? "/attendance/override" : "/" + kind,
         master ? { ...payload, reason } : payload,
+        pendingSave.current.signal,
       );
       discard();
       announce(count + " " + (count === 1 ? "record" : "records") + " saved.");

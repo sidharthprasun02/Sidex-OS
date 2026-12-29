@@ -6,11 +6,14 @@ Local synthetic evaluation only. Staging, institutional pilot and production are
 - [x] Temporary replica integration tests for invoice retry, scoped approval, clock boundaries and document lifecycle.
 - [x] Isolated checks for historical timetable reconstruction, promotion archives, matching elective seat transfers, incomplete attendance reminders, walk-in conversion and tied programme rankings.
 - [x] Simulated mail outage, expired subscription lease, concurrent claims, bounded retries, privacy and audited manual requeue. Separate worker operation and real delivery remain staging checks.
+- [x] Both synthetic colleges completed a faculty save after one simulated queue refusal. Confirmed timeouts and conflicts are not automatically retried in client tests.
+- [ ] Verify a sustained mixed workload with realistic tenant distribution. Capture rejected attempts separately from final failures. In server, node benchmark.mjs 10000 --strict runs the first three local stages. Use 30000 instead of 10000 only on suitable hardware to include 250 and 500 concurrent requests. Exit 2 signals missed latency targets. Exit 1 indicates an execution or correctness failure. Keep deployments blocked if agreed targets fail.
 - [ ] Reproduce clean lockfile install and persistent restart on supported hardware. Confirm service worker cache isolation, mobile layouts and keyboard paths.
 - [ ] Sign off academic authority, acting mandates, grade release, capacity rules, partial payments, protected records, privacy and retention.
 - [ ] Validate dated timetable and substitute binding, transfers, late correction notifications, eligibility flags and archived terms.
 - [ ] Check full menu matrix, tenant and role denials, expired sessions, recovery, sensitive MFA and delegated access.
 - [ ] Run institution-approved synthetic load stages and collect latency, retries, pool and memory metrics. Review error budget and cost ceilings.
+- [x] Local encrypted restore exercised separate platform and college sources, wrong destinations, stale files, index checks, missing references and inconsistent invoice totals.
 - [ ] Demonstrate stale backup alarms, wrong-key denial and encrypted isolated restore for control, tenant and files. Verify recovery objectives, permissions, references, accounts, indexes and finance totals.
 - [ ] Verify alert ownership, job restart, provider failures, secret rotation and rollback in staging. Keep unverified adapters disabled.
 - [ ] Record registrar, finance, security and institutional approvals, named incident contacts, staff training, reconciled imports and post-launch monitoring before any real records.

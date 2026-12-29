@@ -1,3 +1,4 @@
+import { submitRegister } from "./registerRetry";
 import axios from "axios";
 const baseURL =
   window.location.origin === "https://sidex-os-erp.vercel.app"
@@ -78,6 +79,13 @@ api.interceptors.response.use(
     return api(request);
   },
 );
+export function saveRegister(path, body, signal) {
+  const owner = account;
+  return submitRegister(
+    () => api.post(path, body, { signal }),
+    () => !signal.aborted && !!owner && account === owner && !!token,
+  );
+}
 export const message = (err) =>
   err.response?.data?.error?.message ||
   "Could not reach Sidex OS. Check your connection and try again.";

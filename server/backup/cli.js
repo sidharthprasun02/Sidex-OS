@@ -1,15 +1,30 @@
 import "dotenv/config";
 import mongoose from "mongoose";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createBackup, restoreBackup, inspectBackup, backupKey, checkLatest } from "./archive.js";
+import {
+  createBackup,
+  restoreControl,
+  restoreBackup,
+  inspectBackup,
+  backupKey,
+  checkLatest,
+} from "./archive.js";
 
 const [action, file] = process.argv.slice(2);
 const env = process.env;
 async function run() {
   backupKey(env.BACKUP_KEY);
-  if (action === "verify") return inspectBackup(file, env.BACKUP_KEY);
+  const kind = env.BACKUP_KIND ?? "tenant";
+  if (!["control", "tenant"].includes(kind)) throw new Error("Invalid backup kind");
+  if (action === "verify") return inspectBackup(file, env.BACKUP_KEY, kind);
   if (action === "check")
-    return checkLatest(env.BACKUP_DIR, env.BACKUP_KEY, Number(env.BACKUP_MAX_HOURS || 36));
+    return checkLatest(
+      env.BACKUP_DIR,
+      env.BACKUP_KEY,
+      Number(env.BACKUP_MAX_HOURS || 36),
+      Date.now(),
+      kind,
+    );
   const restore = action === "restore";
   const uri = restore ? env.RESTORE_URI : env.BACKUP_URI;
   const name = restore ? env.RESTORE_DB : env.BACKUP_DB;
@@ -23,8 +38,8 @@ async function run() {
     await client.connect();
     const db = client.db(name);
     return restore
-      ? await restoreBackup(db, file, env.BACKUP_KEY)
-      : await createBackup(db, env.BACKUP_DIR, env.BACKUP_KEY);
+      ? await (kind === "control" ? restoreControl : restoreBackup)(db, file, env.BACKUP_KEY)
+      : await createBackup(db, env.BACKUP_DIR, env.BACKUP_KEY, kind);
   } finally {
     await client.close();
   }
@@ -41,6 +56,10 @@ do {
       "records",
       result.ageMinutes === undefined ? result.file || "" : result.ageMinutes + " minutes old",
     );
+    if (result.reconciliation)
+      console.log(
+        "Reconciliation passed. Compare totals in the isolated database with the source ledger.",
+      );
     if (action !== "schedule") break;
     await sleep(86400000);
   } catch (error) {

@@ -28,9 +28,12 @@ const stages = [
   [1000, 10],
   [5000, 50],
   [10000, 100],
+  [15000, 250],
+  [30000, 500],
 ];
 const max = Number(process.argv[2] || 1000);
-if (!stages.some(([n]) => n === max)) throw Error("Choose 1000, 5000 or 10000");
+if (!stages.some(([n]) => n === max)) throw Error("Choose 1000, 5000, 10000, 15000 or 30000");
+const misses = [];
 const start = performance.now();
 const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
 try {
@@ -131,25 +134,33 @@ try {
       waits.length = 0;
       const before = mutationStats.retries;
       const begin = performance.now();
+      let busyResponses = 0;
       const results = await Promise.all(
         Array.from({ length: n }, async (_, i) => {
           const t = performance.now();
-          const r = period
-            ? await request(app)
-                .post("/api/attendance")
-                .set("Origin", config.CLIENT_ORIGIN)
-                .auth(staff, { type: "bearer" })
-                .send({
-                  course: courses[i].id,
-                  date: "2026-01-01",
-                  period,
-                  rows: students
-                    .slice(i * 60, i * 60 + 60)
-                    .map((u) => ({ student: u.id, version: null, status: "Present" })),
-                })
-            : await request(app)
-                .get("/api/" + path)
-                .auth(tokens[i], { type: "bearer" });
+          let r;
+          for (let attempt = 0; attempt <= 5; attempt++) {
+            r = period
+              ? await request(app)
+                  .post("/api/attendance")
+                  .set("Origin", config.CLIENT_ORIGIN)
+                  .auth(staff, { type: "bearer" })
+                  .send({
+                    course: courses[i].id,
+                    date: "2026-01-01",
+                    period,
+                    rows: students
+                      .slice(i * 60, i * 60 + 60)
+                      .map((u) => ({ student: u.id, version: null, status: "Present" })),
+                  })
+              : await request(app)
+                  .get("/api/" + path)
+                  .auth(tokens[i], { type: "bearer" });
+            if (!period || r.status !== 503 || r.body.error?.code !== "REGISTER_BUSY") break;
+            busyResponses++;
+            if (attempt === 5) break;
+            await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt + (i % 50) * 10));
+          }
           const valid =
             r.status === 200 &&
             (path !== "dashboard" ||
@@ -174,6 +185,18 @@ try {
       const written = period
         ? await Attendance.countDocuments({ period, status: "Present" })
         : undefined;
+      if (errors.length)
+        throw Error(
+          JSON.stringify({
+            size,
+            path,
+            n,
+            busyResponses,
+            errors: errors.length,
+            first: errors[0].error,
+            written,
+          }),
+        );
       if (period) {
         const clocks = await RegisterClock.find({ period }).lean();
         const changes = await RegisterChange.find({
@@ -211,6 +234,10 @@ try {
             throw Error("Incorrect roster, attendance, actor or lock");
         }
       }
+      const targetMs = period ? 1500 : path === "dashboard" ? 1000 : 500;
+      const p95 = percentile(times, 0.95);
+      // Single-request probes measure startup and are excluded from warm targets.
+      if (n > 1 && p95 >= targetMs) misses.push({ size, path, n, p95, targetMs });
       const stats = await mongo.stats();
       console.log(
         JSON.stringify({
@@ -219,10 +246,13 @@ try {
           n,
           perSecond: +((n * 1000) / elapsed).toFixed(1),
           p50: percentile(times, 0.5),
-          p95: percentile(times, 0.95),
+          p95,
+          targetMs: n > 1 ? targetMs : undefined,
+          latencyPassed: n > 1 ? p95 < targetMs : undefined,
           p99: percentile(times, 0.99),
           errors: errors.length,
           firstError: errors[0]?.error,
+          busyResponses,
           retries: mutationStats.retries - before,
           rssMiB: Math.round(process.memoryUsage().rss / 2 ** 20),
           poolWaitP95: percentile(waits, 0.95),
@@ -237,6 +267,8 @@ try {
     for (const path of ["dashboard", "fees", "marks/mine"]) await run(path, concurrency);
     await run("attendance", concurrency, stages.findIndex(([s]) => s === size) + 1);
   }
+  console.log(JSON.stringify({ latencyMisses: misses }));
+  if (misses.length && process.argv.includes("--strict")) process.exitCode = 2;
 } finally {
   await mongoose.disconnect();
   await db.stop();

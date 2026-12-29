@@ -29,7 +29,8 @@ export function firstRegister(actor, kind, input) {
     groups.tail = Promise.resolve();
     queues.set(db, groups);
   }
-  if (groups.depth >= 150) fail(503, "Too many pending register saves. Retry shortly.");
+  if (groups.depth >= 150)
+    fail(503, "Too many pending register saves. Retry shortly.", "REGISTER_BUSY");
   const key = JSON.stringify([input.date, input.period, active().version]);
   let group = groups.get(key);
   if (!group) {

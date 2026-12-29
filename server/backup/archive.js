@@ -31,15 +31,28 @@ export function backupKey(key) {
   );
   return Buffer.from(key, "hex");
 }
-async function* snapshot(db) {
+const controlNames = new Set([
+  "platform_institutions",
+  "platform_billing",
+  "platform_tickets",
+  "platform_events",
+]);
+function profile(kind) {
+  check(kind === "tenant" || kind === "control", "Unknown archive type.");
+  return kind === "control"
+    ? { root: "platform_institutions", accept: (name) => controlNames.has(name), prefix: "control" }
+    : { root: "erp_users", accept: allowed, prefix: "campus" };
+}
+async function* snapshot(db, kind) {
+  const { root, accept } = profile(kind);
   const collections = await db
     .listCollections({ type: "collection" }, { nameOnly: true })
     .toArray();
   const names = collections
     .map((c) => c.name)
-    .filter(allowed)
+    .filter(accept)
     .sort();
-  check(names.includes("erp_users"), "ERP database not found.");
+  check(names.includes(root), "ERP database not found.");
   const indexes = {};
   for (const name of names) {
     const metadata = await db.collection(name).listIndexes().toArray();
@@ -61,12 +74,16 @@ async function* snapshot(db) {
         return options;
       });
   }
-  yield BSON.serialize({ type: "manifest", created: new Date(), indexes });
+  yield BSON.serialize({ type: "manifest", kind, created: new Date(), indexes });
   const session = db.client.startSession({ snapshot: true });
   try {
     for (const name of names) {
       const projection =
-        name === "erp_users" ? { resetHash: 0, resetExpires: 0, resetRequestedAt: 0 } : undefined;
+        name === "platform_institutions"
+          ? { challenge: 0 }
+          : name === "erp_users"
+            ? { resetHash: 0, resetExpires: 0, resetRequestedAt: 0 }
+            : undefined;
       for await (const document of db
         .collection(name)
         .find({}, { session, projection, batchSize: 100, promoteValues: false })) {
@@ -77,13 +94,19 @@ async function* snapshot(db) {
     await session.endSession();
   }
 }
-export async function createBackup(db, folder, key) {
+export async function createBackup(db, folder, key, kind = "tenant") {
+  const { prefix } = profile(kind);
   const encryptionKey = backupKey(key);
   check(isAbsolute(folder), "Set an absolute backup directory.");
   await mkdir(folder, { recursive: true, mode: 0o700 });
   const file = join(
     folder,
-    "campus-" + new Date().toISOString().replaceAll(":", "-") + "-" + randomUUID() + ".campusbak",
+    prefix +
+      "-" +
+      new Date().toISOString().replaceAll(":", "-") +
+      "-" +
+      randomUUID() +
+      ".campusbak",
   );
   const partial = file + ".partial";
   const iv = randomBytes(12);
@@ -92,7 +115,7 @@ export async function createBackup(db, folder, key) {
   cipher.setAAD(header);
   try {
     await pipeline(
-      snapshot(db),
+      snapshot(db, kind),
       createGzip(),
       cipher,
       async function* (source) {
@@ -102,7 +125,7 @@ export async function createBackup(db, folder, key) {
       createWriteStream(partial, { flags: "wx", mode: 0o600 }),
     );
     await appendFile(partial, cipher.getAuthTag());
-    const result = await inspectBackup(partial, key);
+    const result = await inspectBackup(partial, key, kind);
     await rename(partial, file);
     return { file, ...result };
   } catch (error) {
@@ -153,15 +176,20 @@ async function load(file, key) {
   };
 }
 
-async function validate(frames) {
+async function validate(frames, kind = "tenant") {
+  const { root } = profile(kind);
   let manifest;
   const counts = {};
   for await (const item of frames()) {
     if (!manifest) {
-      check(item.type === "manifest" && item.created instanceof Date && item.indexes?.erp_users);
+      // Fully consume the authenticated stream before rejecting a mismatched destination.
+      const source = profile(item.kind ?? "tenant");
+      check(
+        item.type === "manifest" && item.created instanceof Date && item.indexes?.[source.root],
+      );
       manifest = item;
       for (const [name, indexes] of Object.entries(item.indexes)) {
-        check(allowed(name) && Array.isArray(indexes));
+        check(source.accept(name) && Array.isArray(indexes));
         counts[name] = 0;
       }
     } else {
@@ -169,13 +197,15 @@ async function validate(frames) {
       counts[item.name]++;
     }
   }
-  check(manifest && counts.erp_users > 0, "No ERP accounts found in backup.");
+  check((manifest?.kind ?? "tenant") === kind, "Archive kind does not match destination.");
+  check(manifest && counts[root] > 0, "Missing root records in backup.");
   return { counts, created: manifest.created };
 }
-export async function inspectBackup(file, key) {
-  return validate(await load(file, key));
+export async function inspectBackup(file, key, kind = "tenant") {
+  return validate(await load(file, key), kind);
 }
-export async function checkLatest(folder, key, maxHours = 36, now = Date.now()) {
+export async function checkLatest(folder, key, maxHours = 36, now = Date.now(), kind = "tenant") {
+  const { prefix } = profile(kind);
   check(
     isAbsolute(folder) && Number.isInteger(maxHours) && maxHours >= 1 && maxHours <= 8760,
     "Invalid backup check configuration.",
@@ -184,12 +214,15 @@ export async function checkLatest(folder, key, maxHours = 36, now = Date.now()) 
     .filter(
       (e) =>
         e.isFile() &&
-        /^campus-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z-[a-f0-9-]{36}\.campusbak$/.test(e.name),
+        e.name.startsWith(prefix + "-") &&
+        /^(?:campus|control)-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z-[a-f0-9-]{36}\.campusbak$/.test(
+          e.name,
+        ),
     )
     .map((e) => e.name)
     .sort();
   check(names.length, "No complete backup found.");
-  const result = await inspectBackup(join(folder, names.at(-1)), key);
+  const result = await inspectBackup(join(folder, names.at(-1)), key, kind);
   const age = now - result.created.getTime();
   check(age >= -300000 && age <= maxHours * 3600000, "Backup outside freshness window.");
   return { ...result, ageMinutes: Math.max(0, Math.floor(age / 60000)) };
@@ -219,9 +252,16 @@ export async function restoreInstitution(db, file, key) {
   check(/^sidex_[a-f0-9]{24}$/.test(db.databaseName));
   return restoreEmpty(db, file, key);
 }
-async function restoreEmpty(db, file, key) {
+export async function restoreControl(db, file, key) {
+  check(
+    /^control_restore_[a-z0-9_]{1,45}$/.test(db.databaseName),
+    "Use a new control_restore_ database.",
+  );
+  return restoreEmpty(db, file, key, "control");
+}
+async function restoreEmpty(db, file, key, kind = "tenant") {
   const frames = await load(file, key);
-  const result = await validate(frames);
+  const result = await validate(frames, kind);
   check(
     !(await db.listCollections({}, { nameOnly: true }).hasNext()),
     "Restore requires an empty database.",
@@ -240,7 +280,22 @@ async function restoreEmpty(db, file, key) {
     if (item.type === "manifest") {
       for (const [collection, indexes] of Object.entries(item.indexes)) {
         const target = await db.createCollection(collection);
-        if (indexes.length) await target.createIndexes(indexes);
+        if (indexes.length) {
+          await target.createIndexes(indexes);
+          const actual = await target.listIndexes().toArray();
+          for (const spec of indexes) {
+            const saved = actual.find((i) => i.name === spec.name);
+            check(
+              saved &&
+                Object.entries(spec).every(([field, value]) => {
+                  const stored = saved[field];
+                  if (field === "collation" && stored) delete stored.version;
+                  return BSON.serialize({ value: stored }).equals(BSON.serialize({ value }));
+                }),
+              "Restored index mismatch.",
+            );
+          }
+        }
       }
       continue;
     }
@@ -252,7 +307,108 @@ async function restoreEmpty(db, file, key) {
   for (const [collection, count] of Object.entries(result.counts)) {
     check((await db.collection(collection).countDocuments()) === count, "Restored count mismatch.");
   }
+  result.reconciliation = await reconcileRestore(db, kind);
   return result;
+}
+
+// Run only against isolated copies. Never repair a ledger during a recovery check.
+export async function reconcileRestore(db, kind = "tenant") {
+  profile(kind);
+  if (kind === "control") {
+    const totals = new Map();
+    for (const name of ["platform_events", "platform_tickets", "platform_billing"]) {
+      const records = db.collection(name).aggregate([
+        {
+          $lookup: {
+            from: "platform_institutions",
+            localField: "institution",
+            foreignField: "_id",
+            as: "parent",
+          },
+        },
+        {
+          $project: {
+            found: { $size: "$parent" },
+            institution: 1,
+            action: 1,
+            amount: 1,
+            currency: 1,
+            kind: 1,
+          },
+        },
+      ]);
+      for await (const row of records) {
+        if (name === "platform_events" && row.institution == null && row.action === "Signed in")
+          continue;
+        check(row.found === 1, "Unresolved institution reference.");
+        if (name !== "platform_billing") continue;
+        check(
+          Number.isSafeInteger(row.amount) &&
+            row.amount > 0 &&
+            /^[A-Z]{3}$/.test(row.currency) &&
+            ["Invoice", "Credit", "Payment"].includes(row.kind),
+          "Invalid platform ledger.",
+        );
+        const group = row.currency + " " + row.kind;
+        totals.set(group, (totals.get(group) ?? 0n) + BigInt(row.amount));
+      }
+    }
+    return Object.fromEntries([...totals].map(([k, v]) => [k, String(v)]));
+  }
+  const invoices = db
+    .collection("erp_invoice")
+    .aggregate([
+      { $lookup: { from: "erp_users", localField: "student", foreignField: "_id", as: "owner" } },
+      { $project: { role: "$owner.role", amount: 1, paid: 1, aid: 1, payments: 1, reversals: 1 } },
+    ]);
+  let billed = 0n,
+    collected = 0n,
+    aid = 0n;
+  for await (const row of invoices) {
+    check(row.role.length === 1 && row.role[0] === "student", "Missing invoice student.");
+    const payments = new Map();
+    for (const payment of row.payments ?? []) {
+      const id = String(payment._id);
+      check(
+        payment._id &&
+          !payments.has(id) &&
+          Number.isSafeInteger(payment.amount) &&
+          payment.amount > 0,
+        "Invalid receipt.",
+      );
+      payments.set(id, payment.amount);
+    }
+    for (const reversal of row.reversals ?? []) {
+      check(
+        ["Pending", "Approved", "Rejected"].includes(reversal.status) &&
+          payments.has(String(reversal.payment)) &&
+          Number.isSafeInteger(reversal.amount) &&
+          reversal.amount > 0,
+        "Invalid reversal.",
+      );
+      if (reversal.status !== "Approved") continue;
+      const id = String(reversal.payment);
+      const remaining = payments.get(id) - reversal.amount;
+      check(remaining >= 0, "Over-reversed receipt.");
+      payments.set(id, remaining);
+    }
+    const net = [...payments.values()].reduce((sum, amount) => sum + BigInt(amount), 0n);
+    check(
+      [row.amount, row.paid ?? 0, row.aid ?? 0].every((n) => Number.isSafeInteger(n) && n >= 0) &&
+        net === BigInt(row.paid ?? 0) &&
+        net + BigInt(row.aid ?? 0) <= BigInt(row.amount),
+      "Invoice balance mismatch.",
+    );
+    billed += BigInt(row.amount);
+    collected += net;
+    aid += BigInt(row.aid ?? 0);
+  }
+  return {
+    billed: String(billed),
+    collected: String(collected),
+    aid: String(aid),
+    due: String(billed - collected - aid),
+  };
 }
 
 export async function verifySource(db, file, key) {

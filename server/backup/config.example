@@ -1,4 +1,6 @@
 # Copy outside the repository and restrict access to the operator.
+# Use control only with separate control database credentials, directory and key.
+BACKUP_KIND=tenant
 BACKUP_URI=
 BACKUP_DB=
 BACKUP_DIR=

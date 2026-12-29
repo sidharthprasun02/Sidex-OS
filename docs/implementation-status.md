@@ -459,3 +459,57 @@ Server Jest passed 110 tests across 10 suites in 152.644 seconds. The expanded f
 After the college run, client/src/components/ui/index.jsx switched native modal cleanup to a layout effect so the browser can restore focus before removal. The final local production build passed (429.96 kB entry, 142.27 kB gzip). client/e2e/dashboard-local.mjs passed with mocked APIs for seven roles including skip navigation, mobile keyboard entry, Tab, Escape and focus restoration. The platform portal also passed. No environment or schema changes for keyboard navigation. Revert the modal lifecycle change independently if needed.
 
 Readiness remains limited to synthetic demonstration. Institutional sign-off on evidence, letter wording, deadlines and legacy records remains open. Broader authority controls, missing historical source records, official reporting rules, large-directory matching performance, independent accessibility testing, worker restart recovery, protected file retention, merchant setup, infrastructure restoration and load testing remain outstanding.
+
+## Recovery and concurrent register saves after 093e1fb
+
+### Platform recovery
+
+server/backup/archive.js, cli.js and config.example add separate control snapshots and isolated restore targets. Tenant mode is the default and supports earlier archives without a type marker. A control snapshot cannot satisfy a college freshness check. Restores verify index definitions, document bytes, counts and finance consistency. server/tests/backup.test.js covers swapped archive types, a domain index, pending domain challenges excluded from recovery, missing institution references, pending and approved reversals, and a one-unit ledger mismatch. Follow docs/upgrade-runbook.md for variables, operator checks and rollback. No source migration or live jobs were run.
+
+### Register backpressure
+
+The initial node server/benchmark.mjs 10000 run met local targets at 100 concurrent requests with p95 dashboard 808 ms, fees 253 ms, marks 272 ms and register 818 ms. The initial extended run failed at 250 with a register count mismatch. The per-database 150-request queue stays bounded. server/services/teaching.js sends REGISTER_BUSY before enqueueing. client/src/api/http.js, registerRetry.js and features/teaching/Register.jsx back off with jitter up to five times on that explicit 503 only. A lost connection, stale version, changed account or departure from the register stops retries. Save confirmation still requires API success. Reverting the client first restores manual retry behaviour. No configuration changes or dependencies.
+
+The diagnostic repeat using queue rejection text, before the stable error code, completed all writes at 250 and 500 with 136 and 1,128 busy responses respectively. At 500 the attendance p95 was 10,923 ms. Retries improve completion under synthetic overload but do not meet the latency goal. Do not infer hosted capacity from this machine.
+
+### Local regression results
+
+The first wrong-destination test triggered AbortError while terminating the decompression stream early. Validation now consumes the authenticated archive using its own collection allowlist and then checks destination type before any write. From server, node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand passed all 111 tests in 10 suites in 144.264 seconds. Both package lint checks passed. From client, node --test tests/*.test.js passed 37 tests including client/tests/registerRetry.test.js. With VITE_API_URL=/api the local Vite production build passed (entry 430.33 kB, gzip 142.48 kB). node e2e/dashboard-local.mjs passed all seven mocked role dashboards plus the platform workspace. From the root, node demo.mjs --test passed both synthetic colleges. client/e2e/colleges.mjs simulated the first 503 refusal and verified two real saves in three requests per college.
+
+### Load evidence
+
+From server run node benchmark.mjs 30000 --strict on a machine with sufficient resources. The harness uses a temporary replica, generated accounts and local API calls. It verifies the saved rosters, actor, audit counts and lock duration. Each row is a single burst. The one-request dashboard probes measure initial access and do not count toward warm thresholds. Times and pool wait are in milliseconds. Busy counts measure temporary queue refusals before a save. Retries count MongoDB transaction retries separately. Memory is process RSS. Each write represents one student attendance row.
+
+The first strict run rejected 100 of 250 saves because server/services/firstRegisters.js had a separate queue without the busy code. The 111-test suite preceded the one-line fix to this second queue. The corrected strict run exercised it directly. The run exited 2 with eight p95 misses across 250 and 500 concurrent operations. All stages completed with zero final response errors after retries and verified register contents. No hosted traffic was involved.
+
+AMD Ryzen 5 7520U with Radeon Graphics, 8 logical processors, 15 GiB RAM, Node v24.24.0, temporary database startup 2835 ms.
+
+| Students | Request | Concurrent | Requests/s | p50 | p95 | p99 | Final errors | Busy | Retries | RSS MiB | Pool p95 | DB MiB | Writes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1000 | dashboard | 1 | 4 | 248 | 248 | 248 | 0 | 0 | 0 | 177 | 1 | 0.9 | 0 |
+| 1000 | dashboard | 10 | 46.1 | 213 | 216 | 216 | 0 | 0 | 0 | 179 | 1 | 0.9 | 0 |
+| 1000 | fees | 10 | 148.4 | 64 | 67 | 67 | 0 | 0 | 0 | 181 | 1 | 0.9 | 0 |
+| 1000 | marks/mine | 10 | 97.6 | 99 | 102 | 102 | 0 | 0 | 0 | 184 | 1 | 0.9 | 0 |
+| 1000 | attendance | 10 | 44.3 | 219 | 221 | 221 | 0 | 0 | 0 | 198 | 0 | 1.1 | 600 |
+| 5000 | dashboard | 1 | 6.5 | 153 | 153 | 153 | 0 | 0 | 0 | 278 | 0 | 4.6 | 0 |
+| 5000 | dashboard | 50 | 107.6 | 452 | 462 | 463 | 0 | 0 | 0 | 280 | 41 | 4.6 | 0 |
+| 5000 | fees | 50 | 313.4 | 149 | 158 | 159 | 0 | 0 | 0 | 281 | 0 | 4.6 | 0 |
+| 5000 | marks/mine | 50 | 242.9 | 195 | 204 | 205 | 0 | 0 | 0 | 281 | 0 | 4.6 | 0 |
+| 5000 | attendance | 50 | 107.2 | 342 | 463 | 464 | 0 | 0 | 0 | 288 | 0 | 5.5 | 3000 |
+| 10000 | dashboard | 1 | 6.8 | 147 | 147 | 147 | 0 | 0 | 0 | 306 | 0 | 10 | 0 |
+| 10000 | dashboard | 100 | 141.5 | 683 | 703 | 705 | 0 | 0 | 0 | 307 | 104 | 10 | 0 |
+| 10000 | fees | 100 | 355.5 | 260 | 278 | 279 | 0 | 0 | 0 | 309 | 0 | 10 | 0 |
+| 10000 | marks/mine | 100 | 354.7 | 259 | 278 | 280 | 0 | 0 | 0 | 309 | 0 | 10 | 0 |
+| 10000 | attendance | 100 | 113.6 | 622 | 821 | 874 | 0 | 0 | 0 | 313 | 1 | 11.7 | 6000 |
+| 15000 | dashboard | 1 | 6.7 | 150 | 150 | 150 | 0 | 0 | 0 | 350 | 0 | 16.2 | 0 |
+| 15000 | dashboard | 250 | 180.6 | 1321 | 1379 | 1383 | 0 | 0 | 0 | 368 | 294 | 16.2 | 0 |
+| 15000 | fees | 250 | 398.7 | 573 | 620 | 624 | 0 | 0 | 0 | 372 | 0 | 16.2 | 0 |
+| 15000 | marks/mine | 250 | 394.6 | 545 | 626 | 629 | 0 | 0 | 0 | 382 | 0 | 16.2 | 0 |
+| 15000 | attendance | 250 | 80.9 | 1791 | 2975 | 3053 | 0 | 136 | 0 | 415 | 0 | 20.5 | 15000 |
+| 30000 | dashboard | 1 | 6.7 | 149 | 149 | 149 | 0 | 0 | 0 | 448 | 0 | 34 | 0 |
+| 30000 | dashboard | 500 | 181.8 | 2619 | 2737 | 2744 | 0 | 0 | 0 | 455 | 469 | 34 | 0 |
+| 30000 | fees | 500 | 351.4 | 1268 | 1387 | 1396 | 0 | 0 | 0 | 454 | 0 | 34 | 0 |
+| 30000 | marks/mine | 500 | 350.4 | 1226 | 1412 | 1421 | 0 | 0 | 0 | 456 | 0 | 34 | 0 |
+| 30000 | attendance | 500 | 49.4 | 5497 | 9923 | 10109 | 0 | 1013 | 0 | 502 | 0 | 42.5 | 30000 |
+
+Decision. Synthetic demo only. No staging, pilot or production approval. Next optimise high-concurrency dashboard reads and register throughput before any capacity claim. Independent accessibility testing, authority and compliance sign-off, retention and external file recovery, worker crash drills, real infrastructure recovery, verified delivery and merchant onboarding remain open. No paid services, production changes or hosted tests.
