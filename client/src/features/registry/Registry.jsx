@@ -1,3 +1,4 @@
+import OfferReview from "./OfferReview";
 import Requests from "./Requests";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -159,6 +160,9 @@ function Panel({ view, title }) {
           <>
             <Badge>{r.status}</Badge>
             <p>{r.reply}</p>
+            {!r.conversion?.student && r.status !== "Declined" && (
+              <OfferReview key={r._id + r.__v} row={r} refresh={list.reload} />
+            )}
             {["Submitted", "Reviewing"].includes(r.status) && (
               <form className="registry-editor" onSubmit={(e) => send(e, r)}>
                 <label>

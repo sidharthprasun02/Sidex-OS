@@ -2702,7 +2702,74 @@ test("finance intake needs an explicit live duty and retries preserve identity a
   const convert = (intake) =>
     post("accountant", "enrol", { ...data, intake, offer: walkId, rollNumber: "W001" });
   await convert(intake).expect(409);
+  await convert(extra).expect(409);
+  const path = "registry/admissions/" + walkId;
+  await call("student", "get", path + "/options").expect(403);
+  const rival = await Admission.create({
+    name: "In, Walk",
+    email: "rival@college.test",
+    program: program._id,
+    subject: "Computing",
+    status: "Offered",
+    statement: "Other candidate",
+    digest: randomToken(),
+  });
+  const choices = (await call("admin", "get", path + "/options").expect(200)).body.data;
+  expect(choices.intakes.map((i) => i._id)).toEqual([extra]);
+  expect(choices.candidates.map((i) => i._id)).toContain(rival.id);
+  const issue = (version, application = path) =>
+    call("admin", "post", application + "/offer", {
+      version,
+      intake: extra,
+      through: "2099-01-01",
+      terms: "Bring verified originals.",
+      review: "Confidential staff note",
+    });
+  const track = async () =>
+    (
+      await request(app)
+        .post("/api/public/track")
+        .set("Origin", config.CLIENT_ORIGIN)
+        .send({ email: direct.email, tracking })
+        .expect(200)
+    ).body.data.offer;
+  const respond = (reference, accept, email = direct.email) =>
+    request(app)
+      .post("/api/public/offer")
+      .set("Origin", config.CLIENT_ORIGIN)
+      .send({ email, tracking, reference, accept });
+  const other = await Admission.create({
+    name: "Third applicant",
+    email: "third@college.test",
+    program: program._id,
+    subject: "Computing",
+    status: "Offered",
+    statement: "Separate application",
+    digest: randomToken(),
+  });
+  const race = await Promise.all(
+    [rival, other].map((candidate) => issue(0, "registry/admissions/" + candidate.id)),
+  );
+  expect(race.map((r) => r.status).sort()).toEqual([200, 409]);
+  const winner = [rival, other][race.findIndex((r) => r.status === 200)];
+  await Admission.updateOne({ _id: winner._id }, { $set: { "offer.expires": new Date(0) } });
+  await issue(2).expect(200);
+  await issue(0, "registry/admissions/" + (winner === rival ? other : rival).id).expect(409);
+  expect((await get("accountant", "university")).offers.some((o) => o._id === walkId)).toBe(false);
+  const first = await track();
+  expect(first.state).toBe("Reserved");
+  expect(first.review).toBeUndefined();
+  await convert(extra).expect(409);
+  await respond(first.reference, true, "other@college.test").expect(409);
+  await respond(first.reference, false).expect(200);
+  await issue(4).expect(200);
+  await respond(first.reference, true).expect(409);
+  const current = await track();
+  await respond(current.reference, true).expect(200);
+  await respond(current.reference, false).expect(409);
+  expect((await get("accountant", "university")).offers.some((o) => o._id === walkId)).toBe(true);
   const converted = (await convert(extra).expect(200)).body.data;
+  expect((await track()).state).toBe("Enrolled");
   expect((await convert(extra).expect(200)).body.data.erpNumber).toBe(converted.erpNumber);
   expect(await Invoice.countDocuments({ student: converted.student })).toBe(1);
   const results = await Promise.all([submit().expect(200), submit().expect(200)]);

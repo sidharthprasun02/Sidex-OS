@@ -185,6 +185,23 @@ try {
     await p.reload();
     await p.locator("aside .shortcut-link").first().waitFor();
     assert.equal(await p.locator("html").getAttribute("data-theme"), "dark");
+    await p.locator(".skip").focus();
+    await p.keyboard.press("Enter");
+    await p.locator("#workspace-content:focus").waitFor();
+    await p.setViewportSize({ width: 360, height: 830 });
+    const menuTrigger = p.getByRole("button", { name: "Menu", exact: true });
+    await menuTrigger.focus();
+    await p.keyboard.press("Enter");
+    const navigation = p.getByRole("dialog", { name: "Navigation" });
+    await navigation.locator(":focus").waitFor();
+    await p.keyboard.press("Tab");
+    assert.equal(await navigation.locator(":focus").count(), 1);
+    await p.keyboard.press("Escape");
+    await navigation.waitFor({ state: "detached" });
+    assert.ok(
+      await menuTrigger.evaluate((el) => el.matches(":focus")),
+      role + " mobile focus restoration",
+    );
     for (const width of [320, 360, 390, 430, 768, 1024, 1366, 1440, 1920]) {
       await p.setViewportSize({ width, height: 830 });
       assert(

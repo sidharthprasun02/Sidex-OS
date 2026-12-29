@@ -58,7 +58,7 @@ export async function checkSeats({ program, batch, semester, section }, count = 
     intake &&
     (await Enrollment.countDocuments(cohort)) + (await reserved(cohort)) + count > intake.capacity
   )
-    fail(409, "Section capacity includes reserved transfers.");
+    fail(409, "Section capacity includes scheduled transfers and active admission holds.");
 }
 export async function unused(key, id) {
   if (

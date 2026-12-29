@@ -1,3 +1,4 @@
+import { Admission } from "./Registry.js";
 import mongoose from "mongoose";
 import { tenantModel } from "../config/tenant.js";
 const ref = (ref) => ({ type: mongoose.Schema.Types.ObjectId, ref, required: true });
@@ -34,9 +35,19 @@ schema.index({ enrollment: 1 }, { unique: true, partialFilterExpression: { statu
 schema.index({ status: 1, effective: 1 });
 schema.index({ program: 1, batch: 1, semester: 1, section: 1, status: 1 });
 export const SectionMove = tenantModel("SectionMove", schema, "erp_section_moves");
-export const reserved = (cohort, exclude) =>
-  SectionMove.countDocuments({
+export const reserved = async (cohort, exclude, offer) =>
+  (await SectionMove.countDocuments({
     ...cohort,
     status: "Scheduled",
     ...(exclude ? { _id: { $ne: exclude } } : {}),
-  });
+  })) +
+  (Number(cohort.semester) === 1
+    ? await Admission.countDocuments({
+        program: cohort.program,
+        "offer.batch": cohort.batch,
+        "offer.section": cohort.section,
+        "offer.state": { $in: ["Reserved", "Accepted"] },
+        "offer.expires": { $gt: new Date() },
+        ...(offer ? { _id: { $ne: offer } } : {}),
+      })
+    : 0);

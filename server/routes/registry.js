@@ -1,3 +1,4 @@
+import { issueOffer, reviewOptions, visibleOffer } from "../services/admissionOffers.js";
 import { registration } from "./registration.js";
 import { Router } from "express";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -46,10 +47,37 @@ export function publicRegistry(router, config, limit) {
         email: req.body.email,
         digest: digest(req.body.tracking),
       })
-        .select("subject status reply createdAt -_id")
+        .select("subject status reply createdAt name offer -_id")
         .lean();
       if (!row) fail(404, "Check the email and tracking code.");
-      ok(res, row);
+      const { name, offer, ...data } = row;
+      ok(res, offer ? { ...data, name, offer: visibleOffer(row) } : data);
+    },
+  );
+  router.post(
+    "/public/offer",
+    limit(20),
+    body({ email, tracking: z.string().regex(/^[\w-]{32}$/), reference: id, accept: z.boolean() }),
+    async (req, res) => {
+      const { email, tracking, reference, accept } = req.body;
+      const state = accept ? "Accepted" : "Released";
+      const row = await Admission.findOneAndUpdate(
+        {
+          email,
+          digest: digest(tracking),
+          status: "Offered",
+          "offer._id": reference,
+          "offer.state": "Reserved",
+          "offer.expires": { $gt: new Date() },
+          "conversion.student": null,
+        },
+        { $set: { "offer.state": state, "offer.responded": new Date() }, $inc: { __v: 1 } },
+        { returnDocument: "after" },
+      )
+        .select("offer")
+        .lean();
+      if (!row) fail(409, "Offer unavailable. Check the application status again.");
+      ok(res, { offer: visibleOffer(row) });
     },
   );
   router.post(
@@ -166,6 +194,9 @@ export function registry(config) {
               statement: 1,
               reply: 1,
               walkIn: 1,
+              offer: 1,
+              "conversion.student": 1,
+              requiresAcceptance: 1,
             },
           },
           {
@@ -199,6 +230,25 @@ export function registry(config) {
         if (Model === Scheme) row.status = row.closed || row.deadline < today() ? "Closed" : "Open";
       }
       ok(res, { items, total: await Model.countDocuments(where), page, size });
+    },
+  );
+  router.get("/admissions/:id/options", permit("review"), async (req, res) => {
+    if (!id.safeParse(req.params.id).success) fail(400, "Invalid application.");
+    ok(res, await reviewOptions(req.params.id));
+  });
+  router.post(
+    "/admissions/:id/offer",
+    permit("review"),
+    body({
+      intake: id,
+      through: z.iso.date(),
+      version: z.number().int().nonnegative(),
+      terms: line(10, 800),
+      review: line(8, 300),
+    }),
+    async (req, res) => {
+      if (!id.safeParse(req.params.id).success) fail(400, "Invalid application.");
+      ok(res, await issueOffer(req.user, req.params.id, req.body));
     },
   );
   router.post("/pass", permit("documents"), body({ allocation: id }), async (req, res) => {
@@ -271,7 +321,15 @@ export function registry(config) {
               __v: version,
               status: status === "Reviewing" ? "Submitted" : "Reviewing",
             },
-            { $set: { reply, status, reviewer: req.user._id }, $inc: { __v: 1 } },
+            {
+              $set: {
+                reply,
+                status,
+                reviewer: req.user._id,
+                ...(status === "Offered" ? { requiresAcceptance: true } : {}),
+              },
+              $inc: { __v: 1 },
+            },
             { returnDocument: "after" },
           );
           if (!row) fail(409, "Application changed. Reload the list.");

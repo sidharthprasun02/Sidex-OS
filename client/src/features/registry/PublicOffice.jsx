@@ -1,5 +1,5 @@
 import { GraduationCap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Brand, Card, Button, Badge } from "../../components/ui";
 import { api, message } from "../../api/http";
@@ -35,6 +35,32 @@ export default function PublicOffice({ verify }) {
       });
     return () => c.abort();
   }, [apply, verify, hash, attempt]);
+  const form = useRef(null);
+  const offer = result?.offer;
+  const date = (value) => new Date(value).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  async function respond(accept) {
+    if (
+      busy ||
+      (!accept && !window.confirm("Release this seat? A new offer will be needed to enrol."))
+    )
+      return;
+    wait(true);
+    fail("");
+    try {
+      const { data } = await api.post("/public/offer", {
+        ...Object.fromEntries(new FormData(form.current)),
+        reference: offer.reference,
+        accept,
+      });
+      show((prev) =>
+        prev?.offer?.reference === offer.reference ? { ...prev, offer: data.data.offer } : prev,
+      );
+    } catch (e) {
+      fail(message(e));
+    } finally {
+      wait(false);
+    }
+  }
   async function submit(e) {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(e.currentTarget));
@@ -105,6 +131,7 @@ export default function PublicOffice({ verify }) {
           </section>
         ) : (
           <form
+            ref={form}
             key={mode + hash}
             onSubmit={submit}
             onChange={() => {
@@ -177,6 +204,42 @@ export default function PublicOffice({ verify }) {
               </p>
             )}
             <p>{result.reply}</p>
+            {offer && (
+              <article className="office-document">
+                <Brand />
+                <h2>Admission offer</h2>
+                <p>
+                  {result.name} · {result.subject}
+                </p>
+                <p>
+                  Batch {offer.batch} · Section {offer.section}
+                </p>
+                <p>Reference {offer.reference}</p>
+                <p>Issued {date(offer.issued)} IST</p>
+                <p>{offer.terms}</p>
+                <p>Hold through {date(offer.expires)} IST</p>
+                <strong>{offer.state}</strong>
+                {["Reserved", "Accepted"].includes(offer.state) && (
+                  <p>
+                    Complete enrollment with finance before the hold expires. Acceptance alone does
+                    not complete enrollment.
+                  </p>
+                )}
+                {offer.state === "Reserved" && (
+                  <div>
+                    <Button disabled={busy} onClick={() => respond(true)}>
+                      Accept offer
+                    </Button>{" "}
+                    <button disabled={busy} onClick={() => respond(false)}>
+                      Release seat
+                    </button>
+                  </div>
+                )}
+                <button className="student-link" onClick={() => window.print()}>
+                  Print offer
+                </button>
+              </article>
+            )}
             {verify && (
               <p>
                 Compare the displayed details with the original. Only the fields shown here are

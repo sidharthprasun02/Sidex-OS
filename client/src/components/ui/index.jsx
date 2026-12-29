@@ -1,4 +1,4 @@
-import { useEffect, useRef, useId, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useId, useState } from "react";
 import { LoaderCircle, X, Eye, EyeOff } from "lucide-react";
 export function Brand() {
   return (
@@ -110,7 +110,8 @@ export function Table({ columns, rows, caption }) {
 }
 export function Modal({ title, onClose, children }) {
   const ref = useRef(null);
-  useEffect(() => {
+  // Close before React detaches the dialog so the browser restores keyboard focus.
+  useLayoutEffect(() => {
     const el = ref.current;
     el.showModal();
     return () => el.close();

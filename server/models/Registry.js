@@ -7,6 +7,13 @@ function model(name, fields, index) {
   schema.index(index);
   if (name === "Admission") {
     schema.index({ email: 1, status: 1 });
+    schema.index({
+      program: 1,
+      "offer.batch": 1,
+      "offer.section": 1,
+      "offer.state": 1,
+      "offer.expires": 1,
+    });
     schema.index({ "merit.round": 1, program: 1, "merit.score": -1 });
   }
   return tenantModel(name, schema, "erp_" + name.toLowerCase());
@@ -41,6 +48,30 @@ export const Admission = model(
       batch: Number,
       evidence: String,
     },
+    requiresAcceptance: Boolean,
+    offer: {
+      type: new mongoose.Schema(
+        {
+          intake: ref("Intake"),
+          section: line(20),
+          batch: { type: Number, required: true },
+          expires: { type: Date, required: true },
+          issued: { type: Date, required: true },
+          issuer: ref("User"),
+          state: {
+            type: String,
+            enum: ["Reserved", "Accepted", "Released", "Enrolled"],
+            default: "Reserved",
+          },
+          responded: Date,
+          terms: line(800),
+          review: line(300),
+        },
+        { _id: true },
+      ),
+      default: undefined,
+    },
+    offerHistory: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
     conversion: {
       student: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
       erpNumber: String,

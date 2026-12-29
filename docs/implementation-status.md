@@ -435,3 +435,27 @@ Node 24 with existing dependencies. Run the API and browser suites sequentially.
 Final verification for this checkpoint. ESLint passed in both packages. From server, node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand passed 110 tests in 10 suites (136.133 seconds), including the new programme outcome scope and aggregate assertions, leased delivery and simulated failures. From client, node --test tests/*.test.js passed 35 tests. From the repository root, node demo.mjs --test passed both 4176 and 4177 with real synthetic APIs, including historical timetable selection, current schedule restoration, walk-in intake, review and scoring. In client with VITE_API_URL=/api, node node_modules/vite/bin/vite.js build --no-emptyOutDir passed (entry script 429.95 kB, gzip 142.27 kB). node e2e/dashboard-local.mjs passed all seven role dashboards and the platform portal using mocked API responses.
 
 Decision. Local demonstration approved for synthetic data only. Staging, pilot and production remain unapproved. Next work includes evidence and duplicate-candidate review beyond exact email matching, seat reservation and offer-letter policy, legacy schedule gaps, broader delegated actions and official reporting rules. Separate worker process recovery, file retention, accessibility, merchant onboarding and real infrastructure recovery need independent verification. No live deployment, real email, payments or production data changes in this checkpoint.
+
+## Admission reservations and applicant decisions after 133ff9c
+
+### Identity and capacity
+
+Registry reviewers can check student accounts and other applications with GET /api/registry/admissions/:id/options. The check compares email and up to five name tokens independently of order. It displays up to ten suggestions in each category. No automatic identity merges. Reviewers need to inspect the original evidence. An existing account email or another live offer for the same email blocks issuance. See server/services/admissionOffers.js and client/src/features/registry/OfferReview.jsx.
+
+For newly offered applications, select Review and reserve seat, specify the first-semester intake and the last valid day in India, then provide an internal review reference and applicant-facing terms. POST /api/registry/admissions/:id/offer uses the shared transaction lock and records the staff action. server/models/SectionMove.js includes unexpired holds in existing capacity checks. Released and expired seats need no cleanup job. Replacement letters preserve the previous reference and response in offerHistory.
+
+### Applicant and finance
+
+Use Admissions → Track with the private tracking code and application email. client/src/features/registry/PublicOffice.jsx displays the printable offer. POST /api/public/offer accepts or releases only the currently reserved reference. The response timestamp and decision stay on the admission. This demonstrates possession of the application credentials only. It does not establish a verified legal signature. Staff notes and tracking secrets are excluded from the letter. Finance uses server/routes/university.js and client/src/features/operations/Intake.jsx to enrol accepted candidates into the matching intake. Retrying a completed conversion reuses the existing identity and billing.
+
+### Rollout
+
+No new environment variables or packages. Existing MongoDB replica set and a first-semester plan with section capacity required. server/models/Registry.js adds optional fields and a compound index. Verify index creation for each tenant before rollout. Previously offered records without letters keep the previous conversion path. Reconcile those separately with the college. For rollback, freeze intake and capacity writes, reconcile active holds and preserve response history before reverting readers or writers. Old writers cannot enforce reservations. No production migration or deployment.
+
+### Verification and keyboard navigation
+
+Server Jest passed 110 tests across 10 suites in 152.644 seconds. The expanded finance test in server/tests/teaching.test.js covers reordered names, role denial, a concurrent last-seat race, expiry, staff note redaction, invalid contact, release, stale references, acceptance, conversion and retry. The first test run exposed disabled subdocument IDs. The corrected offer schema gives each letter a unique reference. Both package lint checks and 35 client tests passed. node demo.mjs --test passed both local colleges with real synthetic APIs including staff review and applicant acceptance in client/e2e/colleges.mjs.
+
+After the college run, client/src/components/ui/index.jsx switched native modal cleanup to a layout effect so the browser can restore focus before removal. The final local production build passed (429.96 kB entry, 142.27 kB gzip). client/e2e/dashboard-local.mjs passed with mocked APIs for seven roles including skip navigation, mobile keyboard entry, Tab, Escape and focus restoration. The platform portal also passed. No environment or schema changes for keyboard navigation. Revert the modal lifecycle change independently if needed.
+
+Readiness remains limited to synthetic demonstration. Institutional sign-off on evidence, letter wording, deadlines and legacy records remains open. Broader authority controls, missing historical source records, official reporting rules, large-directory matching performance, independent accessibility testing, worker restart recovery, protected file retention, merchant setup, infrastructure restoration and load testing remain outstanding.

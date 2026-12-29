@@ -103,8 +103,12 @@ university.get("/", staff, async (req, res) => {
       program: { $in: programs },
       status: "Offered",
       "conversion.student": { $exists: false },
+      $or: [
+        { offer: null, requiresAcceptance: { $ne: true } },
+        { "offer.state": "Accepted", "offer.expires": { $gt: new Date() } },
+      ],
     })
-      .select("name program subject walkIn.intake")
+      .select("name program subject walkIn.intake offer.intake offer.expires offer.state")
       .sort({ _id: 1 })
       .limit(100);
     const plans = await FeePlan.distinct("_id", { program: { $in: programs }, semester: 1 });
@@ -301,6 +305,15 @@ university.post(
             admission.walkIn.operator.equals(admission.reviewer))
         )
           fail(409, "Walk-in requires an independently reviewed offer for this intake.");
+        if (admission.requiresAcceptance && !admission.offer)
+          fail(409, "Issue a seat offer and obtain acceptance first.");
+        if (
+          admission.offer &&
+          (admission.offer.state !== "Accepted" ||
+            admission.offer.expires <= new Date() ||
+            !admission.offer.intake.equals(intake))
+        )
+          fail(409, "An accepted, unexpired offer for this intake is required.");
         if (String(admission.reviewer) === req.user.id) fail(403, "Independent review required.");
         const entry = await Intake.findById(intake);
         const plan =
@@ -313,7 +326,11 @@ university.post(
           semester: 1,
           section: entry.section,
         };
-        if ((await Enrollment.countDocuments(cohort)) + (await reserved(cohort)) >= entry.capacity)
+        if (
+          (await Enrollment.countDocuments(cohort)) +
+            (await reserved(cohort, undefined, admission._id)) >=
+          entry.capacity
+        )
           fail(409, "Section full.");
         if (
           (await User.exists({ email: admission.email })) ||
@@ -357,6 +374,10 @@ university.post(
           erpNumber: enrollment.erpNumber,
           invoice: invoices[0].id,
         };
+        if (admission.offer) {
+          admission.offer.state = "Enrolled";
+          admission.increment();
+        }
         admission.conversion = { ...result, operator: req.user._id, evidence, at: new Date() };
         await admission.save();
         return { id: admission.id, ...result, temporaryPassword };

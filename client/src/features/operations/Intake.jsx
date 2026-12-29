@@ -322,6 +322,9 @@ export default function Intake() {
                           {data.intakes
                             .filter(
                               (i) =>
+                                (!data.offers.find((o) => o._id === offer)?.offer?.intake ||
+                                  data.offers.find((o) => o._id === offer).offer.intake ===
+                                    i._id) &&
                                 (!data.offers.find((o) => o._id === offer)?.walkIn?.intake ||
                                   data.offers.find((o) => o._id === offer).walkIn.intake ===
                                     i._id) &&

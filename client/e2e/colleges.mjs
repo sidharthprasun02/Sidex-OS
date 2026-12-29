@@ -318,6 +318,11 @@ try {
     await application.locator("textarea").fill("Applying for the synthetic course");
     await application.getByRole("button", { name: "Send for admissions review" }).click();
     await finance.getByText(/Application sent for independent/).waitFor();
+    const trackingCode = await finance
+      .locator("p")
+      .filter({ hasText: "Application sent for independent" })
+      .locator("strong")
+      .innerText();
     await finance.close();
     await office.goto(origin + "/registry");
     const applicant = office.getByRole("row").filter({ hasText: "walk-in@synthetic.test" });
@@ -333,6 +338,28 @@ try {
     await office.getByLabel("Merit round", { exact: true }).fill("DEMO");
     await office.getByRole("button", { name: "Show merit list" }).click();
     await applicant.getByText(/Programme rank/).waitFor();
+    await applicant.locator("select[name=status]").selectOption("Offered");
+    await applicant.locator("textarea[name=reply]").fill("Review complete");
+    await applicant.getByText("Save decision").click();
+    await applicant.getByText("Review and reserve seat").click();
+    await applicant.locator("select[name=intake]").selectOption({ index: 1 });
+    await applicant.locator("input[name=through]").fill("2099-01-01");
+    await applicant.locator("input[name=review]").fill("Internal evidence checked");
+    await applicant.locator("textarea[name=terms]").fill("Present originals to finance.");
+    await applicant.getByText("Reserve and issue letter").click();
+    await applicant.getByText(/Reserved/).waitFor();
+    const visitor = await browser.newPage({ serviceWorkers: "block" });
+    visitor.setDefaultTimeout(10000);
+    await visitor.goto(origin + "/admissions");
+    await visitor.getByRole("button", { name: "Track", exact: true }).click();
+    await visitor.locator("input[name=email]").fill("walk-in@synthetic.test");
+    await visitor.locator("input[name=tracking]").fill(trackingCode);
+    await visitor.getByText("Check status", { exact: true }).click();
+    await visitor.getByText("Accept offer", { exact: true }).click();
+    const offerLetter = visitor.locator(".office-document");
+    await offerLetter.getByText("Accepted", { exact: true }).waitFor();
+    assert.ok(!(await offerLetter.innerText()).includes(trackingCode));
+    await visitor.close();
     await office.close();
     console.log(origin, "passed");
   }
