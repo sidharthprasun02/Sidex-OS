@@ -1,6 +1,7 @@
+import { issuePass, usePass, passCode } from "../services/passes.js";
 import { Router } from "express";
 import { z } from "zod";
-import { types, stages, Resume } from "../models/Careers.js";
+import { Application, types, stages, Resume } from "../models/Careers.js";
 import { id } from "../config/academicValidation.js";
 import { checkPermission } from "../middleware/auth.js";
 import { fail, validate, ok } from "../utils/http.js";
@@ -71,6 +72,70 @@ careers.post(
           );
         else await Resume.deleteOne({ student });
         return { id: String(student) };
+      }),
+    );
+  },
+);
+careers.post(
+  "/careers/:id/pass",
+  checkPermission("careers", "apply"),
+  validate(z.strictObject({})),
+  async (req, res) => {
+    if (!id.safeParse(req.params.id).success) fail(400, "Invalid application.");
+    ok(
+      res,
+      await mutate(async () => {
+        const row = await Application.findOne({
+          _id: req.params.id,
+          student: req.user._id,
+          status: "Interview",
+        });
+        const meeting = row?.history.at(-1);
+        if (
+          !meeting ||
+          meeting.attendance ||
+          meeting.date !== new Date(Date.now() + 19800000).toISOString().slice(0, 10)
+        )
+          fail(409, "No pending interview today.");
+        return issuePass(req.user, row, "Interview");
+      }),
+    );
+  },
+);
+careers.post(
+  "/careers/:id/attendance",
+  checkPermission("careers", "review"),
+  validate(
+    z.strictObject({
+      version,
+      code: passCode.optional(),
+      attendance: z.enum(["Present", "Absent"]),
+    }),
+  ),
+  async (req, res) => {
+    if (!id.safeParse(req.params.id).success) fail(400, "Invalid application.");
+    ok(
+      res,
+      await mutate(async () => {
+        const row = await Application.findOne({
+          _id: req.params.id,
+          __v: req.body.version,
+          status: "Interview",
+        });
+        const meeting = row?.history.at(-1);
+        if (
+          !meeting ||
+          meeting.attendance ||
+          !(Date.parse(meeting.date + "T" + meeting.start + ":00+05:30") <= Date.now())
+        )
+          fail(409, "Interview has not started, changed or was already recorded.");
+        if (req.body.attendance === "Present") await usePass(row, "Interview", req.body.code);
+        meeting.attendance = req.body.attendance;
+        meeting.recordedAt = new Date();
+        meeting.recordedBy = req.user._id;
+        row.increment();
+        await row.save();
+        return { id: row.id };
       }),
     );
   },

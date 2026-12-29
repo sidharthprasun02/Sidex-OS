@@ -56,6 +56,12 @@ function Library({ course }) {
       ? {
           course,
           title: get("title"),
+          resource: get("resource"),
+          session: get("session") || undefined,
+          outcome: get("outcome") || undefined,
+          programOutcome: get("programOutcome") || undefined,
+          specificOutcome: get("specificOutcome") || undefined,
+          goal: get("goal") ? Number(get("goal")) : undefined,
           notes: get("notes"),
           attachment: get("attachment") || undefined,
           questions: Array.from({ length: count }, (_, i) => ({
@@ -113,9 +119,10 @@ function Library({ course }) {
       <Tools
         list={list}
         sorts={{ createdAt: "Publication date", title: "Title" }}
-        filters={["Reading", "Quiz"]}
-        placeholder="Search lesson titles"
+        filters={["Reading", "Quiz", "Online class", "Video", "Past paper", "Syllabus"]}
+        placeholder="Title, session or outcome"
       />
+      {error && !item && <p role="alert">{error}</p>}
       <Records
         list={list}
         caption="Course library"
@@ -125,7 +132,93 @@ function Library({ course }) {
               {r.title}
             </button>
           ),
-          Type: (r) => (r.quiz ? r.questions.length + " questions" : "Reading"),
+          Type: (r) =>
+            [
+              r.resource || "Reading",
+              r.session,
+              r.outcome,
+              r.quiz && r.questions.length + " questions",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          ...(!student
+            ? {
+                Attainment: (r) =>
+                  r.goal ? (
+                    <details>
+                      <summary>
+                        {r.count
+                          ? Math.round((r.mean * 100) / r.questions.length) + "% mean"
+                          : "No attempts"}{" "}
+                        · target {r.goal}%
+                      </summary>
+                      <p>
+                        {r.outcome} → {r.programOutcome} {r.specificOutcome} · internal quiz
+                        evidence only
+                      </p>
+                      {r.actions?.map((a) => (
+                        <div key={a._id}>
+                          <strong>{a.stage}</strong> · {a.note}
+                          <Attachment url={a.evidence} />
+                        </div>
+                      ))}
+                      {r.count > 0 &&
+                        ((user.role === "faculty" &&
+                          (!r.actions?.length || r.actions.at(-1).stage === "Returned")) ||
+                          (["hod", "super_admin"].includes(user.role) &&
+                            r.actions?.at(-1)?.stage === "Proposed")) && (
+                          <form
+                            className="grid gap-2"
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              const data = Object.fromEntries(new FormData(e.currentTarget));
+                              wait(true);
+                              fail("");
+                              try {
+                                await api.post("/lessons/" + r._id + "/action", {
+                                  ...data,
+                                  version: r.__v,
+                                  evidence: data.evidence || undefined,
+                                });
+                                list.reload();
+                                announce("Outcome action saved");
+                              } catch (err) {
+                                fail(message(err));
+                              } finally {
+                                wait(false);
+                              }
+                            }}
+                          >
+                            <label>
+                              Outcome action
+                              <select name="stage">
+                                {user.role === "faculty" ? (
+                                  <option>Proposed</option>
+                                ) : (
+                                  <>
+                                    <option>Returned</option>
+                                    <option>Accepted</option>
+                                  </>
+                                )}
+                              </select>
+                            </label>
+                            <label>
+                              Reason or improvement
+                              <textarea name="note" required minLength={5} maxLength={500} />
+                            </label>
+                            <label>
+                              Evidence link
+                              <input name="evidence" type="url" />
+                            </label>
+                            <Button busy={busy}>Record action</Button>
+                          </form>
+                        )}
+                    </details>
+                  ) : (
+                    "—"
+                  ),
+              }
+            : {}),
           Progress: (r) =>
             student
               ? r.count
@@ -159,7 +252,35 @@ function Library({ course }) {
                   <textarea name="notes" required rows={5} maxLength={3000} />
                 </label>
                 <label className="field">
-                  Optional HTTPS resource link
+                  Resource type
+                  <select name="resource">
+                    {["Reading", "Video", "Online class", "Past paper", "Syllabus"].map((v) => (
+                      <option key={v}>{v}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  Academic session
+                  <input name="session" maxLength={60} />
+                </label>
+                <label className="field">
+                  Course outcome
+                  <input name="outcome" maxLength={50} />
+                </label>
+                <label className="field">
+                  Programme outcome for quiz (optional)
+                  <input name="programOutcome" placeholder="PO1" />
+                </label>
+                <label className="field">
+                  Specific outcome (optional)
+                  <input name="specificOutcome" placeholder="PSO1" />
+                </label>
+                <label className="field">
+                  Target mean score (%)
+                  <input name="goal" type="number" min={1} max={100} />
+                </label>
+                <label className="field">
+                  Authorised HTTPS link (optional for reading)
                   <input type="url" name="attachment" maxLength={1000} placeholder="https://…" />
                 </label>
                 <label className="field">
@@ -208,6 +329,12 @@ function Library({ course }) {
               <>
                 <p className="whitespace-pre-wrap break-words">{item.notes}</p>
                 <Attachment url={item.attachment} />
+                {item.receipt && (
+                  <p>
+                    Completion receipt · {item.receipt} ·{" "}
+                    {new Date(item.completedAt).toLocaleString()}
+                  </p>
+                )}
                 {student && item.quiz && !item.count && (
                   <p>One attempt. This practice score is separate from exam marks.</p>
                 )}

@@ -141,6 +141,7 @@ try {
     await office.goto(origin + "/attendance");
     await office.getByRole("button", { name: "registrar · Institution", exact: true }).click();
     await office.getByText(/registrar · Institution · 1 overrides/).waitFor();
+    await office.getByText("Assigned instructors", { exact: true }).waitFor();
     await office.goto(origin + "/support");
     await office.getByRole("button", { name: "Registrar review" }).click();
     await office.locator('input[name="reason"]').fill("Verified synthetic reversal");
@@ -182,6 +183,20 @@ try {
       .first()
       .click();
     assert.match((await download).suggestedFilename(), /CS10[12]-.*\.ics$/);
+    await s.goto(origin + "/institution");
+    const clubs = s.waitForResponse((r) => r.url().includes("/institution/clubs"));
+    await s.getByRole("button", { name: "Clubs", exact: true }).click();
+    assert.equal((await clubs).status(), 200);
+    await s.getByRole("button", { name: "Join by preference" }).waitFor();
+    await s.goto(origin + "/careers");
+    await s.getByText("Build a printable résumé", { exact: true }).click();
+    await s.locator("textarea[name=Education]").fill("Synthetic education");
+    await s.getByRole("button", { name: "Preview résumé" }).click();
+    await s.getByRole("dialog").getByText("Synthetic education").waitFor();
+    await s.goto(origin + "/support");
+    const slots = s.waitForResponse((r) => r.url().includes("/support/appointments"));
+    await s.getByRole("button", { name: "Appointments", exact: true }).click();
+    assert.equal((await slots).status(), 200);
     await s.goto(origin + "/services");
     await s.getByRole("button", { name: "New request" }).click();
     await s.locator("select[name=course]").selectOption({ index: 1 });

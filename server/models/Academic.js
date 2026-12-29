@@ -1,3 +1,4 @@
+import { Pass } from "../services/passes.js";
 import { BankItem } from "./Learning.js";
 import { SectionMove } from "./SectionMove.js";
 import { createHash } from "node:crypto";
@@ -13,7 +14,7 @@ import { Company, Opening, Application } from "./Careers.js";
 import { Visit, Booking, Facility, Allocation } from "./Campus.js";
 import { Elective } from "./Registry.js";
 import { ServiceCase } from "./ServiceCase.js";
-import { FollowUp, Release, PlannerTemplate, Feedback, Grievance } from "./Support.js";
+import { Appointment, FollowUp, Release, PlannerTemplate, Feedback, Grievance } from "./Support.js";
 import { Registration, DocumentRequest, Admission, Certificate, Scheme } from "./Registry.js";
 const { Schema } = mongoose;
 const ref = (model) => ({
@@ -70,6 +71,8 @@ const cohort = {
 export const Course = model(
   "Course",
   {
+    elective: { type: Schema.Types.ObjectId, ref: "Elective", index: true },
+    electiveTerm: Schema.Types.ObjectId,
     ...cohort,
     name: text,
     code,
@@ -86,6 +89,8 @@ export const Enrollment = model(
   {
     ...cohort,
     student: ref("User"),
+    elective: { type: Schema.Types.ObjectId, ref: "Elective", index: true },
+    electiveSince: String,
     rollNumber: code,
     erpNumber: { type: String, immutable: true },
     previousRolls: [String],
@@ -163,6 +168,7 @@ export const initAcademic = async () => {
     Scheme.init(),
   ]);
   await Promise.all([
+    Appointment.init(),
     FollowUp.init(),
     Release.init(),
     PlannerTemplate.init(),
@@ -173,6 +179,7 @@ export const initAcademic = async () => {
   await initOperations();
   await Promise.all([Company.init(), Opening.init(), Application.init()]);
   await Promise.all([
+    Pass.init(),
     BankItem.init(),
     Visit.init(),
     Booking.init(),

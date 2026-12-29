@@ -10,6 +10,7 @@ export default function Registration() {
   const { announce, can } = useAuth(),
     [busy, set] = useState(false),
     [error, fail] = useState("");
+  const [linked, link] = useState(false);
   const target = list.data?.eligibility;
   const current = list.data?.items.find(
     (r) => r.term === target?.term && r.semester === target?.semester,
@@ -17,17 +18,26 @@ export default function Registration() {
   async function publish(e) {
     e.preventDefault();
     const form = e.currentTarget;
-    const data = Object.fromEntries(new FormData(form));
+    const { batch, sections, faculty, credits, ...data } = Object.fromEntries(new FormData(form));
     set(true);
     fail("");
     try {
       await api.post(path + "/elective", {
         ...data,
+        teaching: linked
+          ? {
+              batch: Number(batch),
+              sections: sections.split(",").map((s) => s.trim()),
+              faculty,
+              credits: Number(credits),
+            }
+          : undefined,
         capacity: Number(data.capacity),
         semester: Number(data.semester),
       });
       announce("Elective published");
       form.reset();
+      link(false);
       list.reload();
     } catch (err) {
       fail(message(err));
@@ -94,6 +104,35 @@ export default function Registration() {
                 />
               </label>
             ))}
+            <label>
+              <input type="checkbox" checked={linked} onChange={(e) => link(e.target.checked)} />{" "}
+              Create teaching groups
+            </label>
+            {linked && (
+              <>
+                <p>
+                  Creates a course per section. Only approved students with an explicit matching
+                  academic session join the register. Use a new code and schedule each group under
+                  Timetable.
+                </p>
+                <label>
+                  Admission batch
+                  <input type="number" name="batch" min={1900} max={2200} required />
+                </label>
+                <label>
+                  Sections separated by commas
+                  <input name="sections" placeholder="A, B" required />
+                </label>
+                <label>
+                  Instructor email
+                  <input type="email" name="faculty" required />
+                </label>
+                <label>
+                  Credits
+                  <input type="number" min={1} max={12} name="credits" required />
+                </label>
+              </>
+            )}
             <Button busy={busy}>Publish elective</Button>
           </form>
         </details>

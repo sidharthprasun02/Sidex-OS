@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { api, message } from "../../api/http";
+import { download } from "../exams/files";
 import { Card } from "../../components/ui";
 export default function Oversight() {
   const [grants, set] = useState([]),
@@ -34,6 +35,7 @@ export default function Oversight() {
   return (
     <Card>
       <h2>Academic oversight</h2>
+      <p>Select an active mandate to view academic indicators within its jurisdiction.</p>
       {error && <p role="alert">{error}</p>}
       {grants.map((g) => (
         <p key={g.id}>
@@ -48,6 +50,34 @@ export default function Oversight() {
           <h3>
             {report.grant.name} · {report.grant.scope} · {report.total} overrides
           </h3>
+          <p>All sessions · {new Date(report.asOf).toLocaleString()}</p>
+          <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 my-4">
+            {report.metrics.map(([key, n]) => (
+              <div key={key} className="border rounded-2xl p-4">
+                <dt>{key}</dt>
+                <dd className="text-2xl font-semibold">{n}</dd>
+              </div>
+            ))}
+          </dl>
+          <button
+            className="student-link"
+            onClick={() =>
+              download(
+                new Blob(
+                  [
+                    [
+                      "Indicator,Count,Snapshot",
+                      ...report.metrics.map(([key, n]) => [key, n, report.asOf].join(",")),
+                    ].join("\r\n"),
+                  ],
+                  { type: "text/csv;charset=utf-8" },
+                ),
+                "academic-indicators.csv",
+              )
+            }
+          >
+            Download aggregate indicators
+          </button>
           {report.entries.map((e) => (
             <p key={e._id}>
               {e.register?.course?.code} · {e.register?.course?.section} · {e.register?.date} ·

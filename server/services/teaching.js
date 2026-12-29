@@ -14,7 +14,8 @@ import { scope, target, mutate } from "./registrar.js";
 import { grade, attendanceSummary, average, policy } from "../config/grading.js";
 import { fail } from "../utils/http.js";
 
-export const cohort = ({ program, batch, semester, section }) => ({
+export const cohort = ({ program, batch, semester, section, elective, electiveTerm }) => ({
+  ...(elective ? { elective, term: electiveTerm } : {}),
   program,
   batch,
   semester,
@@ -224,12 +225,12 @@ async function attendanceCalendar(student, rows) {
   ]);
   return { overall, days };
 }
-export async function transcript(actor, kind, query, { calendar = false } = {}) {
+export async function transcript(actor, kind, query, { calendar = false, currentIds } = {}) {
   const student = actor._id;
   const attendance = kind === "attendance";
   const Model = attendance ? Attendance : Mark;
   const historical = await Model.distinct("course", { student });
-  const current = await scope(actor, "courses");
+  const current = currentIds ? { _id: { $in: currentIds } } : await scope(actor, "courses");
   const courses = await Course.find({ $or: [current, { _id: { $in: historical } }] })
     .populate("program", "name code")
     .lean();

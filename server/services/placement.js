@@ -34,8 +34,12 @@ async function inspect(actor, { enrollment, section, programCode, reason, effect
   const intake = await Intake.findOne({ plan: { $in: plans }, section });
   if (!intake) fail(409, "Configure destination intake first.");
   const used = (await Enrollment.countDocuments(dest)) + (await reserved(dest));
-  const courses = await Course.find(source).sort({ code: 1 }).lean();
-  const next = await Course.find(dest).lean();
+  if (row.elective)
+    fail(409, "An approved linked elective requires programme equivalence review before transfer.");
+  const courses = await Course.find({ ...source, elective: null })
+    .sort({ code: 1 })
+    .lean();
+  const next = await Course.find({ ...dest, elective: null }).lean();
   const mapping = courses.map((c) => ({
     code: c.code,
     source: c._id,

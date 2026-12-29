@@ -9,6 +9,7 @@ import { money } from "../operations/menu";
 import { download } from "../exams/files";
 import { csvFile } from "../desk/report";
 import { labels, fields, filters, createForms, editSalary, sortKeys, values } from "./data";
+import Clubs from "./Clubs";
 import Overview from "./Overview";
 import "../desk/desk.css";
 import "./institution.css";
@@ -27,8 +28,19 @@ export default function Institution() {
             {labels[key]}
           </button>
         ))}
+        {can("clubs", "institution") && (
+          <button aria-pressed={view === "clubs"} onClick={() => set("clubs")}>
+            Clubs
+          </button>
+        )}
       </nav>
-      {view === "report" ? <Overview /> : <Section view={view} key={view} />}
+      {view === "clubs" ? (
+        <Clubs />
+      ) : view === "report" ? (
+        <Overview />
+      ) : (
+        <Section view={view} key={view} />
+      )}
     </div>
   );
 }

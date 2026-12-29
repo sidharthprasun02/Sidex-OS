@@ -6,7 +6,7 @@ import { fail } from "../utils/http.js";
 export const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 export const courseIds = async (user) => Course.distinct("_id", await scope(user, "courses"));
 export const feeScope = (user) => (user.role === "student" ? { student: user._id } : {});
-export async function noticesFor(user) {
+export async function noticesFor(user, currentIds) {
   const valid = { expires: { $not: { $lt: today() } } };
   if (["admin", "super_admin"].includes(user.role)) return valid;
   const student = user.role === "student";
@@ -19,7 +19,7 @@ export async function noticesFor(user) {
         role: { $in: [null, user.role] },
         department: { $in: [null, user.department || null] },
         batch: { $in: [null, enrollment?.batch || null] },
-        course: { $in: student ? [null, ...(await courseIds(user))] : [null] },
+        course: { $in: student ? [null, ...(currentIds ?? (await courseIds(user)))] : [null] },
       },
     ],
   };

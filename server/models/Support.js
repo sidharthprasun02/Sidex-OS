@@ -122,3 +122,27 @@ export const PlannerTemplate = model(
   { owner: 1, department: 1 },
   true,
 );
+
+const slot = new mongoose.Schema(
+  {
+    provider: ref("User"),
+    student: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    start: { type: Date, required: true },
+    state: {
+      type: String,
+      enum: ["Available", "Booked", "Cancelled", "Completed"],
+      default: "Available",
+    },
+    history: [
+      { _id: false, actor: ref("User"), action: String, at: { type: Date, default: Date.now } },
+    ],
+  },
+  { timestamps: true, strict: "throw", optimisticConcurrency: true },
+);
+slot.index({ provider: 1, start: 1 }, { unique: true });
+slot.index(
+  { student: 1, start: 1 },
+  { unique: true, partialFilterExpression: { state: "Booked" } },
+);
+slot.index({ state: 1, start: 1 });
+export const Appointment = tenantModel("Appointment", slot, "erp_appointments");

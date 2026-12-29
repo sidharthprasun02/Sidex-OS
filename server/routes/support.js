@@ -1,3 +1,4 @@
+import { appointments } from "./appointments.js";
 import { history, revise } from "../services/releases.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -15,6 +16,7 @@ const body = (fields) => validate(z.strictObject(fields));
 const rating = z.number().int().min(1).max(5);
 export const support = Router();
 support.use(permit("read"));
+support.use(appointments);
 support.get("/releases", async (req, res) => {
   const p = z
     .strictObject({

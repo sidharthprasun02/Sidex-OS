@@ -29,6 +29,7 @@ const question = z.strictObject({
   correct: choice,
   feedback: text(240),
 });
+const resources = ["Reading", "Video", "Online class", "Past paper", "Syllabus"];
 const query = z.strictObject({
   course: id,
   page: z.coerce.number().int().min(1).max(100000),
@@ -36,7 +37,7 @@ const query = z.strictObject({
   q: z.string().trim().max(80),
   order: z.enum(["asc", "desc"]),
   sort: z.enum(["title", "createdAt"]),
-  filter: z.enum(["Quiz", "Reading"]).optional(),
+  filter: z.enum(["Quiz", ...resources]).optional(),
 });
 export const learning = Router();
 const permit = (a) => checkPermission("assignments", a);
@@ -46,12 +47,21 @@ learning.get("/lessons", permit("read"), async (req, res) => {
   const { course, page, size, q, order, sort, filter } = parsed.data;
   await target("courses", course, req.user);
   const where = { course };
-  if (filter) where.quiz = filter === "Quiz";
-  if (q) where.title = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+  if (filter === "Quiz") where.quiz = true;
+  else if (filter === "Reading")
+    Object.assign(where, { quiz: false, resource: { $in: [null, "Reading"] } });
+  else if (filter) where.resource = filter;
+  if (q)
+    where.$or = ["title", "session", "outcome", "programOutcome", "specificOutcome"].map(
+      (field) => ({
+        [field]: { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" },
+      }),
+    );
   const student = req.user.role === "student",
     dir = order === "asc" ? 1 : -1;
   const [rows, total, ids] = await Promise.all([
     Lesson.find(where)
+      .select(student ? "-actions" : "+actions")
       .sort({ [sort]: dir, _id: dir })
       .skip((page - 1) * size)
       .limit(size)
@@ -68,6 +78,8 @@ learning.get("/lessons", permit("read"), async (req, res) => {
         _id: "$lesson",
         count: { $sum: 1 },
         mean: { $avg: "$score" },
+        receipt: { $first: "$_id" },
+        completedAt: { $first: "$createdAt" },
         answers: { $first: "$answers" },
       },
     },
@@ -84,6 +96,8 @@ learning.get("/lessons", permit("read"), async (req, res) => {
       })),
       count: summary?.count || 0,
       mean: summary?.mean,
+      receipt: student ? summary?.receipt : undefined,
+      completedAt: student ? summary?.completedAt : undefined,
       answers: student ? summary?.answers : undefined,
     };
   });
@@ -98,6 +112,22 @@ learning.post(
       title: text(120),
       notes: text(3000),
       attachment,
+      resource: z.enum(resources).default("Reading"),
+      session: text(60).optional(),
+      outcome: text(50).optional(),
+      programOutcome: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^PO[1-9][0-9]?$/)
+        .optional(),
+      specificOutcome: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .regex(/^PSO[1-9][0-9]?$/)
+        .optional(),
+      goal: z.number().int().min(1).max(100).optional(),
       questions: z.array(question).max(5),
     }),
   ),
@@ -106,6 +136,18 @@ learning.post(
       res,
       await mutate(async () => {
         await target("courses", req.body.course, req.user);
+        if (req.body.resource !== "Reading" && !req.body.attachment)
+          fail(400, "Provide an authorised HTTPS resource link.");
+        if (["Syllabus", "Past paper"].includes(req.body.resource) && !req.body.session)
+          fail(400, "Enter the academic session.");
+        if (
+          (req.body.programOutcome || req.body.specificOutcome || req.body.goal) &&
+          (!req.body.outcome ||
+            !req.body.programOutcome ||
+            !req.body.goal ||
+            !req.body.questions.length)
+        )
+          fail(400, "Mapping requires a quiz, course outcome, programme outcome and target.");
         const row = await Lesson.create({
           ...req.body,
           author: req.user._id,
@@ -141,6 +183,49 @@ learning.post(
   },
 );
 
+learning.post(
+  "/lessons/:id/action",
+  permit("read"),
+  validate(
+    z.strictObject({
+      version: z.number().int().min(0),
+      stage: z.enum(["Proposed", "Accepted", "Returned"]),
+      note: z.string().trim().min(5).max(500),
+      evidence: attachment,
+    }),
+  ),
+  async (req, res) => {
+    if (!id.safeParse(req.params.id).success) fail(400, "Invalid lesson.");
+    const { stage, note, evidence, version } = req.body;
+    const propose = stage === "Proposed";
+    if (propose ? req.user.role !== "faculty" : !["hod", "super_admin"].includes(req.user.role))
+      fail(403, "Insufficient review authority.");
+    ok(
+      res,
+      await mutate(async () => {
+        const row = await Lesson.findOne({
+          _id: req.params.id,
+          __v: version,
+          goal: { $exists: true },
+        }).select("+actions");
+        if (!row) fail(409, "Review changed or outcome unavailable.");
+        await target("courses", String(row.course), req.user);
+        const last = row.actions.at(-1);
+        if (
+          propose
+            ? last && last.stage !== "Returned"
+            : last?.stage !== "Proposed" || last.by.equals(req.user._id)
+        )
+          fail(409, "Review step unavailable.");
+        if (!(await Attempt.exists({ lesson: row._id }))) fail(409, "Collect quiz evidence first.");
+        row.actions.push({ stage, note, evidence, by: req.user._id });
+        row.increment();
+        await row.save();
+        return { id: row.id };
+      }),
+    );
+  },
+);
 const bankFields = z.strictObject({
   prompt: text(2000),
   solution: text(2000),

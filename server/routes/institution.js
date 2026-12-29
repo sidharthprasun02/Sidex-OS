@@ -1,3 +1,4 @@
+import { clubs } from "./clubs.js";
 import { Router } from "express";
 import { z } from "zod";
 import { Pay, StaffLeave, Asset, Event, Alumni } from "../models/Institution.js";
@@ -17,7 +18,7 @@ import { today } from "../services/operations.js";
 import { ok, fail, validate } from "../utils/http.js";
 export const institution = Router();
 const permit = (key) => checkPermission("institution", key);
-institution.use(permit("read"));
+institution.use(permit("read"), clubs);
 institution.get("/events/:id/roster", permit("organize"), async (req, res) => {
   if (!id.safeParse(req.params.id).success) fail(400, "Invalid event.");
   const event = await Event.findById(req.params.id)

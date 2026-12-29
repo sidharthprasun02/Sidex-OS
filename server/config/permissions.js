@@ -10,7 +10,7 @@ const base = {
   courses: read,
 };
 const academic = { ...base, attendance: read, marks: read, assignments: read };
-const community = ["read", "events", "alumni"];
+const community = ["read", "clubs", "events", "alumni"];
 const employee = [...community, "leave", "payslips"];
 const office = {
   services: ["read", "finance"],
@@ -46,6 +46,7 @@ export const academicEscalation = [
 ];
 export const delegatedDuties = {
   appeals: { base: "admin", institution: true, action: "appeals" },
+  counsellor: { base: "faculty", institution: true, action: "appointments" },
   warden: { base: "faculty", institution: true, action: "leave" },
   gate: { base: "faculty", institution: true, action: "crossing" },
   librarian: { base: "faculty", institution: true, action: "archive" },
@@ -114,7 +115,7 @@ export const permissions = {
   },
   faculty: {
     services: ["read"],
-    institution: employee,
+    institution: [...employee, "verifyAchievement"],
     support: ["read", "report"],
     desk: ["read", "verify", "issue", "report", "complete"],
     questions: ["read", "create"],
@@ -128,7 +129,7 @@ export const permissions = {
   },
   student: {
     services: ["read", "request"],
-    institution: [...community, "profile"],
+    institution: [...community, "profile", "joinClub"],
     registry: ["read", "documents"],
     support: ["read", "submit"],
     desk: ["read", "apply", "card", "checkin"],

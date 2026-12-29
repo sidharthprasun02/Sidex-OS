@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { api, message } from "../../api/http";
+import Pass from "../desk/Pass";
+import ResumeBuilder from "./ResumeBuilder";
 import { Plus } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
 import { Button, Card, Badge } from "../../components/ui";
@@ -9,7 +12,16 @@ import "./careers.css";
 import { useSearchParams } from "react-router-dom";
 
 function Report({ summary }) {
-  const metrics = ["applications", "Interview", "Offered", "Accepted", "Joined", "Completed"];
+  const metrics = [
+    "applications",
+    "Interview",
+    "Present",
+    "Absent",
+    "Offered",
+    "Accepted",
+    "Joined",
+    "Completed",
+  ];
   const csv = metrics.map((k) => k + "," + (summary[k] || 0)).join("\r\n");
   return (
     <Card>
@@ -74,6 +86,27 @@ function Directory({ view, staff, navigate }) {
     order: view === "companies" ? "asc" : "desc",
   });
   const [dialog, open] = useState(null);
+  const [saving, wait] = useState(false),
+    [error, fail] = useState("");
+  const { announce } = useAuth();
+  async function record(e, row) {
+    e.preventDefault();
+    wait(true);
+    fail("");
+    try {
+      await api.post("/careers/" + row._id + "/attendance", {
+        version: row.__v,
+        attendance: new FormData(e.currentTarget).get("attendance"),
+        code: new FormData(e.currentTarget).get("code") || undefined,
+      });
+      announce("Interview attendance saved");
+      list.reload();
+    } catch (err) {
+      fail(message(err));
+    } finally {
+      wait(false);
+    }
+  }
   const action = (row, key, title) => (
     <button
       type="button"
@@ -145,6 +178,35 @@ function Directory({ view, staff, navigate }) {
       Progress: (r) => (
         <>
           <Badge>{r.status}</Badge>
+          {r.history
+            .filter((h) => h.attendance)
+            .map((h, i) => (
+              <p key={i}>
+                {h.date} {h.start} · {h.attendance}
+              </p>
+            ))}
+          {!staff && r.status === "Interview" && !r.history.at(-1)?.attendance && (
+            <Pass path={"/careers/" + r._id} />
+          )}
+          {r.canRecord && (
+            <form className="grid gap-2" onSubmit={(e) => record(e, r)}>
+              <label>
+                Interview attendance
+                <select name="attendance" required defaultValue="">
+                  <option value="" disabled>
+                    Choose
+                  </option>
+                  <option>Present</option>
+                  <option>Absent</option>
+                </select>
+              </label>
+              <label>
+                Scan or paste code for Present
+                <input autoComplete="off" name="code" />
+              </label>
+              <Button busy={saving}>Record attendance</Button>
+            </form>
+          )}
           {r.history.at(-1).date && (
             <p>
               {r.history.at(-1).date} {r.history.at(-1).start && r.history.at(-1).start + " IST"}
@@ -162,6 +224,7 @@ function Directory({ view, staff, navigate }) {
   };
   return (
     <>
+      {error && <p role="alert">{error}</p>}
       <div className="career-bar">
         <p>
           {view === "companies"
@@ -244,6 +307,7 @@ export default function Careers() {
   return (
     <section className="directory teaching careers">
       <h1>Placements & internships</h1>
+      {!staff && <ResumeBuilder />}
       <div className="career-tabs" role="group" aria-label="Careers">
         {Object.entries(tabs)
           .filter(([key]) => staff || key !== "companies")

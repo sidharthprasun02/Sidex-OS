@@ -9,6 +9,7 @@ import { initAcademic } from "../models/Academic.js";
 import { User } from "../models/User.js";
 import {
   createBackup,
+  restoreInstitution,
   restoreBackup,
   inspectBackup,
   checkLatest,
@@ -32,6 +33,9 @@ beforeAll(async () => {
     resetExpires: new Date(),
     resetRequestedAt: new Date(),
   });
+  await source
+    .collection("erp_appointments")
+    .insertOne({ student: account._id, state: "Booked", start: new Date("2030-01-01") });
   await source.collection("erp_sessions").insertOne({ user: account._id });
   await source.collection("unrelated").insertOne({ name: "skip this" });
   await source.collection("erp_audit").insertMany(
@@ -103,4 +107,15 @@ test("tampering, wrong keys and truncated archives are rejected before any write
   await writeFile(bad, data.subarray(0, 30));
   await expect(restoreBackup(target, bad, key)).rejects.toThrow();
   expect(await target.listCollections().toArray()).toEqual([]);
+});
+
+test("disposable institutional restore preserves appointment references and refuses occupied targets", async () => {
+  const tenant = client.db("sidex_" + new mongoose.Types.ObjectId());
+  await restoreInstitution(tenant, file, key);
+  const student = await tenant.collection("erp_users").findOne();
+  expect(
+    (await tenant.collection("erp_appointments").findOne({ student: student._id })).state,
+  ).toBe("Booked");
+  expect(await tenant.collection("erp_sessions").countDocuments()).toBe(0);
+  await expect(restoreInstitution(tenant, file, key)).rejects.toThrow("empty database");
 });

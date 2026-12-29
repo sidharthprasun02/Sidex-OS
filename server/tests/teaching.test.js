@@ -241,6 +241,52 @@ test("weekly timetable rejects room, cohort and faculty overlaps but allows adja
   await call("hod", "delete", "timetable/" + first.id, { version: 0 }).expect(409);
   await call("hod", "delete", "timetable/" + first.id, { version: 1 }).expect(200);
 });
+test("ranked club allocation serializes scarce seats and scopes evidence", async () => {
+  const path = "institution/clubs";
+  const year = Number(today().slice(0, 4));
+  const create = (code) =>
+    call("admin", "post", path + "/create", {
+      year,
+      code,
+      name: code + " club",
+      capacity: 1,
+      until: year + "-12-31",
+      faculty: "faculty@college.test",
+    });
+  await create("ART").expect(200);
+  await create("TECH").expect(200);
+  const join = (role, choices) => call(role, "post", path + "/join", { year, choices });
+  await join("student", ["ART", "ART"]).expect(400);
+  const pair = await Promise.all(
+    ["student", "student2"].map((role) => join(role, ["ART", "TECH"])),
+  );
+  expect(pair.map((r) => r.status)).toEqual([200, 200]);
+  const list = (role, view) => get(role, path + "?year=" + year + "&view=" + view);
+  expect((await list("student", "Directory")).items.map((c) => c.remaining)).toEqual([0, 0]);
+  expect((await list("student", "Members")).items[0].choices.map((c) => c.code)).toEqual([
+    "ART",
+    "TECH",
+  ]);
+  await join("student", ["TECH"]).expect(409);
+  const membership = pair[0].body.data.id;
+  const submit = (url) =>
+    call("student", "post", path + "/submit", { membership, title: "District winner", url });
+  await submit("javascript:bad").expect(400);
+  const achievement = (await submit("https://example.org/evidence").expect(200)).body.data.id;
+  expect((await list("student2", "Achievements")).total).toBe(0);
+  expect((await list("faculty2", "Achievements")).total).toBe(0);
+  const check = (role) =>
+    call(role, "post", path + "/review", {
+      achievement,
+      decision: "Evidence confirmed",
+      status: "Verified",
+    });
+  await check("faculty2").expect(404);
+  await check("faculty").expect(200);
+  expect((await list("student", "Achievements")).items[0].status).toBe("Verified");
+  await call("student", "post", path + "/withdraw", { membership }).expect(200);
+  expect((await list("student", "Directory")).items.reduce((n, c) => n + c.remaining, 0)).toBe(1);
+});
 test("course question bank requires approval, never sends restricted items or solution history to students", async () => {
   const item = {
     kind: "Practice",
@@ -304,6 +350,10 @@ test("course lessons protect solutions, grade once and keep student progress pri
     course: c1,
     title: "Practice",
     notes: "Read chapter one",
+    outcome: "CO1",
+    programOutcome: "PO1",
+    specificOutcome: "PSO2",
+    goal: 75,
     questions: [
       { prompt: "Two plus two?", options: ["3", "4", "5"], correct: 1, feedback: "Add two pairs." },
     ],
@@ -327,6 +377,35 @@ test("course lessons protect solutions, grade once and keep student progress pri
   expect((await get("student", path)).done).toBe(1);
   expect((await get("student2", path)).done).toBe(0);
   expect((await get("faculty", path)).items[0].mean).toBe(1);
+  expect((await get("faculty", path)).items[0].receipt).toBeUndefined();
+  expect((await get("student", path)).items[0].receipt).toMatch(/^[a-f0-9]{24}$/);
+  const review = (role, stage, version) =>
+    call(role, "post", "lessons/" + lesson + "/action", {
+      stage,
+      version,
+      note: "Review teaching examples",
+    });
+  await review("student", "Proposed", 0).expect(403);
+  await review("faculty2", "Proposed", 0).expect(404);
+  await review("faculty", "Proposed", 0).expect(200);
+  await review("faculty", "Accepted", 1).expect(403);
+  await review("hod", "Accepted", 1).expect(200);
+  expect((await get("student", path)).items[0].actions).toBeUndefined();
+  expect((await get("hod", path)).items[0].actions).toHaveLength(2);
+  const paper = {
+    ...data,
+    goal: undefined,
+    programOutcome: undefined,
+    specificOutcome: undefined,
+    resource: "Past paper",
+    attachment: "https://college.test/paper",
+    questions: [],
+  };
+  await call("faculty", "post", "lessons", paper).expect(400);
+  await call("faculty", "post", "lessons", { ...paper, session: "Spring 2026" }).expect(201);
+  expect((await get("student", path + "&filter=Past%20paper")).items[0].session).toBe(
+    "Spring 2026",
+  );
 });
 test("submission privacy, course ownership, bounded grades and optimistic review", async () => {
   const task = {
@@ -1446,6 +1525,10 @@ test("careers protects company contacts, eligibility, application decisions and 
       note: "Hall A",
     });
   await interview(1, "10:00").expect(200);
+  const record = (role, version) =>
+    call(role, "post", "careers/" + appId + "/attendance", { attendance: "Present", version });
+  await record("student", 2).expect(403);
+  await record("admin", 2).expect(409);
   const second = (
     await action("admin", id, "post", 0, {
       ...fields,
@@ -1470,17 +1553,35 @@ test("careers protects company contacts, eligibility, application decisions and 
     "/careers?view=applications",
   );
   expect((await get("student2", "inbox?filter=Interview")).total).toBe(0);
+  await mongoose
+    .model("Application")
+    .updateOne({ _id: appId }, { $set: { "history.3.date": today, "history.3.start": "00:00" } });
+  await record("admin", 3).expect(400);
+  const pass = () => call("student", "post", "careers/" + appId + "/pass", {});
+  const first = (await pass().expect(200)).body.data.code;
+  const code = (await pass().expect(200)).body.data.code;
+  const scan = (code) =>
+    call("admin", "post", "careers/" + appId + "/attendance", {
+      attendance: "Present",
+      version: 3,
+      code,
+    });
+  await scan(first).expect(409);
+  await scan(code.replace("Interview", "Exit")).expect(409);
+  await scan(code).expect(200);
+  await record("admin", 4).expect(409);
   const offer = (letter) =>
-    action("admin", appId, "review", 3, { status: "Offered", letter, note: "Offer" });
+    action("admin", appId, "review", 4, { status: "Offered", letter, note: "Offer" });
   await offer("javascript:alert(1)").expect(400);
   await offer("https://example.org/offer").expect(200);
   expect((await get("student", "inbox?filter=Offer")).total).toBe(1);
-  await move("student", "Accepted", 4).expect(200);
+  await move("student", "Accepted", 5).expect(200);
   expect((await get("student", "inbox?filter=Offer")).total).toBe(0);
-  await move("admin", "Joined", 5, today).expect(200);
-  await move("admin", "Completed", 6, today).expect(200);
+  await move("admin", "Joined", 6, today).expect(200);
+  await move("admin", "Completed", 7, today).expect(200);
   expect((await get("admin", "careers?view=applications&kind=Internship")).summary).toMatchObject({
     Interview: 1,
+    Present: 1,
     Offered: 1,
     Completed: 1,
   });
@@ -2402,6 +2503,12 @@ test("department grants and institution mandates never disclose student correcti
   expect(records[0].changes).toBeUndefined();
   expect(records[0].reason).toBeUndefined();
   expect((await read("faculty", separate).expect(200)).body.data.total).toBe(0);
+  expect(
+    Object.fromEntries((await read("faculty", separate)).body.data.metrics)["Current enrolments"],
+  ).toBe(0);
+  expect(
+    Object.fromEntries((await read("faculty", dean)).body.data.metrics)["Course offerings"],
+  ).toBeGreaterThan(0);
   await read("faculty2", dean).expect(403);
   await read("student", dean).expect(403);
   for (const duty of ["registrar", "vice_chancellor", "chancellor"]) {
@@ -3014,11 +3121,15 @@ test("semester registration validates courses and keeps correction history", asy
     semester,
     capacity: 1,
     name: "Design methods",
+    teaching: { faculty: "faculty@college.test", batch, sections: [section], credits: 2 },
     code: "DS101",
   };
   await call("reg", "post", path + "/elective", offer).expect(403);
   const elective = (await call("admin", "post", path + "/elective", offer).expect(201)).body.data
     .id;
+  const course = await Course.findOne({ elective });
+  const roster = () => get("faculty", "marks?course=" + course.id);
+  expect((await roster()).total).toBe(0);
   const available = async () => (await get("reg", path)).electives[0].available;
   expect(await available()).toBe(1);
   const info = (await get("reg", path + "?size=10")).eligibility;
@@ -3046,6 +3157,13 @@ test("semester registration validates courses and keeps correction history", asy
     200,
   );
   await decision("admin", "Approved", 2).expect(200);
+  expect((await roster()).total).toBe(1);
+  expect(
+    (await get("faculty", "attendance?course=" + course.id + "&date=" + today() + "&period=1"))
+      .total,
+  ).toBe(1);
+  expect((await get("reg", "services")).courses.some((c) => c._id === course.id)).toBe(true);
+  expect((await get("student", "services")).courses.some((c) => c._id === course.id)).toBe(false);
   expect((await get("reg", path)).items[0].history).toHaveLength(4);
   expect((await get("student", path + "?q=REGTEST")).total).toBe(0);
 });
@@ -3121,16 +3239,14 @@ test("service threads restrict courses and replies, preserve versions and separa
     mustChangePassword: false,
   });
   tokens.appeals = (await issue({ cookie: () => {} }, officer, config)).accessToken;
-  const original = await mongoose
-    .model("Grievance")
-    .create({
-      student: student._id,
-      category: "Academic",
-      subject: "Result review",
-      detail: "Synthetic test",
-      stage: "Resolved",
-      reviewer: users.admin,
-    });
+  const original = await mongoose.model("Grievance").create({
+    student: student._id,
+    category: "Academic",
+    subject: "Result review",
+    detail: "Synthetic test",
+    stage: "Resolved",
+    reviewer: users.admin,
+  });
   const appeal = () => open("Grievance appeal", { grievance: original.id });
   const appoint = (holder) =>
     Duty.create({
@@ -3257,8 +3373,9 @@ test("hostel outpass requires allocation, different gate officer and unrevoked d
   await grant("faculty", "warden");
   await grant("faculty", "gate");
   const gate = await grant("faculty2", "gate");
-  const act = (role, action, version) =>
+  const act = (role, action, version, code) =>
     call(role, "post", "services/" + id + "/respond", {
+      code,
       action,
       version,
       note: "Identity checked",
@@ -3271,9 +3388,53 @@ test("hostel outpass requires allocation, different gate officer and unrevoked d
   await gate.save();
   await act("faculty2", "Exit", 1).expect(404);
   await grant("faculty2", "gate");
-  await act("faculty2", "Exit", 1).expect(200);
+  await act("faculty2", "Exit", 1).expect(400);
+  const key = "services/" + id + "/pass";
+  await call("student", "post", key, {}).expect(409);
+  const exitCode = (await call("resident", "post", key, {}).expect(200)).body.data.code;
+  await act("faculty2", "Exit", 1, exitCode).expect(200);
   await act("faculty2", "Exit", 1).expect(409);
-  await act("faculty2", "Return", 2).expect(200);
+  await act("faculty2", "Return", 2, exitCode).expect(409);
+  const returnCode = (await call("resident", "post", key, {}).expect(200)).body.data.code;
+  await act("faculty2", "Return", 2, returnCode).expect(200);
   expect((await get("faculty2", "services?filter=Hostel%20leave")).total).toBe(0);
   expect((await get("resident", "services")).items[0].status).toBe("Returned");
+});
+
+test("private appointments serialize bookings and keep identities outside shared audits", async () => {
+  const route = "support/appointments";
+  const grant = await Duty.create({
+    duty: "counsellor",
+    holder: users.faculty,
+    issuer: users.super_admin,
+    start: new Date(),
+    expiry: new Date(Date.now() + 7 * 86400000),
+    reason: "Synthetic schedule",
+  });
+  const date = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  const publish = (role) => call(role, "post", route, { action: "Publish", date, time: "09:30" });
+  await publish("student").expect(403);
+  await publish("faculty2").expect(403);
+  const slot = (await publish("faculty").expect(200)).body.data.id;
+  await call("admin", "get", route).expect(403);
+  const book = (r) => call(r, "post", route, { slot, action: "Book", version: 0 });
+  const student = await User.create({
+    name: "Other",
+    role: "student",
+    email: "other-appt@college.test",
+    passwordHash: "unused",
+    mustChangePassword: false,
+  });
+  tokens.altappt = (await issue({ cookie: () => {} }, student, config)).accessToken;
+  const actors = ["student", "altappt"];
+  const attempts = await Promise.all(actors.map(book));
+  expect(attempts.map((a) => a.status).sort()).toEqual([200, 409]);
+  const i = attempts.findIndex((r) => r.status === 200);
+  expect((await get(actors[1 - i], route)).total).toBe(0);
+  expect((await get("faculty", route)).items[0].state).toBe("Booked");
+  expect(await mongoose.model("Audit").countDocuments({ target: slot })).toBe(0);
+  grant.revokedAt = new Date();
+  await grant.save();
+  await call("faculty", "get", route).expect(403);
+  await call(actors[i], "post", route, { slot, version: 1, action: "Cancel" }).expect(200);
 });

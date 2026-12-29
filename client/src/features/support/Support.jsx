@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import Appointments from "./Appointments";
 import { Link } from "react-router-dom";
 import { Card, Button, Badge } from "../../components/ui";
 import { useAuth } from "../../hooks/useAuth";
@@ -28,6 +29,7 @@ export default function Support() {
     ...(allow("report") ? { attendance: "Attendance" } : {}),
     ...(allow("submit") || allow("resolve") ? { cases: "Grievances" } : {}),
     feedback: "Faculty feedback",
+    ...(["student", "faculty"].includes(user.role) ? { appointments: "Appointments" } : {}),
     ...(reviewer ? { placements: "Programme transfers" } : {}),
     ...(allow("plan") || reviewer
       ? { releases: reviewer ? "Registrar review" : "Release history" }
@@ -45,7 +47,9 @@ export default function Support() {
           </button>
         ))}
       </nav>
-      {tab === "summary" ? (
+      {tab === "appointments" ? (
+        <Appointments />
+      ) : tab === "summary" ? (
         <Overview select={select} />
       ) : tab === "plan" ? (
         <Planner />

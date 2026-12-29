@@ -32,7 +32,19 @@ export async function scope(actor, key) {
     const enrollment = await Enrollment.findOne({ student: actor._id });
     if (!enrollment) return { _id: null };
     const { program, semester, section, department, batch } = enrollment;
-    return { program, semester, section, department, batch };
+    return {
+      program,
+      semester,
+      section,
+      department,
+      batch,
+      $or: [
+        { elective: null },
+        ...(enrollment.elective && enrollment.term
+          ? [{ elective: enrollment.elective, electiveTerm: enrollment.term }]
+          : []),
+      ],
+    };
   }
   return rowScope(actor, key);
 }
@@ -78,7 +90,8 @@ export async function unused(key, id) {
     fail(409, "This enrollment has academic history.");
   if (
     key === "courses" &&
-    ((await Lesson.exists({ course: id })) ||
+    ((await Course.exists({ _id: id, elective: { $ne: null } })) ||
+      (await Lesson.exists({ course: id })) ||
       (await Assignment.exists({ course: id })) ||
       (await Notice.exists({ course: id })))
   )
@@ -160,6 +173,11 @@ export async function prepare(key, input, actor, current) {
     if (key === "courses" && current) {
       const changed = (keys) => keys.some((k) => String(current[k]) !== String(data[k]));
       if (
+        current.elective &&
+        changed(["program", "batch", "semester", "section", "code", "name", "credits"])
+      )
+        fail(409, "Linked elective details are fixed.");
+      if (
         changed(["program", "batch", "semester", "section", "faculty"]) &&
         ((await Slot.exists({ course: current._id })) ||
           (await Exam.exists({ course: current._id })))
@@ -177,6 +195,7 @@ export async function prepare(key, input, actor, current) {
         fail(409, "Existing academic records lock this course’s code, credits and cohort.");
     }
     if (key === "enrollments" && current && current.section !== data.section) {
+      if (current.elective) fail(409, "Use a reviewed section transfer for elective students.");
       const { program, batch, semester, student } = current;
       const targetPlans = await FeePlan.distinct("_id", {
         program: data.program,

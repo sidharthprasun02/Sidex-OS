@@ -36,7 +36,11 @@ async function processMove(actor, input, scheduled) {
     const used =
       (await Enrollment.countDocuments({ ...cohort, section })) +
       (await reserved({ ...cohort, section }, scheduled?._id));
-    const courses = await Course.find({ ...cohort, section: { $in: [section, row.section] } })
+    const courses = await Course.find({
+      ...cohort,
+      elective: { $in: [null, ...(row.elective ? [row.elective] : [])] },
+      section: { $in: [section, row.section] },
+    })
       .sort({ code: 1, _id: 1 })
       .lean();
     const source = courses.filter((c) => c.section === row.section),
@@ -44,7 +48,10 @@ async function processMove(actor, input, scheduled) {
     const mapping = source.map((c) => ({
       code: c.code,
       source: c._id,
-      destination: dest.find((d) => d.code === c.code && d.credits === c.credits)?._id,
+      destination: dest.find(
+        (d) =>
+          d.code === c.code && d.credits === c.credits && String(d.elective) === String(c.elective),
+      )?._id,
     }));
     const all = { course: { $in: courses.map((c) => c._id) } };
     const impact = {

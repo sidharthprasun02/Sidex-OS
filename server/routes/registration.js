@@ -1,3 +1,4 @@
+import { User } from "../models/User.js";
 import { Router } from "express";
 import { z } from "zod";
 import { Program, AcademicTerm, Enrollment, Course } from "../models/Academic.js";
@@ -32,7 +33,7 @@ async function eligibility(student) {
     })
   )
     blockers.push("Clear invoices due today or earlier.");
-  const courses = await Course.find(await scope(user, "courses"))
+  const courses = await Course.find({ $and: [await scope(user, "courses"), { elective: null }] })
     .sort({ code: 1 })
     .select("code name credits")
     .lean();
@@ -53,7 +54,12 @@ async function eligibility(student) {
 }
 const reserved = ["Submitted", "Approved"];
 function cohort(snapshot) {
-  return { program: snapshot.program, term: snapshot.term, semester: snapshot.semester };
+  return {
+    program: snapshot.program,
+    term: snapshot.term,
+    semester: snapshot.semester,
+    $or: [{ batch: null }, { batch: snapshot.batch, sections: snapshot.section }],
+  };
 }
 async function options(snapshot) {
   if (!snapshot?.term) return [];
@@ -89,11 +95,28 @@ registration.post(
         .toUpperCase()
         .regex(/^[A-Z0-9_-]{1,32}$/),
       name: z.string().trim().min(2).max(100),
+      teaching: z
+        .strictObject({
+          batch: z.number().int().min(1900).max(2200),
+          sections: z
+            .array(
+              z
+                .string()
+                .trim()
+                .toUpperCase()
+                .regex(/^[A-Z0-9][A-Z0-9_-]{0,19}$/),
+            )
+            .min(1)
+            .max(20),
+          faculty: z.email().toLowerCase(),
+          credits: z.number().int().min(1).max(12),
+        })
+        .optional(),
       capacity: z.number().int().min(1).max(5000),
     }),
   ),
   async (req, res) => {
-    const { program, session, ...fields } = req.body;
+    const { program, session, teaching, ...fields } = req.body;
     ok(
       res,
       await mutate(async () => {
@@ -104,7 +127,44 @@ registration.post(
         const key = { term: t._id, program: p._id, semester: fields.semester };
         if ((await Elective.countDocuments(key)) >= 50)
           fail(409, "Maximum 50 options per semester.");
-        const row = await Elective.create({ ...key, ...fields, issuer: req.user._id });
+        const row = await Elective.create({
+          ...key,
+          ...fields,
+          ...(teaching ? { batch: teaching.batch, sections: teaching.sections } : {}),
+          issuer: req.user._id,
+        });
+        if (teaching) {
+          const faculty = await User.findOne({
+            role: "faculty",
+            email: teaching.faculty,
+            department: p.department,
+            active: true,
+          });
+          if (
+            !faculty ||
+            !/^[A-Z0-9][A-Z0-9_-]{0,19}$/.test(fields.code) ||
+            new Set(teaching.sections).size !== teaching.sections.length
+          )
+            fail(
+              400,
+              "Check department faculty, unique sections and course code (20 characters maximum).",
+            );
+          await Course.insertMany(
+            teaching.sections.map((section) => ({
+              section,
+              batch: teaching.batch,
+              semester: fields.semester,
+              program: p._id,
+              department: p.department,
+              faculty: faculty._id,
+              code: fields.code,
+              name: fields.name,
+              credits: teaching.credits,
+              elective: row._id,
+              electiveTerm: t._id,
+            })),
+          );
+        }
         return { id: row.id };
       }),
       201,
@@ -240,6 +300,24 @@ registration.post(
               .lean();
           if (current.blockers.length || JSON.stringify(current) !== JSON.stringify(row.snapshot))
             fail(409, "Academic details or fee eligibility changed. Return for correction.");
+          if (
+            current.elective &&
+            (await Elective.exists({ _id: current.elective._id, batch: { $ne: null } }))
+          ) {
+            const linked = await Course.findOne({
+              elective: current.elective._id,
+              electiveTerm: row.term,
+              section: current.section,
+              batch: current.batch,
+            });
+            if (!linked) fail(409, "Teaching group missing.");
+            const result = await Enrollment.updateOne(
+              { student: row.student, term: row.term, semester: row.semester },
+              { $set: { elective: current.elective._id, electiveSince: today() } },
+            );
+            if (result.matchedCount !== 1)
+              fail(409, "Confirm the academic term on the enrollment first.");
+          }
         }
         row.status = status;
         row.history.push({ status, reason, by: req.user._id, at: new Date() });

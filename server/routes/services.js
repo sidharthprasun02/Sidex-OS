@@ -1,3 +1,4 @@
+import { issuePass, usePass, passCode } from "../services/passes.js";
 import { Router } from "express";
 import { z } from "zod";
 import { id } from "../config/academicValidation.js";
@@ -285,11 +286,34 @@ services.get("/services", checkPermission("services", "read"), async (req, res) 
   });
 });
 services.post(
+  "/services/:id/pass",
+  checkPermission("services", "request"),
+  validate(z.strictObject({})),
+  async (req, res) => {
+    if (!enabled("campus") || !id.safeParse(req.params.id).success) fail(404, "Pass unavailable.");
+    ok(
+      res,
+      await mutate(async () => {
+        const row = await ServiceCase.findOne({
+          _id: req.params.id,
+          student: req.user._id,
+          kind: leave,
+          status: { $in: ["Approved", "Outside"] },
+        });
+        if (!row || (row.status === "Approved" && (row.start > today() || row.end < today())))
+          fail(409, "Pass unavailable today.");
+        return issuePass(req.user, row, row.status === "Outside" ? "Return" : "Exit");
+      }),
+    );
+  },
+);
+services.post(
   "/services/:id/respond",
   checkPermission("services", "read"),
   validate(
     z.strictObject({
       version: z.number().int().nonnegative(),
+      code: passCode.optional(),
       action: z.enum(["Cancel", "Approve", "Deny", "Exit", "Return", "Answer", "Reply", "Close"]),
       note,
     }),
@@ -323,6 +347,8 @@ services.post(
           )
             fail(409, "Already outside.");
         }
+        if (action === "Exit" || (action === "Return" && req.body.code))
+          await usePass(row, action, req.body.code);
         if (action === "Reply" && row.events.length >= 39)
           fail(409, "Close and start a new thread.");
         row.status = {

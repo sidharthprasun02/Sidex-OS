@@ -122,7 +122,7 @@ export async function advance(actor, data) {
         program: cohort.program,
         semester: { $lte: cohort.semester },
       })
-        .select("semester batch section")
+        .select("semester batch section elective electiveTerm")
         .lean();
       const current = courses.filter(
         (c) =>
@@ -146,7 +146,16 @@ export async function advance(actor, data) {
       if (
         rules.requireResults &&
         (!current.length ||
-          items.some((i) => current.some((c) => !released.has(i.student + ":" + c._id))))
+          rows.some((r) => {
+            const required = current.filter(
+              (c) =>
+                !c.elective ||
+                (c.elective.equals(r.elective) && c.electiveTerm?.equals(r.term?._id)),
+            );
+            return (
+              !required.length || required.some((c) => !released.has(r.student.id + ":" + c._id))
+            );
+          }))
       )
         fail(409, "Promotion requires released results for all current courses.");
       if (
@@ -169,6 +178,7 @@ export async function advance(actor, data) {
       { ...cohort, _id: { $in: items.map((r) => r.id) } },
       {
         $set: { term: term._id },
+        $unset: { elective: 1, electiveSince: 1 },
         $inc: { semester: 1 },
         $push: {
           transitions: {

@@ -8,6 +8,29 @@ const lesson = new mongoose.Schema(
     title: { type: String, required: true, maxlength: 120 },
     notes: { type: String, required: true, maxlength: 3000 },
     attachment: String,
+    resource: {
+      type: String,
+      enum: ["Reading", "Video", "Online class", "Past paper", "Syllabus"],
+      default: "Reading",
+    },
+    session: String,
+    outcome: String,
+    programOutcome: String,
+    specificOutcome: String,
+    goal: { type: Number, min: 1, max: 100 },
+    actions: {
+      type: [
+        {
+          by: ref("User"),
+          at: { type: Date, default: Date.now },
+          note: String,
+          stage: String,
+          evidence: String,
+        },
+      ],
+      select: false,
+      default: [],
+    },
     quiz: Boolean,
     questions: [
       { _id: false, prompt: String, options: [String], correct: Number, feedback: String },

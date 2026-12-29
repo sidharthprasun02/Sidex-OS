@@ -84,7 +84,16 @@ export async function directory(user, q) {
   if (view === "applications")
     for (const row of items) {
       row.next = next(row.status, student);
-      for (const event of row.history) delete event.actor;
+      for (const event of row.history) {
+        delete event.actor;
+        delete event.recordedBy;
+      }
+      const latest = row.history.at(-1);
+      row.canRecord =
+        !student &&
+        row.status === "Interview" &&
+        !latest.attendance &&
+        Date.parse(latest.date + "T" + latest.start + ":00+05:30") <= Date.now();
     }
   if (view === "openings") {
     const ids = items.map((r) => r._id);
@@ -114,6 +123,8 @@ export async function directory(user, q) {
         $group: {
           _id: null,
           applications: { $sum: 1 },
+          Present: { $sum: { $cond: [{ $in: ["Present", "$history.attendance"] }, 1, 0] } },
+          Absent: { $sum: { $cond: [{ $in: ["Absent", "$history.attendance"] }, 1, 0] } },
           ...Object.fromEntries(
             ["Interview", "Offered", "Accepted", "Joined", "Completed"].map((stage) => [
               stage,

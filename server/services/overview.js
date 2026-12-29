@@ -20,6 +20,7 @@ export async function overview(user) {
     charts = [];
   const allowed = (resource) => enabled(resource) && can(user.role, resource, "read");
   const student = user.role === "student";
+  let currentIds;
   const counters = {};
   const now = today(),
     yesterday = new Date(Date.parse(now) - 86400000).toISOString().slice(0, 10),
@@ -144,6 +145,7 @@ export async function overview(user) {
   });
   if (allowed("assignments")) {
     const ids = await courseIds(user);
+    if (student) currentIds = ids;
     const records = student ? { student: user._id } : { course: { $in: ids } };
     metrics["Courses"] = ids.length;
     if (user.role === "faculty") {
@@ -197,7 +199,16 @@ export async function overview(user) {
       }
     }
     if (student) {
-      day = await studentDay(user, ids);
+      const [schedule, report] = await Promise.all([
+        studentDay(user, ids),
+        transcript(
+          user,
+          "marks",
+          { page: 1, size: 10000, q: "", sort: "code", order: "asc" },
+          { currentIds },
+        ),
+      ]);
+      day = schedule;
       const totals = day.attendance.reduce(
         (sum, row) => ({ held: sum.held + row.held, present: sum.present + row.present }),
         { held: 0, present: 0 },
@@ -205,13 +216,7 @@ export async function overview(user) {
       metrics.Attendance = totals.held
         ? Math.round((100 * totals.present) / totals.held) + "%"
         : "—";
-      const report = await transcript(user, "marks", {
-        page: 1,
-        size: 10000,
-        q: "",
-        sort: "code",
-        order: "asc",
-      });
+
       results = report.items
         .filter((r) => r.total !== null)
         .sort((a, b) => b.semester - a.semester)
@@ -313,7 +318,7 @@ export async function overview(user) {
       points: months.reverse().map((r) => ({ name: r._id, value: r.collected / 100 })),
     });
   }
-  metrics.Notices = await Notice.countDocuments(await noticesFor(user));
+  metrics.Notices = await Notice.countDocuments(await noticesFor(user, currentIds));
   const cohorts = allowed("administration")
     ? await Enrollment.aggregate([
         {

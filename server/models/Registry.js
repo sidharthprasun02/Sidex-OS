@@ -106,6 +106,8 @@ const elective = new mongoose.Schema(
     program: ref("Program"),
     term: ref("AcademicTerm"),
     semester: { type: Number, required: true, min: 1 },
+    batch: Number,
+    sections: [String],
     code: line(32),
     name: line(100),
     capacity: { type: Number, min: 1, max: 5000, required: true },

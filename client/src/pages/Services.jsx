@@ -1,3 +1,4 @@
+import Pass from "../features/desk/Pass";
 import { useState } from "react";
 import { api, message } from "../api/http";
 import { Button, Modal } from "../components/ui";
@@ -48,6 +49,7 @@ export default function Services() {
   async function submit(e) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(e.currentTarget));
+    if (!data.code) delete data.code;
     wait(true);
     fail("");
     try {
@@ -172,6 +174,24 @@ export default function Services() {
                     </li>
                   ))}
                 </ol>
+                {student &&
+                  dialog.kind === "Hostel leave" &&
+                  ["Approved", "Outside"].includes(dialog.status) && (
+                    <Pass path={"/services/" + dialog._id} />
+                  )}
+                {dialog.actions.some((a) => ["Exit", "Return"].includes(a)) && (
+                  <label>
+                    Scan or paste the student code{" "}
+                    {dialog.actions.includes("Return")
+                      ? "(optional on return after physical ID verification)"
+                      : ""}
+                    <input
+                      name="code"
+                      required={dialog.actions.includes("Exit")}
+                      autoComplete="off"
+                    />
+                  </label>
+                )}
                 {dialog.actions.length > 0 && (
                   <label>
                     Action

@@ -4,10 +4,10 @@ import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { Duty, Intake, activeDuty } from "../models/Duty.js";
-import { Department, Enrollment, Program, StudentIdentity } from "../models/Academic.js";
+import { Course, Department, Enrollment, Program, StudentIdentity } from "../models/Academic.js";
 import { User } from "../models/User.js";
-import { RegisterChange } from "../models/Teaching.js";
-import { Admission } from "../models/Registry.js";
+import { Exam, RegisterChange } from "../models/Teaching.js";
+import { Registration, Admission } from "../models/Registry.js";
 import { FeePlan, Invoice } from "../models/Operations.js";
 import { id, forms } from "../config/academicValidation.js";
 import { academicEscalation, delegatedDuties } from "../config/permissions.js";
@@ -291,7 +291,37 @@ university.post("/oversight", leadership, body({ grant: id }), async (req, res) 
           })
           .lean()
       : [];
-  ok(res, { total, entries });
+  const scope = policy.institution ? {} : { department: grant.department._id };
+  const [students, programmes, classes, faculty, registrations, exams] = await Promise.all([
+    Enrollment.countDocuments(scope),
+    Program.countDocuments(scope),
+    Course.countDocuments(scope),
+    Course.distinct("faculty", scope),
+    Registration.aggregate([
+      {
+        $match: policy.institution
+          ? {}
+          : { "snapshot.program": { $in: await Program.distinct("_id", scope) } },
+      },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+    Exam.aggregate([
+      {
+        $match: policy.institution ? {} : { course: { $in: await Course.distinct("_id", scope) } },
+      },
+      { $group: { _id: "$phase", count: { $sum: 1 } } },
+    ]),
+  ]);
+  const metrics = [
+    ["Current enrolments", students],
+    ["Programmes", programmes],
+    ["Course offerings", classes],
+    ["Assigned instructors", faculty.length],
+    ["Attendance overrides", total],
+    ...registrations.map((r) => ["Registrations · " + r._id, r.count]),
+    ...exams.map((r) => ["Regular exams · " + r._id, r.count]),
+  ];
+  ok(res, { total, entries, metrics, asOf: new Date() });
 });
 
 university.post(

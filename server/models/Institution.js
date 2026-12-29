@@ -91,5 +91,42 @@ export const Alumni = record(
   { member: 1 },
   true,
 );
+const club = { type: mongoose.Schema.Types.ObjectId, ref: "Club", required: true };
+export const Club = record(
+  "Club",
+  {
+    name: text(100),
+    code: text(20),
+    year: Number,
+    capacity: Number,
+    owner: person(),
+    until: text(10),
+  },
+  ["Open", "Closed"],
+  { year: 1, code: 1 },
+  true,
+);
+export const Membership = record(
+  "Membership",
+  { student: person(), year: Number, club, choices: [club] },
+  ["Joined", "Withdrawn"],
+  { student: 1, year: 1, status: 1 },
+);
+Membership.schema.index({ club: 1, status: 1 });
+export const Achievement = record(
+  "Achievement",
+  {
+    student: person(),
+    club,
+    title: text(120),
+    url: text(500),
+    reviewer: person(false),
+    decision: String,
+  },
+  ["Submitted", "Verified", "Returned"],
+  { club: 1, student: 1, createdAt: -1 },
+);
 export const initInstitution = () =>
-  Promise.all([Pay, StaffLeave, Asset, Event, Alumni].map((m) => m.init()));
+  Promise.all(
+    [Pay, StaffLeave, Asset, Event, Alumni, Club, Membership, Achievement].map((m) => m.init()),
+  );

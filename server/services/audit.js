@@ -9,6 +9,9 @@ export function track(req, res, next) {
 export async function logMutation(result) {
   const req = context.getStore();
   if (!req || result?.replayed === true) return;
+  // Appointments retain their own transaction history. A general audit entry
+  // would disclose student participation to office users.
+  if (req.baseUrl === "/api/support" && req.path === "/appointments") return;
   const [resource, id, verb] = (
     req.baseUrl === "/api/university" ? "university/" + req.path.slice(1) : req.path.slice(1)
   ).split("/");

@@ -36,6 +36,9 @@ export async function registerScope(subject, date, period) {
     program,
     batch,
     semester,
+    ...(subject.elective
+      ? { elective: subject.elective, term: subject.electiveTerm, electiveSince: { $lte: date } }
+      : {}),
     $and: [
       {
         $or: [
