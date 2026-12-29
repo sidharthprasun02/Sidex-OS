@@ -1,3 +1,4 @@
+import { together } from "../utils/coalesce.js";
 import { publishDue } from "./planner.js";
 import { SectionMove, reserved } from "../models/SectionMove.js";
 import { current, state } from "../config/tenant.js";
@@ -200,11 +201,14 @@ export async function applyDue(day = today()) {
       });
     });
 }
+const drain = together(async () => {
+  await applyDue();
+  await publishDue();
+});
 export async function activateTransfers(req, res, next) {
   const tenant = current()?.tenant;
   if (!tenant || !["read-only", "suspended"].includes(state(tenant))) {
-    await applyDue();
-    await publishDue();
+    await drain();
   }
   next();
 }

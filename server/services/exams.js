@@ -1,3 +1,4 @@
+import { together } from "../utils/coalesce.js";
 import { active, working, scaleFor, checkScore } from "../config/rules.js";
 import { Exam, Mark, Supplement } from "../models/Teaching.js";
 import { Enrollment } from "../models/Academic.js";
@@ -430,6 +431,10 @@ export async function publishDue(req, res, next) {
     )
   )
     return next();
+  await releaseDue();
+  next();
+}
+const releaseDue = together(async () => {
   const due = { phase: "Approved", publishAt: { $lte: new Date() } };
   for (const Model of [Exam, Supplement]) {
     const pending = await Model.find(due).select("_id").lean();
@@ -444,8 +449,7 @@ export async function publishDue(req, res, next) {
         return { id: _id };
       });
   }
-  next();
-}
+});
 export function changeExam(actor, id, action, input) {
   return mutate(async () => {
     const e = await find(actor, id);

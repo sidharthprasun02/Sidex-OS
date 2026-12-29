@@ -13,8 +13,8 @@ import {
   numberFor,
 } from "./models/Academic.js";
 import { User } from "./models/User.js";
-import { Mark, Attendance } from "./models/Teaching.js";
-import { Invoice } from "./models/Operations.js";
+import { Mark, Attendance, RegisterClock, RegisterChange } from "./models/Teaching.js";
+import { Invoice, Audit } from "./models/Operations.js";
 import { mutationStats } from "./services/registrar.js";
 import { issue, randomToken } from "./services/session.js";
 process.env.NODE_ENV = "test";
@@ -119,7 +119,7 @@ try {
         users.map((u, i) => ({
           student: u._id,
           course: course(i)._id,
-          internal: 25,
+          internal: (base + i) % 30,
           external: 50,
           updatedBy: teacher._id,
         })),
@@ -152,7 +152,16 @@ try {
                 .auth(tokens[i], { type: "bearer" });
           const valid =
             r.status === 200 &&
-            (path !== "fees" || r.body.data.items[0]?.title === "Bill " + students[i].name);
+            (path !== "dashboard" ||
+              r.body.data.day?.enrollment?.rollNumber === students[i].name.toUpperCase()) &&
+            (path !== "marks/mine" ||
+              (r.body.data.items.length === 1 &&
+                r.body.data.items[0].total === 50 + (i % 30) &&
+                r.body.data.items[0]._id === courses[Math.floor(i / 60)].id)) &&
+            (path !== "fees" ||
+              (r.body.data.items.length === 1 &&
+                r.body.data.items[0]?.title === "Bill " + students[i].name &&
+                r.body.data.items[0].student._id === students[i].id));
           return {
             ms: Math.round(performance.now() - t),
             error: valid ? null : r.body.error?.message || "Incorrect response",
@@ -165,6 +174,43 @@ try {
       const written = period
         ? await Attendance.countDocuments({ period, status: "Present" })
         : undefined;
+      if (period) {
+        const clocks = await RegisterClock.find({ period }).lean();
+        const changes = await RegisterChange.find({
+          register: { $in: clocks.map((c) => c._id) },
+        }).lean();
+        const byClock = new Map(changes.map((c) => [String(c.register), c]));
+        const received = await Attendance.find({ period }).select("student course").lean();
+        const pairs = new Set(received.map((r) => r.course + ":" + r.student));
+        if (
+          clocks.length !== n ||
+          changes.length !== n ||
+          (await Audit.countDocuments({
+            actor: teacher._id,
+            resource: "attendance",
+            action: "save",
+            count: 60,
+          })) !== stages.filter(([s]) => s <= size).reduce((sum, [, count]) => sum + count, 0)
+        )
+          throw Error("Register or audit count mismatch");
+        for (const clock of clocks) {
+          const i = courses.findIndex((c) => c._id.equals(clock.course));
+          const roster = new Set(clock.roster.map(String));
+          const edits = byClock.get(String(clock._id));
+          if (
+            i < 0 ||
+            i >= n ||
+            !clock.teacher.equals(teacher._id) ||
+            clock.lockedAt - clock.firstMarkedAt !== 86400000 ||
+            roster.size !== 60 ||
+            edits?.changes.length !== 60 ||
+            !students
+              .slice(i * 60, i * 60 + 60)
+              .every((u) => roster.has(u.id) && pairs.has(clock.course + ":" + u.id))
+          )
+            throw Error("Incorrect roster, attendance, actor or lock");
+        }
+      }
       const stats = await mongo.stats();
       console.log(
         JSON.stringify({

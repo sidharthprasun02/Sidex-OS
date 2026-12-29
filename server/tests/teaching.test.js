@@ -13,9 +13,17 @@ import { publishDue } from "../services/planner.js";
 import { Lecture } from "../models/Lecture.js";
 import { Intake, Duty } from "../models/Duty.js";
 import { Admission } from "../models/Registry.js";
-import { Invoice, FeePlan } from "../models/Operations.js";
+import { Audit, Invoice, FeePlan } from "../models/Operations.js";
 import { expired } from "../services/registerClock.js";
-import { RegisterClock, RegisterChange, Slot, Exam, Supplement, Mark } from "../models/Teaching.js";
+import {
+  Attendance,
+  RegisterClock,
+  RegisterChange,
+  Slot,
+  Exam,
+  Supplement,
+  Mark,
+} from "../models/Teaching.js";
 import { Allocation } from "../models/Campus.js";
 import { Course, Enrollment, Department, Program, initAcademic } from "../models/Academic.js";
 import { issue, randomToken } from "../services/session.js";
@@ -102,6 +110,98 @@ beforeAll(async () => {
   c3 = await course("CS103", { section: "B" });
   c4 = await course("CS104", { section: "C", faculty: users.faculty2 });
   c5 = await course("CS201", { semester: 2, credits: 3 });
+});
+test("concurrent student dashboards enforce course audiences, expiry, withheld results and fee ownership", async () => {
+  const student = users.student2;
+  await Enrollment.updateOne({ student }, { $set: { section: "B" } });
+  const notices = await Notice.insertMany(
+    [
+      { course: c1 },
+      { course: c2 },
+      { course: c3 },
+      { course: c3, expires: "2001-01-01" },
+      { role: "faculty" },
+    ].map((fields, i) => ({ ...fields, title: "Private " + i, body: "Test", author: users.admin })),
+  );
+  const marks = await Mark.insertMany(
+    [
+      { student, course: c3, withheld: true },
+      { student: users.student, course: c2 },
+    ].map((data) => ({ ...data, internal: 20, external: 42, updatedBy: users.faculty })),
+  );
+  const invoices = await Invoice.insertMany(
+    [student, users.student].map((student, i) => ({
+      student,
+      amount: 5000,
+      title: "Private bill " + i,
+      due: "2099-01-01",
+    })),
+  );
+  try {
+    await Promise.all(
+      ["student", "student2", "student", "student2"].map(async (role, i) => {
+        const [dash, fees, grades] = await Promise.all(
+          ["dashboard", "fees", "marks/mine"].map((url) => get(role, url)),
+        );
+        expect(dash.metrics.Notices).toBe(i % 2 ? 1 : 2);
+        expect(dash.day.enrollment.rollNumber).toBe(role.toUpperCase());
+        expect(fees.items.map((r) => r.title)).toEqual(["Private bill " + (i % 2 ? 0 : 1)]);
+        expect(grades.items.map((r) => r._id).sort()).toEqual(i % 2 ? [c3] : [c1, c2].sort());
+        expect(grades.items.filter((r) => r.total !== null).map((r) => r.total)).toEqual(
+          i % 2 ? [] : [62],
+        );
+      }),
+    );
+  } finally {
+    await Enrollment.updateOne({ student }, { $set: { section: "A" } });
+    for (const [Model, rows] of [
+      [Notice, notices],
+      [Mark, marks],
+      [Invoice, invoices],
+    ])
+      await Model.deleteMany({ _id: { $in: rows.map((r) => r._id) } });
+  }
+});
+test("concurrent first saves keep instructors, snapshots, versions and audit entries independent", async () => {
+  const date = "2025-02-04",
+    period = 13;
+  const save = (role, course, status) =>
+    call(role, "post", "attendance", {
+      date,
+      period,
+      course,
+      rows: [{ student: users.student, status, version: null }],
+    });
+  const entries = [
+    ["faculty", c1, "Present"],
+    ["faculty2", c2, "Absent"],
+  ];
+  await Promise.all(entries.map((args) => save(...args).expect(200)));
+  await save("faculty2", c1, "Present").expect(404);
+  await save("faculty", c1, "Present").expect(409);
+  for (const [role, course, status] of entries) {
+    const key = { date, period, course };
+    const clock = await RegisterClock.findOne(key);
+    expect(String(clock.teacher)).toBe(users[role]);
+    expect(clock.roster.map(String).sort()).toEqual([users.student, users.student2].sort());
+    expect(+clock.lockedAt - clock.firstMarkedAt).toBe(86400000);
+    const register = clock._id;
+    const change = await RegisterChange.findOne({ register });
+    expect(String(change.editor)).toBe(users[role]);
+    expect(change.changes[0].after).toBe(status);
+    const audit = {
+      actor: users[role],
+      target: course,
+      resource: "attendance",
+      action: "save",
+      count: 1,
+    };
+    expect(await Audit.countDocuments(audit)).toBe(1);
+    await Audit.deleteOne(audit);
+    await RegisterChange.deleteOne({ register });
+    await RegisterClock.deleteOne(key);
+    await Attendance.deleteMany(key);
+  }
 });
 afterAll(async () => {
   await mongoose.disconnect();
@@ -857,11 +957,23 @@ test("one 24-hour window for partial, bulk and reasoned department corrections",
   await call("faculty", "post", path, data).expect(409);
   expect((await get("student", path))[0].reason).toBeUndefined();
   expect(await get("student2", path)).toHaveLength(0);
+  const alerts = (role) => get(role, "inbox?filter=Attendance");
+  expect((await alerts("hod")).items[0].title).toContain("awaiting review");
+  expect((await alerts("student")).total).toBe(0);
   const decision = { request: id, approve: true, decision: "Verified supporting record" };
   await call("faculty", "post", "attendance/decision", decision).expect(403);
   await call("hod", "post", "attendance/decision", decision).expect(200);
   await call("hod", "post", "attendance/decision", decision).expect(409);
   expect((await get("student", path))[0].status).toBe("Approved");
+  for (const role of ["student", "faculty"]) {
+    const alert = (await alerts(role)).items[0];
+    expect(alert.title).toContain("approved");
+    expect(alert.path).toBe("/attendance");
+    expect(JSON.stringify(alert)).not.toContain(data.reason);
+    expect(JSON.stringify(alert)).not.toContain(decision.decision);
+  }
+  for (const role of ["hod", "student2", "faculty2", "admin"])
+    expect((await alerts(role)).total).toBe(0);
   expect((await RegisterClock.findOne(base)).lockedAt).toEqual(deadline);
   await save("hod", 3, "Excused", "Restore previous record").expect(200);
 });
@@ -2511,11 +2623,77 @@ test("department grants and institution mandates never disclose student correcti
   ).toBeGreaterThan(0);
   await read("faculty2", dean).expect(403);
   await read("student", dean).expect(403);
+  const designate = (role, grant, revision) =>
+    call(role, "post", "university/apex", { grant, revision, reason: "Council appointment" });
+  await designate("super_admin", dean, 0).expect(409);
   for (const duty of ["registrar", "vice_chancellor", "chancellor"]) {
     const key = await grant(duty, "admin@college.test");
     const report = (await read("admin", key).expect(200)).body.data;
     expect(report.total).toBeGreaterThan(0);
     expect(report.entries.length > 0).toBe(duty === "registrar");
+    if (duty === "registrar") continue;
+    const revision = duty === "vice_chancellor" ? 0 : 1;
+    await designate("admin", key, revision).expect(403);
+    await designate("super_admin", key, revision).expect(200);
+    await designate("super_admin", null, revision).expect(409);
+    expect((await get("super_admin", "university")).apex.grant).toBe(key);
+    expect(
+      (await get("admin", "university/mandates")).filter((g) => g.apex).map((g) => g.id),
+    ).toEqual([key]);
+    if (duty === "chancellor") {
+      const second = await User.create({
+        role: "admin",
+        name: "Second registrar",
+        email: "second-office@college.test",
+        passwordHash: "unusable",
+        mustChangePassword: false,
+      });
+      tokens.second = (await issue({ cookie: () => {} }, second, config)).accessToken;
+      const mandate = await grant("registrar", second.email);
+      const withdraw = (role, mandate, grant) =>
+        call(role, "post", "university/withdraw", {
+          mandate,
+          grant,
+          reason: "School reorganisation",
+        });
+      await withdraw("admin", key, dean).expect(403);
+      const own = (await get("admin", "university/mandates")).find((g) => g.name === "registrar");
+      const self = (await withdraw("admin", own.id, separate).expect(200)).body.data.id;
+      const resolve = (request, approve = true) =>
+        call("admin", "post", "university/resolve-withdrawal", {
+          mandate: key,
+          request,
+          approve,
+          reason: "Council review completed",
+        });
+      await resolve(self).expect(403);
+      const requestId = (await withdraw("second", mandate, dean).expect(200)).body.data.id;
+      await withdraw("second", mandate, dean).expect(409);
+      const queue = (
+        await call("admin", "post", "university/withdrawals", { mandate: key }).expect(200)
+      ).body.data;
+      expect(queue.rows.find((r) => r._id === requestId).canReview).toBe(true);
+      await resolve(requestId, false).expect(200);
+      await read("faculty", dean).expect(200);
+      const retry = (await withdraw("second", mandate, dean).expect(200)).body.data.id;
+      await resolve(retry).expect(200);
+      await resolve(retry).expect(409);
+      await read("faculty", dean).expect(403);
+      expect(
+        await Audit.countDocuments({
+          resource: "university",
+          action: "resolve-withdrawal",
+          target: retry,
+        }),
+      ).toBe(1);
+      await call("super_admin", "post", "university/revoke", {
+        grant: key,
+        reason: "Term completed",
+      }).expect(200);
+      expect((await get("super_admin", "university")).apex.grant).toBeNull();
+      expect((await get("admin", "university/mandates")).some((g) => g.apex)).toBe(false);
+      await designate("super_admin", key, 2).expect(409);
+    }
   }
 });
 

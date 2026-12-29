@@ -1,3 +1,4 @@
+import Withdrawals from "./Withdrawals";
 import { useState, useEffect } from "react";
 import { api, message } from "../../api/http";
 import { download } from "../exams/files";
@@ -41,12 +42,16 @@ export default function Oversight() {
         <p key={g.id}>
           <button disabled={busy} className="student-link" onClick={() => open(g)}>
             {g.name} · {g.scope}
+            {g.apex ? " · Final academic authority" : ""}
           </button>{" "}
           · {g.mandate} · until {new Date(g.expiry).toLocaleString()}
         </p>
       ))}
       {report && (
         <>
+          {(report.grant.apex || report.grant.name === "registrar") && (
+            <Withdrawals key={report.grant.id} grant={report.grant} />
+          )}
           <h3>
             {report.grant.name} · {report.grant.scope} · {report.total} overrides
           </h3>

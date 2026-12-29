@@ -37,6 +37,10 @@ export default function Intake() {
           e.preventDefault();
           const values = Object.fromEntries(new FormData(e.currentTarget));
           for (const k of ["capacity", "days"]) if (k in values) values[k] = Number(values[k]);
+          if (action === "apex") {
+            values.revision = Number(values.revision);
+            values.grant = values.grant || null;
+          }
           load(action, values);
         }}
       >
@@ -91,6 +95,51 @@ export default function Intake() {
           {data.duties && (
             <>
               {manager && <p>{data.academicEscalation.join(" → ")}</p>}
+              {manager && data.apex && (
+                <>
+                  <h3>Final academic authority</h3>
+                  <p>
+                    {data.apex.options.find((o) => o.id === data.apex.grant)?.name ||
+                      "No active designation"}{" "}
+                    · Revision {data.apex.revision}
+                  </p>
+                  <p>
+                    Designation ends with the selected mandate. Existing privacy and approval rules
+                    still apply.
+                  </p>
+                  {data.apex.options.map((o) => (
+                    <p key={o.id}>
+                      {o.name} · {o.role.replaceAll("_", " ")} · {o.mandate}
+                      {o.id === data.apex.grant ? " · Final authority" : ""}
+                    </p>
+                  ))}
+                  {data.apex.options.length > 0 &&
+                    form(
+                      "apex",
+                      "Update final authority",
+                      <>
+                        <input type="hidden" name="revision" value={data.apex.revision} />
+                        <label>
+                          Leadership mandate
+                          <select
+                            key={data.apex.revision}
+                            name="grant"
+                            defaultValue={data.apex.grant || ""}
+                          >
+                            <option value="">Leave vacant</option>
+                            {data.apex.options.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {o.name} · {o.role.replaceAll("_", " ")} · until{" "}
+                                {new Date(o.expiry).toLocaleDateString()}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {reason}
+                      </>,
+                    )}
+                </>
+              )}
               {!data.duties.length && <p>No active assignments.</p>}
               {data.duties.map((d) => (
                 <div key={d._id}>

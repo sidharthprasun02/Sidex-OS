@@ -2,7 +2,7 @@ import { useBrand } from "../../hooks/branding";
 import { Sections, Theme } from "./Preferences";
 import { Welcome } from "../../pages/HomePanels";
 import Briefing from "./Briefing";
-import { createElement, useEffect, useState } from "react";
+import { Suspense, createElement, useEffect, useState } from "react";
 import { QrCode } from "lucide-react";
 import { Menu, Search, Bell } from "lucide-react";
 import FindPage from "./FindPage";
@@ -201,7 +201,9 @@ export default function Shell() {
               Read-only access. Contact your institution administrator about renewal.
             </p>
           )}
-          <Outlet />
+          <Suspense fallback={<p role="status">Loading page...</p>}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
       <nav className="dock" aria-label="Quick links">

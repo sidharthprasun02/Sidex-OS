@@ -1,3 +1,4 @@
+import { marksFor, currentCourses } from "./studentReads.js";
 import { connection } from "../config/tenant.js";
 import { Release } from "../models/Support.js";
 import { SectionMove } from "../models/SectionMove.js";
@@ -228,14 +229,22 @@ async function attendanceCalendar(student, rows) {
 export async function transcript(actor, kind, query, { calendar = false, currentIds } = {}) {
   const student = actor._id;
   const attendance = kind === "attendance";
-  const Model = attendance ? Attendance : Mark;
-  const historical = await Model.distinct("course", { student });
-  const current = currentIds ? { _id: { $in: currentIds } } : await scope(actor, "courses");
-  const courses = await Course.find({ $or: [current, { _id: { $in: historical } }] })
-    .populate("program", "name code")
-    .lean();
-  const summary = attendance ? await summaries({ student }, "course") : null;
-  const marks = attendance ? [] : await Mark.find({ student, withheld: { $ne: true } }).lean();
+  let courses,
+    marks = [],
+    summary;
+  if (attendance || actor.role !== "student") {
+    const Model = attendance ? Attendance : Mark;
+    const historical = await Model.distinct("course", { student });
+    const current = currentIds ? { _id: { $in: currentIds } } : await scope(actor, "courses");
+    courses = await Course.find({ $or: [current, { _id: { $in: historical } }] })
+      .populate("program", "name code")
+      .lean();
+    summary = attendance ? await summaries({ student }, "course") : null;
+    marks = attendance ? [] : await Mark.find({ student, withheld: { $ne: true } }).lean();
+  } else {
+    const ids = currentIds ?? (await currentCourses(student)).map((c) => c._id);
+    ({ courses, marks } = await marksFor({ student, ids }));
+  }
   const index = new Map(marks.map((m) => [String(m.course), m]));
   const all = courses.map((c) => ({
     _id: c._id,

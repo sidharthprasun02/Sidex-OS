@@ -30,21 +30,7 @@ export async function scope(actor, key) {
     return { _id: rowScope(actor, key).department };
   if (actor.role === "student" && key === "courses") {
     const enrollment = await Enrollment.findOne({ student: actor._id });
-    if (!enrollment) return { _id: null };
-    const { program, semester, section, department, batch } = enrollment;
-    return {
-      program,
-      semester,
-      section,
-      department,
-      batch,
-      $or: [
-        { elective: null },
-        ...(enrollment.elective && enrollment.term
-          ? [{ elective: enrollment.elective, electiveTerm: enrollment.term }]
-          : []),
-      ],
-    };
+    return studentScope(enrollment);
   }
   return rowScope(actor, key);
 }
@@ -265,7 +251,7 @@ export async function savePerson(data, current, passwordHash) {
 }
 // Serialize infrequent registry mutations so two transactions cannot orphan references.
 export const mutationStats = { calls: 0, retries: 0, failed: 0, totalMs: 0 };
-export async function mutate(fn) {
+export async function mutate(fn, { auditPerRegister = false } = {}) {
   const started = performance.now();
   let attempts = 0;
   mutationStats.calls++;
@@ -276,7 +262,7 @@ export async function mutate(fn) {
         .collection("erp_registry_lock")
         .updateOne({ _id: "catalog" }, { $inc: { revision: 1 } }, { upsert: true, session });
       const result = await fn(session);
-      await logMutation(result);
+      if (!auditPerRegister) await logMutation(result);
       return result;
     });
   } catch (error) {
@@ -292,4 +278,22 @@ export async function target(key, id, actor) {
   const doc = await query;
   if (!doc) fail(404, "Record unavailable.");
   return doc;
+}
+
+export function studentScope(enrollment) {
+  if (!enrollment) return { _id: null };
+  const { program, semester, section, department, batch } = enrollment;
+  return {
+    program,
+    semester,
+    section,
+    department,
+    batch,
+    $or: [
+      { elective: null },
+      ...(enrollment.elective && enrollment.term
+        ? [{ elective: enrollment.elective, electiveTerm: enrollment.term }]
+        : []),
+    ],
+  };
 }

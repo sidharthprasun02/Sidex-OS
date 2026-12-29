@@ -46,3 +46,35 @@ export function activeDuty(actor, duty) {
     ...(duty === "acting_hod" ? { department: actor.department || null } : {}),
   };
 }
+
+// Append-only institution decisions. Bind to a particular grant, never a future holder.
+export const ApexDecision = tenantModel(
+  "ApexDecision",
+  new mongoose.Schema(
+    {
+      _id: { type: Number, min: 1, required: true },
+      grant: { type: mongoose.Schema.Types.ObjectId, ref: "Duty", default: null },
+      issuer: ref("User"),
+      reason: { type: String, required: true, minlength: 8, maxlength: 300 },
+    },
+    { strict: "throw", timestamps: true },
+  ),
+  "erp_apex_decisions",
+);
+
+const withdrawal = new mongoose.Schema(
+  {
+    grant: ref("Duty"),
+    author: ref("User"),
+    mandate: ref("Duty"),
+    reason: { type: String, minlength: 8, maxlength: 300, required: true },
+    status: { type: String, enum: ["Pending", "Approved", "Rejected"], default: "Pending" },
+    reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    authority: { type: mongoose.Schema.Types.ObjectId, ref: "Duty" },
+    decision: { type: String, maxlength: 300 },
+  },
+  { timestamps: true, strict: "throw" },
+);
+withdrawal.index({ grant: 1 }, { unique: true, partialFilterExpression: { status: "Pending" } });
+withdrawal.index({ author: 1, createdAt: -1 });
+export const Withdrawal = tenantModel("Withdrawal", withdrawal, "erp_academic_withdrawals");

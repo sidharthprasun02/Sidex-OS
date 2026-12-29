@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 import { colleges } from "../../server/seed/colleges.js";
 import { randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
+import process from "node:process";
 import console from "node:console";
 const { campuses, stop } = await colleges();
 let browser;
@@ -27,6 +28,10 @@ try {
         await p.locator("form").getByRole("button").last().click();
       }
       await sign(account.password);
+      if (role === "super_admin") {
+        await p.waitForURL(origin + "/");
+        return p;
+      }
       const fresh = randomBytes(16).toString("hex");
       await p.locator("[name=currentPassword]").fill(account.password);
       await p.locator("[name=password]").fill(fresh);
@@ -37,6 +42,45 @@ try {
       await p.waitForURL(origin + "/");
       return p;
     };
+    // Separate disposable fixture so the standard first-login suite stays within the IP limit.
+    if (process.argv.includes("--authority")) {
+      const supervisor = await login("super_admin");
+      await supervisor.goto(origin + "/fees");
+      await supervisor.getByRole("button", { name: "Duties and intake" }).click();
+      const authority = supervisor.locator("select[name=grant]");
+      await authority.selectOption({ index: 1 });
+      const settings = supervisor.locator("form").filter({ has: authority });
+      await settings.locator("input[name=reason]").fill("Synthetic council vote");
+      await settings.getByRole("button", { name: "Update final authority" }).click();
+      await supervisor
+        .getByText(/Revision 1$/)
+        .first()
+        .waitFor();
+      await supervisor.close();
+      const office = await login("admin");
+      await office.goto(origin + "/attendance");
+      await office.getByRole("button", { name: "registrar · Institution", exact: true }).click();
+      await office.getByRole("button", { name: "View requests", exact: true }).click();
+      const withdrawal = office.locator("form").filter({ hasText: "Request withdrawal" });
+      await withdrawal.locator("select[name=grant]").selectOption({ index: 1 });
+      await withdrawal.locator("input[name=reason]").fill("Synthetic assignment review");
+      await withdrawal.getByRole("button", { name: "Request withdrawal" }).click();
+      await office.getByText("Sent for independent review.").first().waitFor();
+      await office.getByRole("button", { name: /Final academic authority/ }).click();
+      await office.getByRole("button", { name: "View requests", exact: true }).click();
+      await office
+        .getByText(/Synthetic assignment review/)
+        .first()
+        .waitFor();
+      assert.equal(
+        await office.getByRole("button", { name: "Record decision", exact: true }).count(),
+        0,
+      );
+
+      await office.close();
+      console.log(origin, "authority passed");
+      continue;
+    }
     const f = await login("faculty");
     await f.goto(origin + "/attendance");
     const picker = f.locator(".course-pick select");
@@ -255,7 +299,7 @@ try {
     await finance.close();
     console.log(origin, "passed");
   }
-  assert.equal(ids.size, 2);
+  if (!process.argv.includes("--authority")) assert.equal(ids.size, 2);
 } finally {
   await browser?.close();
   await stop();

@@ -31,6 +31,9 @@ export async function registerScope(subject, date, period) {
     .select("roster")
     .lean();
   if (clock) return { student: { $in: clock.roster } };
+  return initialScope(subject, date);
+}
+export function initialScope(subject, date) {
   const { program, batch, semester, section } = subject;
   return {
     program,

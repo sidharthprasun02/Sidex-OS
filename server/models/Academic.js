@@ -40,6 +40,7 @@ function model(name, fields, indexes = []) {
   for (const index of indexes) schema.index(index, { unique: true });
   if (name === "StudentIdentity") schema.index({ serial: 1 }, { unique: true, sparse: true });
   if (name === "Enrollment") {
+    schema.index({ "sectionHistory.from": 1, program: 1, batch: 1, semester: 1 });
     schema.index({ erpNumber: 1 }, { unique: true, sparse: true });
     schema.pre("validate", function () {
       if (this.isNew && this.student) this.erpNumber = numberFor(this.student);

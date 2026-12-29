@@ -1,3 +1,4 @@
+import { together } from "../utils/coalesce.js";
 import { tenantModel } from "../config/tenant.js";
 import mongoose from "mongoose";
 
@@ -36,6 +37,7 @@ export const defaults = {
 export const active = () => context.getStore() || defaults;
 export const latest = async () =>
   (await RuleVersion.findOne().sort({ _id: -1 }).lean())?.rules || defaults;
+const concurrentRules = together(latest);
 export async function academicContext(req, res, next) {
   if (
     !/^\/(dashboard|performance|insights|attendance|marks|timetable|family|support|documents|lectures|desk|administration|exams|institution)(\/|$)/.test(
@@ -43,7 +45,7 @@ export async function academicContext(req, res, next) {
     )
   )
     return next();
-  context.run(await latest(), next);
+  context.run(await concurrentRules(), next);
 }
 export function working(date) {
   const r = active();

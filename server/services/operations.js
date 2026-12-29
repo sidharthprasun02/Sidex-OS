@@ -1,4 +1,5 @@
-import { Course, Enrollment } from "../models/Academic.js";
+import { ownedRows, enrollments } from "./studentReads.js";
+import { Course } from "../models/Academic.js";
 import { Assignment, Submission, Invoice, Notice, Audit } from "../models/Operations.js";
 import { User } from "../models/User.js";
 import { scope, target } from "./registrar.js";
@@ -10,7 +11,7 @@ export async function noticesFor(user, currentIds) {
   const valid = { expires: { $not: { $lt: today() } } };
   if (["admin", "super_admin"].includes(user.role)) return valid;
   const student = user.role === "student";
-  const enrollment = student ? await Enrollment.findOne({ student: user._id }) : null;
+  const enrollment = student ? await enrollments(user._id) : null;
   return {
     ...valid,
     $or: [
@@ -55,6 +56,7 @@ export const statuses = [
 ];
 export const status = (row) =>
   row.paid + (row.aid || 0) === row.amount ? "Paid" : row.due < today() ? "Overdue" : "Pending";
+const bills = ownedRows(Invoice);
 export async function list(user, key, { q, page, size, filter, sort, order, assignment }) {
   const Model = models[key],
     where = {};
@@ -157,7 +159,28 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
   if (["assignments", "notices"].includes(key))
     cursor.populate("course", "code name section batch semester").populate("author", "name");
   if (key === "notices") cursor.populate("department", "name");
-  const [items, total] = await Promise.all([cursor.lean(), Model.countDocuments(where)]);
+  let items, total;
+  if (
+    key === "fees" &&
+    user.role === "student" &&
+    !filter &&
+    !q &&
+    page === 1 &&
+    sort === "createdAt" &&
+    size <= 20
+  ) {
+    const rows = await bills(user._id, [
+      { $sort: { createdAt: direction, _id: direction } },
+      { $limit: size + 1 },
+    ]);
+    total = rows.length > size ? await Model.countDocuments(where) : rows.length;
+    items = rows.slice(0, size).map((row) => ({
+      ...row,
+      payments: row.payments.map((p) => ({ ...p })),
+      student: { _id: user._id, name: user.name, email: user.email },
+      cheques: row.cheques?.map((c) => ({ ...c })),
+    }));
+  } else [items, total] = await Promise.all([cursor.lean(), Model.countDocuments(where)]);
   if (key === "fees")
     for (const r of items) {
       r.status = status(r);

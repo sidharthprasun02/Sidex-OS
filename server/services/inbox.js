@@ -4,7 +4,7 @@ import { Course } from "../models/Academic.js";
 import { enabled } from "../config/tenant.js";
 import { createHash } from "node:crypto";
 import { Assignment, Submission, Invoice, Notice, InboxRead } from "../models/Operations.js";
-import { scheduledExams } from "../models/Teaching.js";
+import { Correction, scheduledExams } from "../models/Teaching.js";
 import { Application } from "../models/Careers.js";
 import { readyBooks } from "./campus.js";
 import { Allocation } from "../models/Campus.js";
@@ -23,6 +23,36 @@ export async function inboxItems(user, remindersOnly = false) {
       .update([student, kind, row._id, date, row.start].join("|"))
       .digest("hex");
     rows.push({ _id, kind, path, title, date, detail, important });
+  }
+  const head = user.role === "hod" && user.department;
+  if (head || user.role === "student" || user.role === "faculty") {
+    const scope = head
+      ? { department: user.department, status: "Pending" }
+      : {
+          ...(user.role === "student" ? { student } : { author: student }),
+          status: { $in: ["Approved", "Rejected"] },
+          updatedAt: { $gte: new Date(Date.now() - 30 * 86400000) },
+        };
+    const updates = await Correction.find(scope)
+      .select("date period status updatedAt course")
+      .populate("course", "code")
+      .sort({ updatedAt: -1 })
+      .limit(100)
+      .lean();
+    for (const item of updates)
+      add(
+        item,
+        "Attendance",
+        "/attendance",
+        head
+          ? "Attendance correction awaiting review"
+          : "Attendance correction " + item.status.toLowerCase(),
+        new Date(+item.updatedAt + 19800000).toISOString().slice(0, 10),
+        [item.course?.code, item.date, "Period " + item.period, "Open Attendance corrections"]
+          .filter(Boolean)
+          .join(" · "),
+        true,
+      );
   }
   if (!remindersOnly) {
     if (

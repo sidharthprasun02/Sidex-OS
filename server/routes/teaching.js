@@ -1,3 +1,4 @@
+import { firstRegister } from "../services/firstRegisters.js";
 import { corrections, requestCorrection, decideCorrection } from "../services/corrections.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -90,7 +91,13 @@ for (const kind of ["attendance", "marks"]) {
           .max(attendance ? 60 : 50),
       }),
     ),
-    async (req, res) => ok(res, await writeRegister(req.user, kind, req.body)),
+    async (req, res) =>
+      ok(
+        res,
+        (await firstRegister(req.user, kind, req.body))
+          ? { saved: req.body.rows.length }
+          : await writeRegister(req.user, kind, req.body),
+      ),
   );
 }
 const explanation = z.string().trim().min(8).max(400);

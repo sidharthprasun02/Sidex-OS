@@ -5,18 +5,18 @@ Node 24.24.0. npm.cmd unavailable in this environment. Use installed lockfile de
 
 | Capability | Evidence | Role | Dependency | Test | Gate and next step |
 |---|---|---|---|---|---|
-| Local colleges | server/seed/colleges.js | all | replica set | client/e2e/colleges.mjs passed on both ports | isolated restart and health passed, service worker rehearsal pending |
+| Local colleges | server/seed/colleges.js | all | replica set | client/e2e/colleges.mjs passed on both ports | isolated restart, health and mobile worker cache checks passed, installed-device rehearsal pending |
 | Scoped authority | server/config/permissions.js | staff | tenant | teaching.test.js passed | six limited duties, extend workflow mandates |
 | Permanent number | server/models/Academic.js | student | enrollment | roll change and browser passed | migration preview and repeat apply passed, institutional duplicate review pending |
 | Finance intake | server/models/Registry.js | finance | approved admission | concurrent finance intake passed | walk-in and evidence policy pending |
 | Weekly timetable | server/services/teaching.js | HOD | course | teaching.test.js | programme and cohort filters, next working date calendar passed, versioned publication pending |
 | Attendance | server/services/teaching.js | faculty | register | teaching.test.js passed | cover and published eligibility review pending |
-| Locked corrections | server/services/corrections.js and client/src/features/teaching/Corrections.jsx | Faculty, HOD, student | snapshot and row version | teaching.test.js | approval passed, add notifications |
+| Locked corrections | server/services/corrections.js and client/src/features/teaching/Corrections.jsx | Faculty, HOD, student | snapshot and row version | teaching.test.js | approval and scoped inbox notifications passed |
 | Issuance | server/routes/registry.js and client/src/features/registry/Requests.jsx | student, office | Certificate | teaching.test.js | configurable evidence, templates, fees |
-| Transactions | server/services/registrar.js | all | MongoDB transactions | concurrent duplicate saves | counters only, profile before changing lock |
+| Transactions | server/services/registrar.js | all | MongoDB transactions | concurrent duplicate saves | serialized catalogue writes and batched initial registers, rehearse failover |
 | Security and operations | server/config/tenant.js and server/backup | platform | verified hosts and keys | existing suite | drill restore and benchmark isolation |
 | Timed delivery | server/services/notifications.js | staff | durable jobs | pending | retry and outage drills |
-| Academic leadership | server/config/permissions.js | Dean, registrar, VC, Chancellor | approved mandates | teaching.test.js and local registrar browser passed | scoped aggregate academic indicators and attendance reports, institution apex designation and policy actions pending |
+| Academic leadership | server/config/permissions.js | Dean, registrar, VC, Chancellor | approved mandates | teaching.test.js and local registrar browser passed | scoped indicators, apex designation and independent duty withdrawals verified, broader policy actions pending |
 | Section transfers | server/services/transfers.js and client/src/features/registrar/Transfer.jsx | HOD | matching courses, capacity and history | two-college browser and API regression passed | future scheduling verified locally, exceptional review pending |
 | Dedicated desks | server/services/campus.js | library, hostel, gate | workstation scope | visit and dated hold API tests | distinct workstation grants pending |
 | C6 and compliance | server/routes/registry.js | admissions and quality | college policy | pending | validate reporting templates before activation |
@@ -357,3 +357,49 @@ Use the same direct Node commands as the prior checkpoint. Run node server/bench
 At 100 concurrent requests dashboard p95 changed from 4451 to 4149 ms. Register p95 changed from 8318 to 8678 ms. Timing varies between single bursts. The 50 and 100 concurrent stages exceed target latency. Do not raise concurrency until profiling and repeatability checks are complete.
 
 Local demonstration only. No production or pilot approval. Remaining work includes high-concurrency response times, apex governance and exceptional actions, historical timetable and correction notifications, cohort transfer equivalence for linked electives, approved admissions and reporting policy, authorised file and live payment workflows, recovery on actual infrastructure, retention and accessibility sign-off. The master prompt lists proctored live exams and specialised commercial integrations as separate optional projects. No production writes, deployment, merchant activity, real email or new paid services.
+
+## Performance, attendance alerts and academic authority
+
+| Area | Implementation | Local verification | Release gate |
+|---|---|---|---|
+| Session and student reads | server/utils/coalesce.js, server/middleware/auth.js, server/services/studentReads.js, student.js, operations.js, overview.js and teaching.js | Batched lookups use the current tenant connection only. Concurrent results are separated by session, student, course scope and query. No completed response cache. | Verify Atlas query plans on representative histories, index size and sustained pressure. |
+| New registers | server/services/firstRegisters.js, registerClock.js, registrar.js and server/models/Academic.js | Ordinary initial faculty saves can share one transaction for up to 32 classes. Separate rosters, versions, 24-hour clocks, edits and actor audits. Existing, special and substitute periods take the original route. | Check real roster distributions and multi-process contention. One database failure rolls back the entire group. |
+| Inbox | server/services/inbox.js, server/routes/inbox.js and client/src/features/inbox/Inbox.jsx | Pending requests for the HOD and 30 days of decisions for the requesting teacher and affected student. No reason or decision text. Existing opt-in digest can flag unread updates. | No external delivery test. |
+| Academic authority | server/models/Duty.js, server/routes/university.js, client/src/features/operations/Intake.jsx, client/src/features/teaching/Oversight.jsx and Withdrawals.jsx | Super Admin selects an active VC or Chancellor grant under Fees → Duties and intake. Revision check, append-only history and no automatic succession. Registrar requests withdrawal of a dean or acting HOD grant under Attendance → Academic oversight. A separate designated holder can reject or revoke. Both decisions preserve history. | Institutional policy review, larger queues, other intervention categories and delegated workflows remain. |
+| Frontend | client/src/main.jsx and client/src/components/layout/Shell.jsx | Loading only requested routes reduced the observed entry script from 606,252 to 430,014 bytes in local production-mode build outputs (142.30 kB gzip after splitting). Charts remain separate. | Measure first visit on representative mobile networks and rehearse service worker upgrades. |
+
+New API under /api/university uses POST apex, withdrawals, withdraw and resolve-withdrawal. The last three require active scoped mandates. No default designation, implicit access to student files or automatic delegation. Only the existing Super Admin can designate. The latest grant ceases to qualify on expiry or revocation. Active appointment and request lists are limited to 100.
+
+### Local benchmark
+
+Run node server/benchmark.mjs 10000 on an idle machine. AMD Ryzen 5 7520U, 8 logical processors, 15 GiB, Node 24.24.0. Disposable replica set, startup 2966 ms. Each step uses a single burst, one invoice and mark per student, 60 learners per class and one faculty session. Each student read checks identity or the expected academic result. Post-write checks cover roster membership, class/student pairs, clocks, change record counts and audit counts outside timed requests.
+
+| Students | Operation | Concurrent | req/s | p50 ms | p95 ms | p99 ms | Errors | Retries | RSS MiB | Pool p95 ms | DB MiB | Rows written |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+|1000|dashboard|1|3.7|271|271|271|0|0|177|1|0.9|–|
+|1000|dashboard|10|38.4|254|260|260|0|0|178|1|0.9|–|
+|1000|fees|10|98.8|93|101|101|0|0|180|0|0.9|–|
+|1000|marks|10|73|130|136|136|0|0|183|0|0.9|–|
+|1000|attendance|10|41.3|237|238|238|0|0|197|0|1.1|600|
+|5000|dashboard|1|5.7|176|176|176|0|0|276|1|4.6|–|
+|5000|dashboard|50|83.4|584|597|598|0|0|277|62|4.6|–|
+|5000|fees|50|243.5|188|203|204|0|0|276|0|4.6|–|
+|5000|marks|50|214|218|231|232|0|0|277|0|4.6|–|
+|5000|attendance|50|86.9|427|569|570|0|0|278|0|5.5|3000|
+|10000|dashboard|1|6.8|147|147|147|0|0|301|0|10|–|
+|10000|dashboard|100|112.5|859|883|886|0|0|305|147|10|–|
+|10000|fees|100|298|305|330|332|0|0|306|0|10|–|
+|10000|marks|100|289.9|316|338|341|0|0|310|0|10|–|
+|10000|attendance|100|104.6|680|900|948|0|0|320|0|11.7|6000|
+
+Earlier optimized 100-way burst p95 was 903/322/378/919 ms in the same endpoint order. Both runs met the proposed burst targets. This is local evidence only. Larger concurrency, sustained traffic, multi-instance tests, multi-year data and production cold starts remain unverified. No new runtime dependencies or paid services.
+
+Migration and rollback. Before any approved rollout, back up each institution, verify the new enrollment compound index and initialize erp_apex_decisions and erp_academic_withdrawals including the pending request uniqueness constraint. Use a replica set and MongoDB 5.0 or later for correlated lookups. No data rewrite or automatic grant required. For rollback drain pending requests, revert client and API together, preserve decision and audit collections, and review outstanding requests. Revoked grants stay revoked. Reissue through normal governance only. No production changes.
+
+### Checkpoint verification and release decision
+
+- In server, node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand passed 110 tests across 10 suites. Includes parallel sessions with different notice audiences, sections, withheld marks, bills and teachers, audit counts, correction privacy and independent withdrawal decisions.
+- In client, node --test tests/*.test.js passed 35 tests. Both packages passed node node_modules/eslint/bin/eslint.js . and the client production-mode build passed with node node_modules/vite/bin/vite.js build --outDir dist/check-release.
+- From repository root, node demo.mjs --test builds the synthetic bundle and runs the ordinary checks. The normal workflow passed on 4176 and 4177. Then run node client/e2e/colleges.mjs --authority for the two-college leadership checks. Both passed. Run each command separately since they use the same loopback ports. First attempts exposed a test assumption about temporary Super Admin passwords and the tenth login limit. Separate disposable fixtures now preserve normal production limits and exercise the seeded login behaviour. No production environment variables are required.
+- node client/e2e/offline.mjs passed on both origins at 390 × 844 in Chrome. Explicit registration in synthetic mode verified old-cache cleanup, unrelated cache preservation, offline navigation, clearing saved exams, no cached API responses and reconnect. Automatic deployment upgrades on real devices remain unverified.
+- ₹0 decision. Synthetic demo only. No staging, pilot or production approval. No provider calls or production record changes. Next work includes historical schedule reconstruction and linked elective transfer equivalence. Institution-defined admissions, reporting and exceptional actions across other modules, signed file workflows, merchant onboarding, recovery drills on target infrastructure, retention and accessibility review remain open. Refer to release-checklist.md and upgrade-runbook.md before rollout.

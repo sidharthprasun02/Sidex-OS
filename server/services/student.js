@@ -1,9 +1,11 @@
+import { batch } from "../utils/coalesce.js";
+import { attendanceSummary } from "../config/grading.js";
 import { identityFor } from "./identity.js";
 import { working } from "../config/rules.js";
 import { Enrollment, Course } from "../models/Academic.js";
-import { Slot } from "../models/Teaching.js";
+import { Slot, Attendance } from "../models/Teaching.js";
 import { Assignment, Submission } from "../models/Operations.js";
-import { summaries, transcript } from "./teaching.js";
+import { transcript } from "./teaching.js";
 import { policy } from "../config/grading.js";
 import { today } from "./operations.js";
 
@@ -35,12 +37,15 @@ export async function documents(user) {
   };
 }
 
-export async function studentDay(user, ids) {
-  const date = today(),
-    student = user._id,
-    course = { $in: ids };
-  const [enrollment, classes, courses, summary, submitted] = await Promise.all([
-    enrollmentFor(user),
+const schedule = batch(async (jobs) => {
+  const students = jobs.map((j) => j.student);
+  const course = { $in: jobs.flatMap((j) => j.ids) };
+  const date = jobs[0].date;
+  const [profiles, classes, courses, counts, submitted, assignments] = await Promise.all([
+    Enrollment.find({ student: { $in: students } })
+      .select("student rollNumber program section batch semester")
+      .populate("program", "code name")
+      .lean(),
     Slot.find({ course, day: new Date(date).getUTCDay() || 7 })
       .select("course start end room")
       .sort({ start: 1 })
@@ -51,32 +56,64 @@ export async function studentDay(user, ids) {
       })
       .lean(),
     Course.find({ _id: course }).select("name code").sort({ code: 1 }).lean(),
-    summaries({ student, course }, "course"),
-    Submission.distinct("assignment", { student, revision: { $ne: true } }),
-  ]);
-  const pending = {
-    course,
-    "exemptions.student": { $ne: student },
-    $or: [{ opens: null }, { opens: { $lte: date } }],
-    due: { $gte: date },
-    _id: { $nin: submitted },
-  };
-  const [due, tasks] = await Promise.all([
-    Assignment.countDocuments(pending),
-    Assignment.find(pending)
-      .select("title due course")
+    Attendance.aggregate([
+      { $match: { student: { $in: students }, course } },
+      {
+        $group: {
+          _id: { student: "$student", course: "$course", status: "$status" },
+          n: { $sum: 1 },
+        },
+      },
+    ]),
+    Submission.find({ student: { $in: students }, revision: { $ne: true } })
+      .select("student assignment")
+      .lean(),
+    Assignment.find({
+      course,
+      $or: [{ opens: null }, { opens: { $lte: date } }],
+      due: { $gte: date },
+    })
+      .select("title due course exemptions.student")
       .sort({ due: 1, _id: 1 })
-      .limit(4)
       .populate("course", "code")
       .lean(),
   ]);
-  return {
-    date,
-    enrollment,
-    classes: working(date) ? classes : [],
-    due,
-    tasks,
-    minimum: policy.attendanceMinimum,
-    attendance: courses.map((c) => ({ ...c, ...summary(c._id) })),
-  };
+  const done = new Set(submitted.map((r) => r.student + ":" + r.assignment));
+  const byCourse = new Map();
+  for (const { _id, n } of counts) {
+    const key = _id.student + ":" + _id.course;
+    if (!byCourse.has(key)) byCourse.set(key, {});
+    byCourse.get(key)[_id.status] = n;
+  }
+  return jobs.map(({ student, ids }) => {
+    const allowed = new Set(ids.map(String));
+    const owns = (c) => c && allowed.has(String(c._id));
+    const profile = profiles.find((p) => p.student.equals(student));
+    const enrollment = profile ? { ...profile } : null;
+    if (enrollment) delete enrollment.student;
+    const pending = assignments.filter(
+      (a) =>
+        owns(a.course) &&
+        !done.has(student + ":" + a._id) &&
+        !a.exemptions?.some((e) => e.student.equals(student)),
+    );
+    return {
+      date,
+      enrollment,
+      classes: classes.filter((s) => owns(s.course)),
+      due: pending.length,
+      tasks: pending
+        .slice(0, 4)
+        .map(({ _id, title, due, course }) => ({ _id, title, due, course })),
+      attendance: courses
+        .filter(owns)
+        .map((c) => ({ ...c, ...attendanceSummary(byCourse.get(student + ":" + c._id)) })),
+    };
+  });
+});
+export async function studentDay(user, ids) {
+  const date = today();
+  const day = await schedule({ student: user._id, ids, date });
+  if (day.date !== date) return studentDay(user, ids);
+  return { ...day, classes: working(date) ? day.classes : [], minimum: policy.attendanceMinimum };
 }

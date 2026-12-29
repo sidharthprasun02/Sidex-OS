@@ -3,7 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
-import { Duty, Intake, activeDuty } from "../models/Duty.js";
+import { Withdrawal, ApexDecision, Duty, Intake, activeDuty } from "../models/Duty.js";
 import { Course, Department, Enrollment, Program, StudentIdentity } from "../models/Academic.js";
 import { User } from "../models/User.js";
 import { Exam, RegisterChange } from "../models/Teaching.js";
@@ -23,6 +23,50 @@ const admin = authorize("super_admin");
 const reason = z.string().trim().min(8).max(300);
 const body = (fields) => validate(z.strictObject(fields));
 const section = forms.enrollments.shape.section;
+const apexRoles = ["vice_chancellor", "chancellor"];
+const currentDecision = () => ApexDecision.findOne().sort({ _id: -1 }).lean();
+async function apexOptions() {
+  const now = new Date();
+  const rows = await Duty.find({
+    duty: { $in: apexRoles },
+    start: { $lte: now },
+    expiry: { $gt: now },
+    revokedAt: null,
+  })
+    .populate({ path: "holder", match: { role: "admin", active: true }, select: "name" })
+    .lean();
+  return rows
+    .filter((r) => r.holder)
+    .map((r) => ({
+      id: r._id,
+      name: r.holder.name,
+      role: r.duty,
+      mandate: delegatedDuties[r.duty].mandate,
+      expiry: r.expiry,
+    }));
+}
+university.post(
+  "/apex",
+  admin,
+  body({ grant: id.nullable(), revision: z.number().int().nonnegative(), reason }),
+  async (req, res) => {
+    const { grant, revision, reason } = req.body;
+    ok(
+      res,
+      await mutate(async () => {
+        const previous = await currentDecision();
+        if ((previous?._id ?? 0) !== revision)
+          fail(409, "Authority changed. Reopen duties before saving.");
+        if ((previous?.grant?.toString() ?? null) === grant)
+          fail(409, "Choose a different authority.");
+        if (grant && !(await apexOptions()).some((r) => String(r.id) === grant))
+          fail(409, "Select an active leadership mandate.");
+        await ApexDecision.create({ _id: revision + 1, grant, issuer: req.user._id, reason });
+        return { id: String(revision + 1) };
+      }),
+    );
+  },
+);
 const staff = authorize("super_admin", "accountant", "faculty");
 university.get("/", staff, async (req, res) => {
   const manager = req.user.role === "super_admin";
@@ -37,6 +81,13 @@ university.get("/", staff, async (req, res) => {
     .lean();
   const data = { duties, academicEscalation };
   if (manager) {
+    const last = await currentDecision();
+    const options = await apexOptions();
+    data.apex = {
+      revision: last?._id ?? 0,
+      grant: options.find((o) => o.id.equals(last?.grant))?.id ?? null,
+      options,
+    };
     data.departments = await Department.find().select("name").sort({ name: 1 }).limit(200);
     data.plans = await FeePlan.find({ semester: 1 })
       .sort({ _id: -1 })
@@ -256,10 +307,12 @@ async function oversight(actor) {
 }
 university.get("/mandates", leadership, async (req, res) => {
   const grants = await oversight(req.user);
+  const last = await currentDecision();
   ok(
     res,
     grants.map((g) => ({
       id: g._id,
+      apex: apexRoles.includes(g.duty) && g._id.equals(last?.grant),
       name: g.duty.replaceAll("_", " "),
       scope: g.department?.name || "Institution",
       mandate: delegatedDuties[g.duty].mandate,
@@ -267,6 +320,111 @@ university.get("/mandates", leadership, async (req, res) => {
     })),
   );
 });
+
+const liveAcademic = () => ({
+  duty: { $in: ["acting_hod", "dean"] },
+  revokedAt: null,
+  start: { $lte: new Date() },
+  expiry: { $gt: new Date() },
+});
+async function authority(actor, grant) {
+  const active = (await oversight(actor)).find((g) => g._id.equals(grant));
+  if (!active) fail(403, "Inactive mandate.");
+  if (active.duty === "registrar") return "registrar";
+  if (apexRoles.includes(active.duty) && active._id.equals((await currentDecision())?.grant))
+    return "apex";
+  fail(403, "An active registrar or designated final authority is required.");
+}
+university.post("/withdrawals", authorize("admin"), body({ mandate: id }), async (req, res) => {
+  const registrar = (await authority(req.user, req.body.mandate)) === "registrar";
+  const active = await Duty.find(liveAcademic())
+    .select("duty holder department expiry")
+    .populate("holder department", "name")
+    .sort({ _id: -1 })
+    .limit(100)
+    .lean();
+  const rows = await Withdrawal.find(
+    registrar
+      ? { author: req.user._id }
+      : { status: "Pending", grant: { $in: active.map((d) => d._id) } },
+  )
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .populate({
+      path: "grant",
+      select: "duty holder department expiry revokedAt",
+      populate: { path: "holder department", select: "name" },
+    })
+    .lean();
+  ok(res, {
+    active: registrar ? active : [],
+    rows: rows.map((r) => ({
+      ...r,
+      canReview: !registrar && !r.author.equals(req.user._id),
+      inactive: !r.grant || !!r.grant.revokedAt || r.grant.expiry <= new Date(),
+    })),
+  });
+});
+university.post(
+  "/withdraw",
+  authorize("admin"),
+  body({ mandate: id, grant: id, reason }),
+  async (req, res) => {
+    const { mandate, grant, reason } = req.body;
+    ok(
+      res,
+      await mutate(async () => {
+        if ((await authority(req.user, mandate)) !== "registrar") fail(403, "Registrar required.");
+        if (!(await Duty.exists({ _id: grant, ...liveAcademic() })))
+          fail(409, "Duty is no longer eligible.");
+        if (await Withdrawal.exists({ grant, status: "Pending" }))
+          fail(409, "Already awaiting review.");
+        const request = await Withdrawal.create({ grant, mandate, author: req.user._id, reason });
+        return { id: request.id };
+      }),
+    );
+  },
+);
+university.post(
+  "/resolve-withdrawal",
+  authorize("admin"),
+  body({ mandate: id, request: id, approve: z.boolean(), reason }),
+  async (req, res) => {
+    const { mandate, request, approve, reason } = req.body;
+    ok(
+      res,
+      await mutate(async () => {
+        if ((await authority(req.user, mandate)) !== "apex")
+          fail(403, "Designated final authority required.");
+        const row = await Withdrawal.findOne({ _id: request, status: "Pending" });
+        if (!row) fail(409, "Request unavailable or already reviewed.");
+        if (row.author.equals(req.user._id)) fail(403, "An independent reviewer is required.");
+        const grant = await Duty.findOne({ _id: row.grant, ...liveAcademic() });
+        if (!grant) fail(409, "This duty is no longer active.");
+        if (approve) {
+          if (
+            !(await Duty.exists({
+              _id: row.mandate,
+              ...activeDuty({ _id: row.author }, "registrar"),
+            })) ||
+            !(await User.exists({ _id: row.author, active: true, role: "admin" }))
+          )
+            fail(409, "Registrar mandate ended. Reject and request a new review.");
+          grant.revokedAt = new Date();
+          grant.revokedBy = req.user._id;
+          grant.revocation = reason;
+          await grant.save();
+        }
+        row.status = approve ? "Approved" : "Rejected";
+        row.reviewer = req.user._id;
+        row.authority = mandate;
+        row.decision = reason;
+        await row.save();
+        return { id: row.id };
+      }),
+    );
+  },
+);
 university.post("/oversight", leadership, body({ grant: id }), async (req, res) => {
   const grant = (await oversight(req.user)).find((g) => String(g._id) === req.body.grant);
   if (!grant) fail(403, "Inactive mandate.");

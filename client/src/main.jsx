@@ -7,7 +7,7 @@ import { useAuth } from "./hooks/useAuth";
 import AccountForm from "./features/auth/AccountForm";
 import ProtectedRoute from "./routes/ProtectedRoute";
 import Shell from "./components/layout/Shell";
-import Teaching from "./features/teaching/Teaching";
+const Teaching = lazy(() => import("./features/teaching/Teaching"));
 import { lazy, Suspense } from "react";
 const Services = lazy(() => import("./pages/Services"));
 const Exams = lazy(() => import("./features/exams/Exams"));
@@ -20,17 +20,23 @@ const Registry = lazy(() => import("./features/registry/Registry"));
 const Institution = lazy(() => import("./features/institution/Institution"));
 const PublicOffice = lazy(() => import("./features/registry/PublicOffice"));
 import { teachingMenu } from "./features/teaching/data";
-import Directory from "./features/registrar/Directory";
+const Directory = lazy(() => import("./features/registrar/Directory"));
 import { registry } from "./features/registrar/resources";
-import Inbox from "./features/inbox/Inbox";
-import { Dashboard, Profile, Access, SettingsPage, DocumentsPage } from "./pages/Workspace";
+const Inbox = lazy(() => import("./features/inbox/Inbox"));
+const workspacePage = (name) =>
+  lazy(async () => ({ default: (await import("./pages/Workspace"))[name] }));
+const Dashboard = workspacePage("Dashboard"),
+  Profile = workspacePage("Profile"),
+  Access = workspacePage("Access"),
+  SettingsPage = workspacePage("SettingsPage"),
+  DocumentsPage = workspacePage("DocumentsPage");
 import "./styles.css";
 import "./interface.css";
 import "./tokens.css";
-import Operations from "./features/operations/Operations";
+const Operations = lazy(() => import("./features/operations/Operations"));
 import { opsMenu } from "./features/operations/menu";
-import Administration from "./features/academics/Administration";
-import Performance from "./features/academics/Performance";
+const Administration = lazy(() => import("./features/academics/Administration"));
+const Performance = lazy(() => import("./features/academics/Performance"));
 // The portal uses short, static routes. Bound incoming paths before mounting Router v6.
 const platformHost = import.meta.env.VITE_PLATFORM_ORIGIN === location.origin;
 const platformPath = location.pathname === "/platform";

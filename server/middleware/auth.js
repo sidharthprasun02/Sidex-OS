@@ -1,3 +1,4 @@
+import { batch } from "../utils/coalesce.js";
 import { current } from "../config/tenant.js";
 import jwt from "jsonwebtoken";
 import { Session } from "../models/Session.js";
@@ -5,6 +6,32 @@ import { User } from "../models/User.js";
 import { can } from "../config/permissions.js";
 import { fail } from "../utils/http.js";
 
+const lookup = batch(async (claims) => {
+  const sessions = await Session.find({
+    _id: { $in: claims.map((c) => c.sid) },
+    expiresAt: { $gt: new Date() },
+  })
+    .select("user version expiresAt")
+    .lean();
+  const users = await User.find({ _id: { $in: sessions.map((s) => s.user) }, active: true })
+    .select("+credentialVersion")
+    .lean();
+  const bySession = new Map(sessions.map((s) => [String(s._id), s]));
+  const byUser = new Map(users.map((u) => [String(u._id), u]));
+  return claims.map((c) => {
+    const s = bySession.get(c.sid),
+      u = byUser.get(c.sub);
+    if (
+      !s ||
+      !u ||
+      String(s.user) !== c.sub ||
+      s.version !== u.credentialVersion ||
+      s.expiresAt <= new Date()
+    )
+      return null;
+    return User.hydrate(u);
+  });
+});
 export const authenticate = (config) => async (req, res, next) => {
   let claims;
   try {
@@ -17,22 +44,12 @@ export const authenticate = (config) => async (req, res, next) => {
     fail(401, "Please sign in again.");
   }
   if (claims.tenant !== current()?.tenant._id) fail(401, "Sign in to this institution.");
-  const session = await Session.findOne({
-    _id: claims.sid,
-    user: claims.sub,
-    expiresAt: { $gt: new Date() },
-  })
-    .select("version")
-    .lean();
-  if (!session) fail(401, "Session expired.");
-  const user = await User.findOne({
-    _id: claims.sub,
-    active: true,
-    credentialVersion: session.version,
-  }).select("+credentialVersion");
+  if (![claims.sid, claims.sub].every((x) => typeof x === "string" && /^[a-f0-9]{24}$/.test(x)))
+    fail(401, "Invalid session.");
+  const user = await lookup(claims);
   if (!user) fail(401, "Session expired.");
   req.user = user;
-  req.sessionId = String(session._id);
+  req.sessionId = claims.sid;
   next();
 };
 export function requireChanged(req, res, next) {
