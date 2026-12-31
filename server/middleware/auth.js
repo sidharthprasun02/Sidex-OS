@@ -1,6 +1,7 @@
 import { batch } from "../utils/coalesce.js";
 import { current } from "../config/tenant.js";
 import jwt from "jsonwebtoken";
+import { createSecretKey } from "node:crypto";
 import { Session } from "../models/Session.js";
 import { User } from "../models/User.js";
 import { can } from "../config/permissions.js";
@@ -32,25 +33,28 @@ const lookup = batch(async (claims) => {
     return User.hydrate(u);
   });
 });
-export const authenticate = (config) => async (req, res, next) => {
-  let claims;
-  try {
-    claims = jwt.verify(req.get("authorization")?.match(/^Bearer (\S+)$/)?.[1], config.JWT_SECRET, {
-      algorithms: ["HS256"],
-      issuer: "campus-api",
-      audience: "campus-web",
-    });
-  } catch {
-    fail(401, "Please sign in again.");
-  }
-  if (claims.tenant !== current()?.tenant._id) fail(401, "Sign in to this institution.");
-  if (![claims.sid, claims.sub].every((x) => typeof x === "string" && /^[a-f0-9]{24}$/.test(x)))
-    fail(401, "Invalid session.");
-  const user = await lookup(claims);
-  if (!user) fail(401, "Session expired.");
-  req.user = user;
-  req.sessionId = claims.sid;
-  next();
+export const authenticate = (config) => {
+  const key = createSecretKey(Buffer.from(config.JWT_SECRET, "utf8"));
+  return async (req, res, next) => {
+    let claims;
+    try {
+      claims = jwt.verify(req.get("authorization")?.match(/^Bearer (\S+)$/)?.[1], key, {
+        algorithms: ["HS256"],
+        issuer: "campus-api",
+        audience: "campus-web",
+      });
+    } catch {
+      fail(401, "Please sign in again.");
+    }
+    if (claims.tenant !== current()?.tenant._id) fail(401, "Sign in to this institution.");
+    if (![claims.sid, claims.sub].every((x) => typeof x === "string" && /^[a-f0-9]{24}$/.test(x)))
+      fail(401, "Invalid session.");
+    const user = await lookup(claims);
+    if (!user) fail(401, "Session expired.");
+    req.user = user;
+    req.sessionId = claims.sid;
+    next();
+  };
 };
 export function requireChanged(req, res, next) {
   if (req.user.mustChangePassword) fail(403, "Change your temporary password first.");

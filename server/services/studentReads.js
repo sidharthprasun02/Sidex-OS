@@ -64,15 +64,21 @@ export const currentCourses = batch(async (ids) => {
     .select("department program batch semester section elective electiveTerm code name")
     .sort({ code: 1 })
     .lean();
-  return filters.map(({ $or: choices, ...fields }) =>
-    courses.filter((c) => {
-      const matches = (where) =>
-        Object.entries(where).every(([key, val]) =>
-          val === null ? c[key] == null : String(c[key]) === String(val),
-        );
-      return choices && matches(fields) && choices.some(matches);
-    }),
-  );
+  const matchesByFilter = new Map();
+  for (const [key, filter] of unique) {
+    const { $or: choices, ...fields } = filter;
+    matchesByFilter.set(
+      key,
+      courses.filter((c) => {
+        const matches = (where) =>
+          Object.entries(where).every(([key, val]) =>
+            val === null ? c[key] == null : String(c[key]) === String(val),
+          );
+        return choices && matches(fields) && choices.some(matches);
+      }),
+    );
+  }
+  return filters.map((f) => [...matchesByFilter.get(JSON.stringify(f))]);
 });
 export const marksFor = batch(async (jobs) => {
   const owned = byOwner(await Mark.find({ student: { $in: jobs.map((j) => j.student) } }).lean());

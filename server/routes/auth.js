@@ -35,7 +35,7 @@ import { services } from "./services.js";
 import { track } from "../services/audit.js";
 import { operations } from "./operations.js";
 import { paymentRoutes } from "./payments.js";
-import { overview } from "../services/overview.js";
+import { overview, upcomingForStudent } from "../services/overview.js";
 
 const email = z.string().trim().email().max(254).toLowerCase();
 const secret = z
@@ -154,7 +154,11 @@ export function routes(config, gateway) {
     authorize(...roles),
     checkPermission("dashboard", "read"),
     async (req, res) => {
-      const [summary, extra] = await Promise.all([overview(req.user), daily(req.user, config)]);
+      const schedule = req.user.role === "student" ? upcomingForStudent(req.user) : null;
+      const [summary, extra] = await Promise.all([
+        overview(req.user, schedule),
+        daily(req.user, config, schedule),
+      ]);
       if (extra.admissions)
         summary.metrics["Pending approvals"] =
           (summary.metrics["Service requests"] || 0) +

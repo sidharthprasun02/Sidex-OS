@@ -1,5 +1,7 @@
 // Local, disposable smoke measurements. No external URI, server or credentials accepted.
 import os from "node:os";
+import { Agent } from "node:http";
+import { once } from "node:events";
 import mongoose from "mongoose";
 import request from "supertest";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
@@ -36,7 +38,32 @@ if (!stages.some(([n]) => n === max)) throw Error("Choose 1000, 5000, 10000, 150
 const misses = [];
 const start = performance.now();
 const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
+// Default retains the historical Supertest baseline. A single loopback listener
+// isolates the cost of creating a separate HTTP server for every request.
+let listener;
+const clients = [];
 try {
+  if (process.argv.includes("--shared-http")) {
+    listener = app.listen({ port: 0, host: "127.0.0.1", backlog: 2048 });
+    await once(listener, "listening");
+  }
+  const endpoint = listener ? "http://127.0.0.1:" + listener.address().port : app;
+  const makeRequest = (index, method, path) => {
+    const r = request(endpoint)[method](path);
+    if (!listener) return r;
+    clients[index] ??= new Agent({ keepAlive: true, maxSockets: 1 });
+    return r.agent(clients[index]).set("Connection", "keep-alive");
+  };
+  async function warmSockets(n) {
+    // Open one socket per simulated user in small waves before the measured burst.
+    if (!listener) return;
+    for (let i = 0; i < n; i += 32)
+      await Promise.all(
+        Array.from({ length: Math.min(32, n - i) }, (_, offset) =>
+          makeRequest(i + offset, "get", "/health").expect(200),
+        ),
+      );
+  }
   await mongoose.connect(db.getUri("sidex_disposable_bench"), { maxPoolSize: 50 });
   await initAcademic();
   const mongo = mongoose.connection.db;
@@ -44,6 +71,7 @@ try {
   mongoose.connection.getClient().on("connectionCheckedOut", (e) => waits.push(e.durationMS));
   console.log(
     JSON.stringify({
+      listener: listener ? "shared-loopback" : "per-request",
       cpu: os.cpus()[0].model,
       cores: os.cpus().length,
       ramGiB: Math.round(os.totalmem() / 2 ** 30),
@@ -131,6 +159,7 @@ try {
     }
     while (tokens.length < concurrency) tokens.push(await token(students[tokens.length]));
     async function run(path, n, period) {
+      await warmSockets(n);
       waits.length = 0;
       const before = mutationStats.retries;
       const begin = performance.now();
@@ -141,8 +170,7 @@ try {
           let r;
           for (let attempt = 0; attempt <= 5; attempt++) {
             r = period
-              ? await request(app)
-                  .post("/api/attendance")
+              ? await makeRequest(i, "post", "/api/attendance")
                   .set("Origin", config.CLIENT_ORIGIN)
                   .auth(staff, { type: "bearer" })
                   .send({
@@ -153,9 +181,7 @@ try {
                       .slice(i * 60, i * 60 + 60)
                       .map((u) => ({ student: u.id, version: null, status: "Present" })),
                   })
-              : await request(app)
-                  .get("/api/" + path)
-                  .auth(tokens[i], { type: "bearer" });
+              : await makeRequest(i, "get", "/api/" + path).auth(tokens[i], { type: "bearer" });
             if (!period || r.status !== 503 || r.body.error?.code !== "REGISTER_BUSY") break;
             busyResponses++;
             if (attempt === 5) break;
@@ -270,6 +296,8 @@ try {
   console.log(JSON.stringify({ latencyMisses: misses }));
   if (misses.length && process.argv.includes("--strict")) process.exitCode = 2;
 } finally {
+  for (const client of clients) client.destroy();
+  if (listener?.listening) await new Promise((resolve) => listener.close(resolve));
   await mongoose.disconnect();
   await db.stop();
 }

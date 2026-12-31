@@ -513,3 +513,93 @@ AMD Ryzen 5 7520U with Radeon Graphics, 8 logical processors, 15 GiB RAM, Node v
 | 30000 | attendance | 500 | 49.4 | 5497 | 9923 | 10109 | 0 | 1013 | 0 | 502 | 0 | 42.5 | 30000 |
 
 Decision. Synthetic demo only. No staging, pilot or production approval. Next optimise high-concurrency dashboard reads and register throughput before any capacity claim. Independent accessibility testing, authority and compliance sign-off, retention and external file recovery, worker crash drills, real infrastructure recovery, verified delivery and merchant onboarding remain open. No paid services, production changes or hosted tests.
+
+## Concurrent access and delivery recovery after 8d00a51
+
+### Dashboard and registers
+
+- server/middleware/auth.js prepares the HS256 verification key once per configured middleware. Verification still checks algorithm, issuer, audience, tenant, session expiry, active account and credential version on every request. Restart to load rotated configuration.
+- server/routes/auth.js and server/services/overview.js, dashboard.js and studentReads.js reuse overlapping event reads per database, return personal exam counts and details from the same scoped aggregation, and share course matching within one request batch. No completed student response is cached. Faculty incomplete-mark counts now bind the actual student, batch, semester and section using MongoDB lookup variables.
+- server/services/firstRegisters.js groups ordinary sections by programme, intake year and semester in the existing transaction. Elective courses and cohorts with matching transfer histories retain individual date-aware queries. Up to 48 first registers share a transaction, with at most 512 accepted initial requests per database per process. Other register changes retain the 150 limit. The larger queue exchanges earlier refusals for more outstanding requests. Verify memory on the target environment before approval. No changes to the exact 24-hour deadline, actor, roster or audit requirements.
+- server/tests/teaching.test.js checks two sections, an exam with one eligible student and withheld results. server/tests/notice-worker.mjs exits inside a mock transport before the acknowledgement. A live lease must prevent delivery, then a second process attempts recovery after simulated expiry using the identical provider idempotency key. A real provider must independently honour this key. No outgoing email.
+
+No data migration, new configuration variables or new packages. Use the existing local replica and Node 24 dependencies. Revert the application commit after draining requests to restore prior behaviour. Keep written register clocks and audit records intact. No production actions or paid resources.
+
+### Identical baseline workload
+
+From server run node benchmark.mjs 30000 --strict. Compared with 8d00a51, at 500 concurrent requests attendance p95 went from 9,923 to 3,345 ms, dashboard from 2,737 to 2,170 ms, fees from 1,387 to 1,410 ms and marks from 1,412 to 1,365 ms. At 250, register p95 moved from 2,975 to 1,422 ms. The earlier queue refusals fell to zero. Reads varied between runs. This is one burst per scenario with client and server on the same PC. The strict run exited 2 with seven latency misses. All correctness checks passed.
+
+Startup 2769 ms. Times are milliseconds. One-request rows are startup probes. Final errors, busy replies and database retries are reported separately. Machine AMD Ryzen 5 7520U with Radeon Graphics, 8 logical CPUs, 15 GiB RAM, Node v24.24.0.
+
+| Students | Request | Concurrent | Requests/s | p50 | p95 | p99 | Final errors | Busy | Retries | RSS MiB | Pool p95 | DB MiB | Writes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1000 | dashboard | 1 | 5.8 | 173 | 173 | 173 | 0 | 0 | 0 | 175 | 0 | 0.9 | 0 |
+| 1000 | dashboard | 10 | 51.2 | 191 | 194 | 194 | 0 | 0 | 0 | 177 | 0 | 0.9 | 0 |
+| 1000 | fees | 10 | 154.6 | 62 | 64 | 64 | 0 | 0 | 0 | 178 | 0 | 0.9 | 0 |
+| 1000 | marks/mine | 10 | 103.3 | 93 | 97 | 97 | 0 | 0 | 0 | 180 | 0 | 0.9 | 0 |
+| 1000 | attendance | 10 | 56.9 | 172 | 174 | 174 | 0 | 0 | 0 | 193 | 0 | 1.1 | 600 |
+| 5000 | dashboard | 1 | 7.2 | 139 | 139 | 139 | 0 | 0 | 0 | 278 | 0 | 4.6 | 0 |
+| 5000 | dashboard | 50 | 117.8 | 407 | 422 | 423 | 0 | 0 | 0 | 280 | 0 | 4.6 | 0 |
+| 5000 | fees | 50 | 239.6 | 194 | 206 | 208 | 0 | 0 | 0 | 279 | 0 | 4.6 | 0 |
+| 5000 | marks/mine | 50 | 220.4 | 215 | 224 | 225 | 0 | 0 | 0 | 280 | 0 | 4.6 | 0 |
+| 5000 | attendance | 50 | 152.8 | 281 | 288 | 323 | 0 | 0 | 0 | 280 | 1 | 5.5 | 3000 |
+| 10000 | dashboard | 1 | 6.7 | 150 | 150 | 150 | 0 | 0 | 0 | 296 | 0 | 10 | 0 |
+| 10000 | dashboard | 100 | 176.4 | 540 | 564 | 565 | 0 | 0 | 0 | 298 | 0 | 10 | 0 |
+| 10000 | fees | 100 | 303.8 | 286 | 323 | 326 | 0 | 0 | 0 | 300 | 1 | 10 | 0 |
+| 10000 | marks/mine | 100 | 306.2 | 297 | 322 | 324 | 0 | 0 | 0 | 300 | 0 | 10 | 0 |
+| 10000 | attendance | 100 | 157.4 | 574 | 589 | 630 | 0 | 0 | 0 | 312 | 0 | 11.7 | 6000 |
+| 15000 | dashboard | 1 | 6 | 166 | 166 | 166 | 0 | 0 | 0 | 338 | 0 | 16.2 | 0 |
+| 15000 | dashboard | 250 | 137.6 | 1607 | 1801 | 1811 | 0 | 0 | 0 | 341 | 1 | 16.2 | 0 |
+| 15000 | fees | 250 | 250.9 | 921 | 987 | 993 | 0 | 0 | 0 | 339 | 0 | 16.2 | 0 |
+| 15000 | marks/mine | 250 | 362 | 588 | 680 | 687 | 0 | 0 | 0 | 340 | 0 | 16.2 | 0 |
+| 15000 | attendance | 250 | 166.5 | 1094 | 1422 | 1483 | 0 | 0 | 0 | 344 | 2 | 20.5 | 15000 |
+| 30000 | dashboard | 1 | 6.4 | 157 | 157 | 157 | 0 | 0 | 0 | 447 | 1 | 34 | 0 |
+| 30000 | dashboard | 500 | 227 | 2031 | 2170 | 2177 | 0 | 0 | 0 | 454 | 0 | 34 | 0 |
+| 30000 | fees | 500 | 343.3 | 1290 | 1410 | 1449 | 0 | 0 | 0 | 452 | 0 | 34 | 0 |
+| 30000 | marks/mine | 500 | 362.4 | 1193 | 1365 | 1373 | 0 | 0 | 0 | 453 | 0 | 34 | 0 |
+| 30000 | attendance | 500 | 144.2 | 2545 | 3345 | 3443 | 0 | 0 | 0 | 459 | 3 | 42.5 | 30000 |
+
+
+### Preconnected HTTP diagnostic
+
+From server run node benchmark.mjs 30000 --strict --shared-http. The first two diagnostic attempts failed with ECONNREFUSED opening 250 simultaneous sockets on this Windows host. Increasing the listener backlog alone did not resolve it. The optional mode opens one local keep-alive agent per simulated client and sends health requests in waves of 32 before measuring simultaneous API requests. This excludes connection establishment from the timed burst. It does not demonstrate the ability to accept 500 cold connections. The original mode remains the default. No request counts, ownership checks or latency thresholds were relaxed.
+
+The preconnected run exited 2 with one miss at 500 simultaneous 60-student registers. Dashboard, fee history, marks and attendance met targets through 250 concurrent users. This measures a disposable replica on one machine, without hosted networking, provider quotas or real tenant traffic.
+
+Startup 2751 ms. Times are milliseconds. One-request rows are startup probes. Final errors, busy replies and database retries are reported separately. Machine AMD Ryzen 5 7520U with Radeon Graphics, 8 logical CPUs, 15 GiB RAM, Node v24.24.0.
+
+| Students | Request | Concurrent | Requests/s | p50 | p95 | p99 | Final errors | Busy | Retries | RSS MiB | Pool p95 | DB MiB | Writes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1000 | dashboard | 1 | 6 | 168 | 168 | 168 | 0 | 0 | 0 | 198 | 0 | 0.9 | 0 |
+| 1000 | dashboard | 10 | 65.8 | 151 | 152 | 152 | 0 | 0 | 0 | 199 | 0 | 0.9 | 0 |
+| 1000 | fees | 10 | 217.7 | 45 | 46 | 46 | 0 | 0 | 0 | 199 | 0 | 0.9 | 0 |
+| 1000 | marks/mine | 10 | 113.2 | 87 | 88 | 88 | 0 | 0 | 0 | 199 | 1 | 0.9 | 0 |
+| 1000 | attendance | 10 | 64.8 | 152 | 153 | 153 | 0 | 0 | 0 | 200 | 0 | 1.1 | 600 |
+| 5000 | dashboard | 1 | 6.8 | 146 | 146 | 146 | 0 | 0 | 0 | 270 | 0 | 4.6 | 0 |
+| 5000 | dashboard | 50 | 201.3 | 244 | 247 | 248 | 0 | 0 | 0 | 271 | 0 | 4.6 | 0 |
+| 5000 | fees | 50 | 725.9 | 66 | 68 | 68 | 0 | 0 | 0 | 270 | 0 | 4.6 | 0 |
+| 5000 | marks/mine | 50 | 536.7 | 90 | 92 | 93 | 0 | 0 | 0 | 270 | 1 | 4.6 | 0 |
+| 5000 | attendance | 50 | 112.8 | 386 | 395 | 440 | 0 | 0 | 0 | 271 | 0 | 5.5 | 3000 |
+| 10000 | dashboard | 1 | 7.3 | 137 | 137 | 137 | 0 | 0 | 0 | 310 | 0 | 10 | 0 |
+| 10000 | dashboard | 100 | 268 | 368 | 371 | 372 | 0 | 0 | 0 | 313 | 0 | 10 | 0 |
+| 10000 | fees | 100 | 994.3 | 96 | 99 | 100 | 0 | 0 | 0 | 314 | 0 | 10 | 0 |
+| 10000 | marks/mine | 100 | 927.4 | 103 | 106 | 107 | 0 | 0 | 0 | 317 | 1 | 10 | 0 |
+| 10000 | attendance | 100 | 236.5 | 382 | 383 | 418 | 0 | 0 | 0 | 323 | 1 | 11.7 | 6000 |
+| 15000 | dashboard | 1 | 7 | 143 | 143 | 143 | 0 | 0 | 0 | 368 | 0 | 16.2 | 0 |
+| 15000 | dashboard | 250 | 439.7 | 557 | 566 | 567 | 0 | 0 | 0 | 377 | 0 | 16.2 | 0 |
+| 15000 | fees | 250 | 1502.2 | 158 | 165 | 165 | 0 | 0 | 0 | 379 | 0 | 16.2 | 0 |
+| 15000 | marks/mine | 250 | 1608.6 | 144 | 153 | 154 | 0 | 0 | 0 | 384 | 0 | 16.2 | 0 |
+| 15000 | attendance | 250 | 277.2 | 569 | 847 | 891 | 0 | 0 | 0 | 402 | 2 | 20.5 | 15000 |
+| 30000 | dashboard | 1 | 7.4 | 135 | 135 | 135 | 0 | 0 | 0 | 425 | 0 | 34 | 0 |
+| 30000 | dashboard | 500 | 582.2 | 817 | 854 | 856 | 0 | 0 | 0 | 432 | 0 | 34 | 0 |
+| 30000 | fees | 500 | 1593.6 | 291 | 308 | 309 | 0 | 0 | 0 | 434 | 0 | 34 | 0 |
+| 30000 | marks/mine | 500 | 1782.9 | 255 | 273 | 276 | 0 | 0 | 0 | 439 | 0 | 34 | 0 |
+| 30000 | attendance | 500 | 270.2 | 1169 | 1757 | 1826 | 0 | 0 | 0 | 510 | 2 | 42.5 | 30000 |
+
+### Checks and release decision
+
+From server, node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand passed 111 tests across 10 suites in 144.336 seconds. This included the two-process notification test and the dashboard regression. The optional HTTP diagnostic was added afterwards and run separately. All operational testing used synthetic records.
+
+ESLint passed in both packages. From client, node --test tests/*.test.js passed 37 tests. From the root, node demo.mjs --test built the synthetic frontend and passed both local Chrome workflows on ports 4176 and 4177.
+
+Decision. Local demonstration only. The measured bursts still miss strict latency targets. Repeat mixed workloads with real deployment constraints before approving capacity. Remaining work includes formal authority and reporting rules, evidence retention and private file recovery, independent accessibility testing, hosted recovery objectives, provider delivery verification, merchant onboarding and institutional sign-off. No hosted settings or production records changed.

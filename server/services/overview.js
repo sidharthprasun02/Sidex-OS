@@ -19,6 +19,7 @@ import { Attendance, Mark } from "../models/Teaching.js";
 import { courseIds, feeScope, noticesFor, today } from "./operations.js";
 // Keep the exact audience expression for each student, including authorship.
 // Only counts leave MongoDB. Each facet produces at most one small document.
+const moneyFormat = new Intl.NumberFormat("en-IN");
 const studentNotices = batch(async (filters) => {
   if (filters.length === 1) return [await Notice.countDocuments(filters[0])];
   const facets = Object.fromEntries(
@@ -38,20 +39,47 @@ const openings = together(() =>
 );
 const count = async (load, user, where) =>
   (await load(user._id, [{ $match: where }, { $count: "n" }]))[0]?.n ?? 0;
-export async function overview(user) {
+export async function upcomingForStudent(user) {
+  const date = today();
+  const groups = await Promise.all(
+    exams.map((load) =>
+      load(user._id, [
+        { $match: { phase: "Scheduled", date: { $gte: date } } },
+        {
+          $facet: {
+            count: [{ $count: "n" }],
+            items: [
+              { $sort: { date: 1, start: 1, _id: 1 } },
+              { $limit: 5 },
+              { $project: { title: 1, date: 1, start: 1, room: 1 } },
+            ],
+          },
+        },
+      ]),
+    ),
+  );
+  const rows = groups.flat();
+  return {
+    count: rows.reduce((sum, r) => sum + (r.count[0]?.n ?? 0), 0),
+    items: rows
+      .flatMap((r) => r.items)
+      .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))
+      .slice(0, 5),
+  };
+}
+export async function overview(user, studentSchedule) {
   const metrics = {},
     charts = [];
   const allowed = (resource) => enabled(resource) && can(user.role, resource, "read");
   const student = user.role === "student";
+  const coursesPending = student && allowed("assignments") ? currentCourses(user._id) : null;
   let currentIds;
   const counters = {};
   const now = today(),
     yesterday = new Date(Date.parse(now) - 86400000).toISOString().slice(0, 10),
     trends = {};
   if (student)
-    counters["Upcoming exams"] = Promise.all(
-      exams.map((load) => count(load, user, { phase: "Scheduled", date: { $gte: now } })),
-    ).then(([a, b]) => a + b);
+    counters["Upcoming exams"] = (studentSchedule ?? upcomingForStudent(user)).then((s) => s.count);
   if (user.role === "accountant") {
     for (const kind of ["Transfer", "Scholarship"]) {
       counters[kind + " requests"] = Invoice.aggregate([
@@ -151,14 +179,13 @@ export async function overview(user) {
       ? AcademicTerm.findOne({ start: { $lte: now }, end: { $gte: now } }).lean()
       : undefined,
     ...Object.values(counters),
+    coursesPending,
   ]);
   Object.keys(counters).forEach((key, i) => {
     metrics[key] = counts[i];
   });
   if (allowed("assignments")) {
-    const ids = student
-      ? (await currentCourses(user._id)).map((c) => c._id)
-      : await courseIds(user);
+    const ids = student ? (await coursesPending).map((c) => c._id) : await courseIds(user);
     if (student) currentIds = ids;
     const records = student ? { student: user._id } : { course: { $in: ids } };
     metrics["Courses"] = ids.length;
@@ -191,22 +218,24 @@ export async function overview(user) {
         .select("title due course")
         .populate("course", "code section semester")
         .lean();
-      const work = await Submission.aggregate([
-        {
-          $match: {
-            ...(student ? { student: user._id } : {}),
-            revision: { $ne: true },
-            assignment: { $in: deadlines.map((t) => t._id) },
-          },
-        },
-        {
-          $group: {
-            _id: "$assignment",
-            count: { $sum: 1 },
-            reviewed: { $sum: { $cond: [{ $isNumber: "$score" }, 1, 0] } },
-          },
-        },
-      ]);
+      const work = !deadlines.length
+        ? []
+        : await Submission.aggregate([
+            {
+              $match: {
+                ...(student ? { student: user._id } : {}),
+                revision: { $ne: true },
+                assignment: { $in: deadlines.map((t) => t._id) },
+              },
+            },
+            {
+              $group: {
+                _id: "$assignment",
+                count: { $sum: 1 },
+                reviewed: { $sum: { $cond: [{ $isNumber: "$score" }, 1, 0] } },
+              },
+            },
+          ]);
       for (const task of deadlines) {
         const counts = work.find((w) => String(w._id) === String(task._id));
         task.pending = (counts?.count || 0) - (counts?.reviewed || 0);
@@ -317,7 +346,7 @@ export async function overview(user) {
       student ? feesFor(user._id, collections({}, 6).pipeline()) : collections(match, 6),
       student ? [] : collections(match, 2, true),
     ]);
-    const format = (n) => "₹" + (n / 100).toLocaleString("en-IN");
+    const format = (n) => "₹" + moneyFormat.format(n / 100);
     if (!student) {
       const net = (d) => latest.find((r) => r._id === d)?.collected || 0,
         a = net(now),

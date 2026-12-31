@@ -1,4 +1,6 @@
 import { beforeAll, afterAll, test, expect } from "@jest/globals";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { createHmac } from "node:crypto";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
@@ -131,6 +133,17 @@ test("concurrent student dashboards enforce course audiences, expiry, withheld r
       { student: users.student, course: c2 },
     ].map((data) => ({ ...data, internal: 20, external: 42, updatedBy: users.faculty })),
   );
+  const upcoming = await Exam.create({
+    course: c3,
+    title: "Private sitting",
+    date: "2099-03-04",
+    start: "09:00",
+    end: "10:00",
+    room: "Test",
+    capacity: 1,
+    updatedBy: users.faculty,
+    candidates: [{ student, rollNumber: "STUDENT2", seat: 1 }],
+  });
   const invoices = await Invoice.insertMany(
     [student, users.student].map((student, i) => ({
       student,
@@ -140,11 +153,15 @@ test("concurrent student dashboards enforce course audiences, expiry, withheld r
     })),
   );
   try {
+    expect((await get("faculty", "dashboard")).daily.partialMarks).toBe(1);
     await Promise.all(
       ["student", "student2", "student", "student2"].map(async (role, i) => {
         const [dash, fees, grades] = await Promise.all(
           ["dashboard", "fees", "marks/mine"].map((url) => get(role, url)),
         );
+        expect(dash.metrics["Upcoming exams"]).toBe(i % 2);
+        expect(dash.daily.exams.map((e) => e.title)).toEqual(i % 2 ? ["Private sitting"] : []);
+        expect(dash.daily.exams[0]?.candidates).toBeUndefined();
         expect(dash.metrics.Notices).toBe(i % 2 ? 1 : 2);
         expect(dash.day.enrollment.rollNumber).toBe(role.toUpperCase());
         expect(fees.items.map((r) => r.title)).toEqual(["Private bill " + (i % 2 ? 0 : 1)]);
@@ -157,6 +174,7 @@ test("concurrent student dashboards enforce course audiences, expiry, withheld r
   } finally {
     await Enrollment.updateOne({ student }, { $set: { section: "A" } });
     for (const [Model, rows] of [
+      [Exam, [upcoming]],
       [Notice, notices],
       [Mark, marks],
       [Invoice, invoices],
@@ -1606,6 +1624,29 @@ test("opt-in email respects targeting and expiry and does not send twice", async
   await dispatch(settings, send);
   expect(out).toHaveLength(0);
   await Notice.create({ ...fields, role: "parent" });
+  await Subscription.updateOne({ user: users.parent }, { checked: time });
+  const worker = (mode) =>
+    spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./notice-worker.mjs", import.meta.url)),
+        db.getUri("sidex_payment_sandbox"),
+        mode,
+      ],
+      { encoding: "utf8", timeout: 15000 },
+    );
+  const interrupted = worker("crash");
+  expect(interrupted.stderr).not.toMatch(/Error:/);
+  expect(interrupted.status).toBe(73);
+  expect(interrupted.stdout.trim()).toMatch(/^notice-/);
+  await dispatch(settings, send);
+  expect(out).toHaveLength(0);
+  await Subscription.updateOne({ user: users.parent }, { noticeLease: new Date(0) });
+  const recovered = worker("recover");
+  expect(recovered.status).toBe(0);
+  expect(recovered.stdout).toBe(interrupted.stdout);
+  await dispatch(settings, send);
+  expect(out).toHaveLength(0);
   await Subscription.updateOne({ user: users.parent }, { checked: time });
   await dispatch(settings, send);
   await dispatch(settings, send);

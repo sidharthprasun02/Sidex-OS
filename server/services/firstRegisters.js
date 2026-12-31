@@ -29,7 +29,9 @@ export function firstRegister(actor, kind, input) {
     groups.tail = Promise.resolve();
     queues.set(db, groups);
   }
-  if (groups.depth >= 150)
+  // At most 512 validated submissions per tenant, processed in serial transactions
+  // of at most 48 registers. Excess callers receive the pre-write retry code.
+  if (groups.depth >= 512)
     fail(503, "Too many pending register saves. Retry shortly.", "REGISTER_BUSY");
   const key = JSON.stringify([input.date, input.period, active().version]);
   let group = groups.get(key);
@@ -51,12 +53,49 @@ export function firstRegister(actor, kind, input) {
   groups.depth++;
   const job = { actor, input };
   group.jobs.push(job);
-  if (group.jobs.length >= 32) groups.delete(key);
+  if (group.jobs.length >= 48) groups.delete(key);
   return group.task
     .then((saved) => saved.has(job))
     .finally(() => {
       groups.depth--;
     });
+}
+// One indexed read for ordinary parallel sections. Historical transfers and
+// electives keep the full date-sensitive membership predicate.
+async function rostersFor(courses, date) {
+  const rosters = new Map(),
+    groups = new Map();
+  for (const c of courses) {
+    if (c.elective) continue;
+    const { program, batch, semester } = c;
+    const key = [program, batch, semester].join(":");
+    if (!groups.has(key))
+      groups.set(key, { scope: { program, batch, semester }, sections: new Set() });
+    groups.get(key).sections.add(c.section);
+  }
+  for (const { scope, sections } of groups.values()) {
+    if (sections.size < 2) continue;
+    const filter = { ...scope, section: { $in: [...sections] } };
+    if (await Enrollment.exists({ ...scope, "sectionHistory.from": filter.section })) continue;
+    const rows = await Enrollment.aggregate([
+      {
+        $match: {
+          ...filter,
+          $or: [{ sectionSince: { $exists: false } }, { sectionSince: { $lte: date } }],
+        },
+      },
+      { $group: { _id: "$section", students: { $addToSet: "$student" } } },
+    ]);
+    for (const section of sections)
+      rosters.set([scope.program, scope.batch, scope.semester, section].join(":"), []);
+    for (const row of rows)
+      rosters.set([scope.program, scope.batch, scope.semester, row._id].join(":"), row.students);
+  }
+  return async (course) => {
+    const key = [course.program, course.batch, course.semester, course.section].join(":");
+    if (!course.elective && rosters.has(key)) return rosters.get(key);
+    return Enrollment.distinct("student", initialScope(course, date));
+  };
 }
 async function flush(jobs) {
   const { date, period } = jobs[0].input;
@@ -70,10 +109,14 @@ async function flush(jobs) {
         for (const id of await Model.distinct("course", where)) excluded.add(String(id));
       }
       const courses = await Course.find({ _id: { $in: subjects } }).lean();
+      const byId = new Map(courses.map((c) => [String(c._id), c]));
       const eligible = jobs.filter(
         ({ actor, input }) =>
-          !excluded.has(input.course) &&
-          courses.some((c) => String(c._id) === input.course && c.faculty.equals(actor._id)),
+          !excluded.has(input.course) && byId.get(input.course)?.faculty?.equals(actor._id),
+      );
+      const rosterFor = await rostersFor(
+        eligible.map((j) => byId.get(j.input.course)),
+        date,
       );
       const clocks = [],
         changes = [],
@@ -81,8 +124,8 @@ async function flush(jobs) {
         audits = [];
       for (const job of eligible) {
         const { actor, input } = job;
-        const course = courses.find((c) => String(c._id) === input.course);
-        const roster = await Enrollment.distinct("student", initialScope(course, date));
+        const course = byId.get(input.course);
+        const roster = await rosterFor(course);
         const allowed = new Set(roster.map(String));
         if (!input.rows.every((r) => allowed.delete(r.student))) continue;
         const now = new Date();

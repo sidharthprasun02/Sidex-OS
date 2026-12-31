@@ -1,3 +1,4 @@
+import { together } from "../utils/coalesce.js";
 import { z } from "zod";
 import mongoose from "mongoose";
 import { AcademicTerm, Course, Department, Program, Enrollment } from "../models/Academic.js";
@@ -91,7 +92,14 @@ function departmentScope(actor) {
   return actor.role === "hod" ? { _id: rowScope(actor, "departments").department } : {};
 }
 
-export async function daily(actor, config) {
+const upcomingEvents = together(() =>
+  Event.find({ status: "Scheduled", date: { $gte: today() } })
+    .sort({ date: 1, start: 1 })
+    .limit(5)
+    .select("name date start venue")
+    .lean(),
+);
+export async function daily(actor, config, studentSchedule) {
   const role = actor.role,
     allowed = (resource, action = "read") => can(role, resource, action);
   const admin = allowed("administration"),
@@ -115,17 +123,14 @@ export async function daily(actor, config) {
           : role === "hod"
             ? { course: { $in: await Course.distinct("_id", rowScope(actor, "courses")) } }
             : {};
-    add("exams", scheduledExams({ ...scope, date: { $gte: date } }, 5));
-  }
-  if (allowed("institution", "events"))
     add(
-      "events",
-      Event.find({ status: "Scheduled", date: { $gte: date } })
-        .sort({ date: 1, start: 1 })
-        .limit(5)
-        .select("name date start venue")
-        .lean(),
+      "exams",
+      studentSchedule
+        ? studentSchedule.then((s) => s.items)
+        : scheduledExams({ ...scope, date: { $gte: date } }, 5),
     );
+  }
+  if (allowed("institution", "events")) add("events", upcomingEvents());
   if (admin || role === "hod")
     add("sessions", AcademicTerm.find().sort({ start: -1 }).select("name start end").lean());
   if (admin)
@@ -222,7 +227,7 @@ export async function daily(actor, config) {
                 $match: {
                   $expr: {
                     $and: ["batch", "semester", "section"].map((field) => ({
-                      $eq: ["$" + field, "$" + field],
+                      $eq: ["$" + field, "$$" + field],
                     })),
                   },
                 },
@@ -242,7 +247,7 @@ export async function daily(actor, config) {
             pipeline: [
               {
                 $match: {
-                  $expr: { $eq: ["$student", "$student"] },
+                  $expr: { $eq: ["$student", "$$student"] },
                   internal: { $ne: null },
                   external: { $ne: null },
                 },
