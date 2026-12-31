@@ -153,7 +153,8 @@ export async function colleges(persistent = false) {
           "Content-Security-Policy",
           "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'",
         );
-        if (/^\/(api|health)(\/|$)/i.test(req.path)) return within(tenant, () => api(req, res));
+        if (/^\/(api|health|ready|live)(\/|$)/i.test(req.path))
+          return within(tenant, () => api(req, res));
         next();
       });
       root.get("/index.html", (req, res, next) => {

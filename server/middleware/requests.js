@@ -6,12 +6,13 @@ export function validatePayload(req, res, next) {
   const entries = [[req.body, 0]];
   while (entries.length) {
     const [value, depth] = entries.pop();
-    if (depth > 12) fail(400, "Request nesting exceeds the allowed depth.");
     if (!value || typeof value !== "object") continue;
-    for (const [key, item] of Object.entries(value)) {
+    for (const key of Object.keys(value)) {
       if (reserved.has(key) || key.startsWith("$") || key.includes(".") || key.includes("\0"))
         fail(400, "Invalid request field.");
-      entries.push([item, depth + 1]);
+      const item = value[key];
+      if (depth === 12) fail(400, "Request nesting exceeds the allowed depth.");
+      if (item && typeof item === "object") entries.push([item, depth + 1]);
     }
   }
   next();

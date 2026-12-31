@@ -315,6 +315,16 @@ export default function Platform() {
                         {usage.accounts} accounts · {usage.students}/{org.studentLimit} students ·{" "}
                         {usage.faculty}/{org.facultyLimit} faculty ·{" "}
                         {(usage.bytes / 1048576).toFixed(2)}/{org.storageMB} MiB
+                        {usage.indexBytes != null && (
+                          <>
+                            {" "}
+                            · {(usage.indexBytes / 1048576).toFixed(2)} MiB in indexes ·{" "}
+                            {usage.collections} collections
+                          </>
+                        )}
+                        {usage.storageWarning && (
+                          <strong role="status"> Storage is at least 80% full.</strong>
+                        )}
                       </p>
                     )}
                   </Card>

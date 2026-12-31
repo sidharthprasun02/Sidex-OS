@@ -1,3 +1,4 @@
+import { measurements, backupState } from "./diagnostics.js";
 import { together } from "../utils/coalesce.js";
 import { z } from "zod";
 import mongoose from "mongoose";
@@ -268,6 +269,8 @@ export async function daily(actor, config, studentSchedule) {
       database: mongoose.connection.readyState === 1,
       mail: alertsEnabled(config),
       backup: stamp || null,
+      backupState: backupState(stamp),
+      requests: { ...measurements() },
     };
     add(
       "recovery",

@@ -185,6 +185,16 @@ export function Summary({ data, can }) {
               <p>Database · {data.daily.health.database ? "Connected" : "Unavailable"}</p>
               <p>Email alerts · {data.daily.health.mail ? "Configured" : "Disabled"}</p>
               <p>Last verified backup · {data.daily.health.backup || "Unknown"}</p>
+              {data.daily.health.backupState && (
+                <p>Backup timestamp · {data.daily.health.backupState}</p>
+              )}
+              {data.daily.health.requests && (
+                <p>
+                  API requests since process start · {data.daily.health.requests.completed}{" "}
+                  completed, {data.daily.health.requests.slow} taking at least one second,{" "}
+                  {data.daily.health.requests.errors} server errors
+                </p>
+              )}
               <p>Accounts requesting recovery in 24 hours · {data.daily.recovery}</p>
             </Card>
           )}

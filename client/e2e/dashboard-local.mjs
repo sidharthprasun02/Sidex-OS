@@ -654,7 +654,15 @@ try {
       return reply({ id: items[0]._id });
     }
     if (url.pathname.endsWith("/usage"))
-      return reply({ students: 12, faculty: 5, bytes: 200, accounts: 18 });
+      return reply({
+        students: 12,
+        faculty: 5,
+        bytes: 900 * 1048576,
+        indexBytes: 1048576,
+        collections: 76,
+        storageWarning: true,
+        accounts: 18,
+      });
     return reply({
       items,
       events: [],
@@ -673,6 +681,8 @@ try {
   await page.getByLabel("Plan", { exact: true }).selectOption("Professional");
   await page.getByRole("button", { name: "Register institution" }).click();
   await page.getByText("Check usage").click();
+  await page.getByText(/Storage is at least 80% full/).waitFor();
+  await page.getByText(/76 collections/).waitFor();
   await page.getByText(/12\/2500 students/).waitFor();
   for (const width of [320, 768, 1440]) {
     await page.setViewportSize({ width, height: 820 });

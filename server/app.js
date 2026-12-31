@@ -1,3 +1,4 @@
+import { probes, observe, identify, logRequest } from "./services/diagnostics.js";
 import { platform } from "./routes/platform.js";
 import { paymentProvider, webhook } from "./routes/payments.js";
 import { isolate, resolveTenant } from "./config/tenant.js";
@@ -8,7 +9,7 @@ import morgan from "morgan";
 import cookieParser from "cookie-parser";
 import mongoose from "mongoose";
 import { routes } from "./routes/auth.js";
-import { errors, ok, fail } from "./utils/http.js";
+import { errors, fail } from "./utils/http.js";
 import { validatePayload, validateQuery } from "./middleware/requests.js";
 export function createApp(config) {
   const app = express();
@@ -19,7 +20,8 @@ export function createApp(config) {
   app.disable("x-powered-by");
   if (process.env.RENDER) app.set("trust proxy", 1);
   app.use(helmet());
-  if (process.env.NODE_ENV !== "test") app.use(morgan(":method :status :response-time ms"));
+  app.use(identify);
+  if (process.env.NODE_ENV !== "test") app.use(morgan(logRequest));
   app.use(
     cors({
       origin: config.MULTI_TENANT
@@ -29,13 +31,11 @@ export function createApp(config) {
           }
         : origins,
       credentials: true,
+      exposedHeaders: ["X-Request-ID"],
       methods: ["GET", "POST", "PATCH", "DELETE"],
     }),
   );
-  app.get("/health", (req, res) => {
-    if (mongoose.connection.readyState !== 1) fail(503, "Database unavailable.");
-    ok(res, { ready: true });
-  });
+  probes(app);
   webhook(app, gateway);
   app.use(
     "/api",
@@ -81,7 +81,7 @@ export function createApp(config) {
     app.use("/api/platform", platform(config));
     app.use("/api", isolate(config));
   }
-  app.use("/api", routes(config, gateway));
+  app.use("/api", observe, routes(config, gateway));
   app.use(() => fail(404, "Endpoint unavailable."));
   app.use(errors);
   return app;

@@ -126,8 +126,16 @@ async function flush(jobs) {
         const { actor, input } = job;
         const course = byId.get(input.course);
         const roster = await rosterFor(course);
-        const allowed = new Set(roster.map(String));
-        if (!input.rows.every((r) => allowed.delete(r.student))) continue;
+        // Resolve each validated identifier to its existing BSON value once.
+        const allowed = new Map(roster.map((id) => [id.toHexString(), id]));
+        const students = [];
+        for (const r of input.rows) {
+          const id = allowed.get(r.student);
+          if (!id) break;
+          students.push(id);
+          allowed.delete(r.student);
+        }
+        if (students.length !== input.rows.length) continue;
         const now = new Date();
         const base = { createdAt: now, updatedAt: now, __v: 0 };
         const register = new Types.ObjectId(),
@@ -145,9 +153,20 @@ async function flush(jobs) {
           revision: 1,
         });
         const edits = [];
-        for (const r of input.rows) {
-          const student = new Types.ObjectId(r.student);
-          records.push({ ...base, ...key, student, updatedBy: editor, status: r.status });
+        for (let i = 0; i < students.length; i++) {
+          const student = students[i],
+            r = input.rows[i];
+          records.push({
+            createdAt: now,
+            updatedAt: now,
+            __v: 0,
+            course: course._id,
+            date,
+            period,
+            student,
+            updatedBy: editor,
+            status: r.status,
+          });
           edits.push({ _id: new Types.ObjectId(), student, before: "Unmarked", after: r.status });
         }
         changes.push({

@@ -1,3 +1,4 @@
+import { allocate, validateBudget } from "../services/platformBudget.js";
 import { Router } from "express";
 import mongoose from "mongoose";
 import { resolveTxt } from "node:dns/promises";
@@ -93,6 +94,7 @@ export function support(router) {
 }
 export function platform(config) {
   const router = Router();
+  validateBudget(config);
   const actor = config.PLATFORM_EMAIL;
   router.use((req, res, next) => {
     if (originOf(req) !== config.PLATFORM_ORIGIN) fail(403, "Platform origin required.");
@@ -153,10 +155,12 @@ export function platform(config) {
   });
   router.post("/institutions", validate(registration), async (req, res) => {
     const t = institution(config, req.body);
-    if (await control("institutions").findOne({ domain: t.domain }))
-      fail(409, "Subdomain is already registered.");
-    await tenantConnection(t._id);
-    await control("institutions").insertOne(t);
+    await allocate(config, t, async () => {
+      if (await control("institutions").findOne({ domain: t.domain }))
+        fail(409, "Subdomain is already registered.");
+      await tenantConnection(t._id);
+      await control("institutions").insertOne(t);
+    });
     await audit(actor, "Registered", t._id, t.domain);
     ok(res, { id: t._id }, 201);
   });
@@ -180,7 +184,10 @@ export function platform(config) {
     validate(z.strictObject({ revision: z.int().nonnegative(), contract })),
     async (req, res) => {
       if (req.body.revision !== req.org.revision) fail(409, "Reload the institution.");
-      await update(req.org, req.body.contract, "Updated subscription");
+      const save = () => update(req.org, req.body.contract, "Updated subscription");
+      if (req.body.contract.storageMB > req.org.storageMB)
+        await allocate(config, { ...req.org, storageMB: req.body.contract.storageMB }, save, true);
+      else await save();
       ok(res, { saved: true });
     },
   );

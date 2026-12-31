@@ -172,7 +172,9 @@ Students can plan attendance, see today's timetable and upcoming work, and downl
 
 ## University demo with two colleges
 
-After installing the locked dependencies in client and server, run `node demo.mjs` from the repository root. Use `node demo.mjs --test` for a disposable Chrome test. See the [implementation matrix and setup](docs/implementation-status.md), [upgrade runbook](docs/upgrade-runbook.md) and [release gates](docs/release-checklist.md). Use synthetic records only.
+After installing the locked dependencies in client and server, run `node demo.mjs` from the repository root. Use `node demo.mjs --test` for a disposable Chrome test. See the [implementation matrix and setup](docs/implementation-status.md), [base permissions by role](docs/permission-matrix.md), [upgrade runbook](docs/upgrade-runbook.md) and [release gates](docs/release-checklist.md). Use synthetic records only.
+
+The API exposes `/live` for process checks and `/ready` or `/health` for database readiness. Use the response header `X-Request-ID` when investigating a failed request. Review the [managed capacity settings](docs/upgrade-runbook.md#managed-capacity-and-service-diagnostics) before enabling multi-tenant provisioning.
 
 ## Local demo
 

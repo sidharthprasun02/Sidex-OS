@@ -9,6 +9,9 @@ import bcrypt from "bcryptjs";
 import request from "supertest";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { createApp } from "../app.js";
+import { measurements } from "../services/diagnostics.js";
+import { storage } from "../config/tenant.js";
+import { allocate, validateBudget } from "../services/platformBudget.js";
 import { platformIndexes } from "../routes/platform.js";
 import { within, control, state, tenantConnection } from "../config/tenant.js";
 import { randomToken } from "../services/session.js";
@@ -53,6 +56,9 @@ beforeAll(async () => {
   const passwordHash = await bcrypt.hash(password, 5);
   app = createApp({
     MULTI_TENANT: true,
+    PLATFORM_DATABASE_LIMIT: 3,
+    PLATFORM_COLLECTION_LIMIT: 1000,
+    PLATFORM_STORAGE_LIMIT_MB: 300,
     JWT_SECRET: randomToken(),
     PLATFORM_EMAIL: email,
     PLATFORM_PASSWORD_HASH: passwordHash,
@@ -86,9 +92,20 @@ afterAll(async () => {
   await db?.stop();
 });
 test("parallel queries, joins, sessions and writes stay within the campus", async () => {
+  const tenants = await Promise.all(
+    ["one", "two"].map((name) =>
+      control("institutions").findOne({ domain: name + ".example.test" }),
+    ),
+  );
+  const [first, second] = await Promise.all(
+    tenants.map((t) => within(t, async () => measurements())),
+  );
+  expect(first).not.toBe(second);
+  const before = [first.completed, second.completed];
   const batches = await Promise.all(
     [one, two, one, two].map((o, i) => call(o, "departments", i % 2 ? b : a).expect(200)),
   );
+  expect([first.completed, second.completed]).toEqual(before.map((n) => n + 2));
   expect(batches.map((r) => r.body.data.items[0].name)).toEqual(["one", "two", "one", "two"]);
   await call(two, "departments", a).expect(401);
   expect(() => User.find()).toThrow("Institution context required.");
@@ -172,7 +189,10 @@ test("verified domains, entitlements, renewal, billing, support and suspension",
     kind: "Invoice",
     currency: "INR",
   }).expect(201);
-  await platform(path + "/usage").expect(200);
+  const usage = (await platform(path + "/usage").expect(200)).body.data;
+  expect(usage.bytes).toBe(usage.dataBytes + usage.indexBytes);
+  expect(usage.collections).toBeGreaterThan(1);
+  expect(usage.storageWarning).toBe(false);
   await platform(
     path,
     { revision: info.revision + 1, contract: { ...terms, status: "suspended" } },
@@ -224,4 +244,45 @@ test("verified migration is opt-in, repeatable and retains both databases on rol
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+});
+
+test("managed budgets reject excess provisioning and fail closed on unknown capacity", async () => {
+  expect(() => validateBudget({ PLATFORM_DATABASE_LIMIT: 1 })).toThrow("all three");
+  await platform("/institutions", { slug: "extra", name: "Extra", contract: terms }).expect(409);
+  expect(await control("institutions").findOne({ domain: "extra.example.test" })).toBeNull();
+  const limits = {
+    PLATFORM_DATABASE_LIMIT: 100,
+    PLATFORM_COLLECTION_LIMIT: 1,
+    PLATFORM_STORAGE_LIMIT_MB: 10000,
+  };
+  const roomy = { ...limits, PLATFORM_COLLECTION_LIMIT: 10000 };
+  await allocate(roomy, terms, async () => {
+    await expect(allocate(roomy, terms, async () => true)).rejects.toThrow(
+      "capacity check is running",
+    );
+  });
+  const deny = () => {
+    throw Error("unexpected allocation");
+  };
+  await expect(allocate(limits, terms, deny)).rejects.toThrow("collection budget");
+  await expect(
+    allocate(
+      { ...limits, PLATFORM_COLLECTION_LIMIT: 10000, PLATFORM_STORAGE_LIMIT_MB: 1 },
+      terms,
+      deny,
+    ),
+  ).rejects.toThrow("storage budget");
+  expect(await control("capacity").countDocuments()).toBe(0);
+  let calls = 0;
+  const fake = {
+    stats: async () => {
+      calls++;
+      return { dataSize: 0, indexSize: 4, collections: 1 };
+    },
+  };
+  await Promise.all([storage(fake), storage(fake)]);
+  expect(calls).toBe(1);
+  await storage(fake);
+  expect(calls).toBe(2);
+  await expect(storage({ stats: async () => ({ dataSize: 0 }) })).rejects.toThrow("unavailable");
 });

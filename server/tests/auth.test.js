@@ -3,6 +3,7 @@ import request from "supertest";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
+import { backupState, logRequest } from "../services/diagnostics.js";
 import { createApp } from "../app.js";
 import { User } from "../models/User.js";
 import { hash, randomToken } from "../services/session.js";
@@ -200,4 +201,30 @@ test("both portal origins support authenticated writes and unrelated hosts stay 
   for (const denied of [primary + ".example.org", "https://preview.vercel.app", "null"]) {
     await request(dual).post("/api/auth/logout").set("Origin", denied).send({}).expect(403);
   }
+});
+
+test("probes, redacted request correlation and backup age", async () => {
+  const live = await request(app).get("/live").set("X-Request-ID", "untrusted").expect(200);
+  expect(live.body.data).toEqual({ live: true });
+  expect(live.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
+  for (const path of ["/ready", "/health"]) {
+    const result = await request(app).get(path).expect(200);
+    expect(result.body.data).toEqual({ ready: true });
+    expect(result.headers["cache-control"]).toBe("no-store");
+  }
+  const log = logRequest(
+    { "response-time": () => "4.2" },
+    { method: "POST", requestId: "opaque", url: "/secret", body: { password: "private" } },
+    { statusCode: 401 },
+  );
+  expect(JSON.parse(log)).toEqual({
+    method: "POST",
+    requestId: "opaque",
+    status: 401,
+    durationMs: 4.2,
+  });
+  expect(backupState()).toBe("Unknown");
+  expect(backupState("invalid")).toBe("Invalid timestamp");
+  expect(backupState(new Date().toISOString())).toBe("Within 36 hours");
+  expect(backupState("2000-01-01T00:00:00Z")).toBe("Older than 36 hours");
 });

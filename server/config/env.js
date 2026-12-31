@@ -25,6 +25,9 @@ export function config(env = process.env) {
       .enum(["true", "false"])
       .default("false")
       .transform((v) => v === "true"),
+    PLATFORM_DATABASE_LIMIT: z.coerce.number().int().positive().optional(),
+    PLATFORM_COLLECTION_LIMIT: z.coerce.number().int().positive().optional(),
+    PLATFORM_STORAGE_LIMIT_MB: z.coerce.number().int().positive().optional(),
     PLATFORM_BASE: z
       .string()
       .toLowerCase()

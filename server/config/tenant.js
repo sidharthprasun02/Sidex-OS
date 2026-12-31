@@ -80,12 +80,41 @@ export async function seats(role, count = 1) {
   if ((await ctx.db.model("User").countDocuments({ role })) + count > limit)
     fail(409, "Institution " + role + " licence limit reached.");
 }
+// Share only overlapping measurements, never reuse a completed quota check.
+const measuring = new WeakMap();
+export function storage(db) {
+  if (!measuring.has(db)) {
+    const pending = Promise.resolve()
+      .then(() => db.stats())
+      .then((stats) => {
+        const { dataSize, indexSize, collections } = stats;
+        if (![dataSize, indexSize, collections].every((v) => Number.isSafeInteger(v) && v >= 0))
+          throw Error();
+        return {
+          dataBytes: dataSize,
+          indexBytes: indexSize,
+          collections,
+          bytes: dataSize + indexSize,
+        };
+      })
+      .catch(() =>
+        fail(503, "Storage usage unavailable. Check database permissions and quota support."),
+      )
+      .finally(() => measuring.delete(db));
+    measuring.set(db, pending);
+  }
+  return measuring.get(db);
+}
+export function tenantCollectionCount() {
+  return new Set([...templates.values()].map((m) => m.collection.name)).size;
+}
 export async function usage(t) {
   const db = await tenantConnection(t._id);
-  const stats = await db.db.stats();
+  const stats = await storage(db.db);
   const totals = await db.model("User").aggregate([{ $group: { _id: "$role", n: { $sum: 1 } } }]);
   return {
-    bytes: stats.dataSize,
+    ...stats,
+    storageWarning: stats.bytes >= t.storageMB * 1048576 * 0.8,
     accounts: totals.reduce((n, r) => n + r.n, 0),
     students: totals.find((r) => r._id === "student")?.n || 0,
     faculty: totals.find((r) => r._id === "faculty")?.n || 0,
@@ -122,8 +151,7 @@ export function isolate(config) {
       if (state(tenant) === "read-only") fail(403, "Subscription is read-only.");
       if (
         req.method !== "DELETE" &&
-        (await (await tenantConnection(tenant._id)).db.stats()).dataSize >=
-          tenant.storageMB * 1048576
+        (await storage((await tenantConnection(tenant._id)).db)).bytes >= tenant.storageMB * 1048576
       )
         fail(409, "Storage limit reached.");
     }

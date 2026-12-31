@@ -9,12 +9,15 @@ import { fail } from "../utils/http.js";
 
 const lookup = batch(async (claims) => {
   const sessions = await Session.find({
-    _id: { $in: claims.map((c) => c.sid) },
+    _id: { $in: [...new Set(claims.map((c) => c.sid))] },
     expiresAt: { $gt: new Date() },
   })
     .select("user version expiresAt")
     .lean();
-  const users = await User.find({ _id: { $in: sessions.map((s) => s.user) }, active: true })
+  const users = await User.find({
+    _id: { $in: [...new Set(sessions.map((s) => String(s.user)))] },
+    active: true,
+  })
     .select("+credentialVersion")
     .lean();
   const bySession = new Map(sessions.map((s) => [String(s._id), s]));
