@@ -1,5 +1,5 @@
 import { pastStudentScope, slotsAt } from "./timetableHistory.js";
-import { marksFor, currentCourses } from "./studentReads.js";
+import { marksFor } from "./studentReads.js";
 import { connection } from "../config/tenant.js";
 import { Release } from "../models/Support.js";
 import { SectionMove } from "../models/SectionMove.js";
@@ -244,8 +244,7 @@ export async function transcript(actor, kind, query, { calendar = false, current
     summary = attendance ? await summaries({ student }, "course") : null;
     marks = attendance ? [] : await Mark.find({ student, withheld: { $ne: true } }).lean();
   } else {
-    const ids = currentIds ?? (await currentCourses(student)).map((c) => c._id);
-    ({ courses, marks } = await marksFor({ student, ids }));
+    ({ courses, marks } = await marksFor({ student, ids: currentIds }));
   }
   const index = new Map(marks.map((m) => [String(m.course), m]));
   const all = courses.map((c) => ({

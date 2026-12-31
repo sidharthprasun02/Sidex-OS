@@ -29,16 +29,38 @@ const studentNotices = batch(async (filters) => {
   return filters.map((_, i) => counts["count" + i][0]?.n ?? 0);
 });
 const exams = [Exam, Supplement].map((model) => ownedRows(model, "candidates.student"));
-const offers = ownedRows(Application),
-  allocations = ownedRows(Allocation),
+// Group counts only for the authenticated students in this tenant's current batch.
+function studentCounts(model) {
+  return batch(async (jobs) => {
+    const groups = new Map(),
+      answers = [];
+    jobs.forEach(({ id, where }, i) => {
+      const key = JSON.stringify(where);
+      if (!groups.has(key)) groups.set(key, { where, entries: [] });
+      groups.get(key).entries.push({ id, i });
+    });
+    await Promise.all(
+      [...groups.values()].map(async ({ where, entries }) => {
+        const counts = await model.aggregate([
+          { $match: { ...where, student: { $in: entries.map((e) => e.id) } } },
+          { $group: { _id: "$student", n: { $sum: 1 } } },
+        ]);
+        const lookup = new Map(counts.map((row) => [String(row._id), row.n]));
+        for (const { id, i } of entries) answers[i] = lookup.get(String(id)) ?? 0;
+      }),
+    );
+    return answers;
+  });
+}
+const offers = studentCounts(Application),
+  allocations = studentCounts(Allocation),
   trendsFor = ownedRows(Attendance),
   gradesFor = ownedRows(Mark),
   feesFor = ownedRows(Invoice);
 const openings = together(() =>
   Opening.countDocuments({ closed: false, deadline: { $gte: today() } }),
 );
-const count = async (load, user, where) =>
-  (await load(user._id, [{ $match: where }, { $count: "n" }]))[0]?.n ?? 0;
+const count = (load, user, where) => load({ id: user._id, where });
 export async function upcomingForStudent(user) {
   const date = today();
   const groups = await Promise.all(
@@ -73,7 +95,20 @@ export async function overview(user, studentSchedule) {
   const allowed = (resource) => enabled(resource) && can(user.role, resource, "read");
   const student = user.role === "student";
   const coursesPending = student && allowed("assignments") ? currentCourses(user._id) : null;
-  let currentIds;
+  const details = student
+    ? Promise.all([
+        coursesPending ? classStats(user, true) : null,
+        allowed("fees") ? financeStats(user, true) : null,
+        Promise.resolve(coursesPending)
+          .then((rows) =>
+            noticesFor(
+              user,
+              rows?.map((c) => c._id),
+            ),
+          )
+          .then(studentNotices),
+      ]).then(([stats, finance, notices]) => ({ stats, finance, notices }))
+    : null;
   const counters = {};
   const now = today(),
     yesterday = new Date(Date.parse(now) - 86400000).toISOString().slice(0, 10),
@@ -174,10 +209,11 @@ export async function overview(user, studentSchedule) {
       }),
     );
   }
-  const [currentTerm, ...counts] = await Promise.all([
+  const [currentTerm, personal, ...counts] = await Promise.all([
     allowed("administration")
       ? AcademicTerm.findOne({ start: { $lte: now }, end: { $gte: now } }).lean()
       : undefined,
+    details,
     ...Object.values(counters),
     coursesPending,
   ]);
@@ -186,7 +222,7 @@ export async function overview(user, studentSchedule) {
   });
   if (allowed("assignments")) {
     const ids = student ? (await coursesPending).map((c) => c._id) : await courseIds(user);
-    if (student) currentIds = ids;
+
     const records = student ? { student: user._id } : { course: { $in: ids } };
     metrics["Courses"] = ids.length;
     if (user.role === "faculty") {
@@ -248,7 +284,7 @@ export async function overview(user, studentSchedule) {
           user,
           "marks",
           { page: 1, size: 10000, q: "", sort: "code", order: "asc" },
-          { currentIds },
+          { currentIds: ids },
         ),
       ]);
       day = schedule;
@@ -275,52 +311,9 @@ export async function overview(user, studentSchedule) {
         $or: [{ score: { $exists: false } }, { request: { $exists: true } }],
       });
     }
-    const trendStages = [
-      { $match: { status: { $in: ["Present", "Absent"] } } },
-      {
-        $group: {
-          _id: "$date",
-          value: { $avg: { $cond: [{ $eq: ["$status", "Present"] }, 100, 0] } },
-        },
-      },
-      { $sort: { _id: -1 } },
-      { $limit: 10 },
-    ];
-    const trendQuery = student
-      ? trendsFor(user._id, trendStages)
-      : Attendance.aggregate([{ $match: records }, ...trendStages]);
-    const markStages = [
-      {
-        $match: {
-          ...(student ? { withheld: { $ne: true } } : {}),
-          internal: { $type: "number" },
-          external: { $type: "number" },
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          pass: {
-            $avg: {
-              $cond: [
-                {
-                  $gte: [
-                    { $add: ["$internal", "$external"] },
-                    { $ifNull: ["$scale.pass", policy.bands.at(-2)[0]] },
-                  ],
-                },
-                100,
-                0,
-              ],
-            },
-          },
-        },
-      },
-    ];
-    const marksQuery = student
-      ? gradesFor(user._id, markStages)
-      : Mark.aggregate([{ $match: records }, ...markStages]);
-    const [trend, [passSummary]] = await Promise.all([trendQuery, marksQuery]);
+    const [trend, [passSummary]] = student
+      ? personal.stats
+      : await classStats(user, false, records);
     charts.push({
       title: "Attendance · last ten class dates",
       unit: "%",
@@ -329,23 +322,7 @@ export async function overview(user, studentSchedule) {
     metrics["Pass rate"] = passSummary ? Math.round(passSummary.pass) + "%" : "—";
   }
   if (allowed("fees")) {
-    const match = feeScope(user);
-    const feeStages = [
-      {
-        $group: {
-          _id: null,
-          total: { $sum: "$amount" },
-          paid: { $sum: "$paid" },
-          aid: { $sum: "$aid" },
-        },
-      },
-    ];
-    const totals = student ? feesFor(user._id, feeStages) : Invoice.aggregate(feeStages);
-    const [[sum], months, latest] = await Promise.all([
-      totals,
-      student ? feesFor(user._id, collections({}, 6).pipeline()) : collections(match, 6),
-      student ? [] : collections(match, 2, true),
-    ]);
+    const [[sum], months, latest] = student ? personal.finance : await financeStats(user, false);
     const format = (n) => "₹" + moneyFormat.format(n / 100);
     if (!student) {
       const net = (d) => latest.find((r) => r._id === d)?.collected || 0,
@@ -366,10 +343,9 @@ export async function overview(user, studentSchedule) {
       points: months.reverse().map((r) => ({ name: r._id, value: r.collected / 100 })),
     });
   }
-  const audience = await noticesFor(user, currentIds);
   metrics.Notices = student
-    ? await studentNotices(audience)
-    : await Notice.countDocuments(audience);
+    ? personal.notices
+    : await Notice.countDocuments(await noticesFor(user));
   const cohorts = allowed("administration")
     ? await Enrollment.aggregate([
         {
@@ -410,4 +386,74 @@ export async function overview(user, studentSchedule) {
       ])
     : undefined;
   return { metrics, trends, charts, deadlines, currentTerm, day, cohorts, results };
+}
+async function classStats(user, student, records) {
+  const trendStages = [
+    { $match: { status: { $in: ["Present", "Absent"] } } },
+    {
+      $group: {
+        _id: "$date",
+        value: { $avg: { $cond: [{ $eq: ["$status", "Present"] }, 100, 0] } },
+      },
+    },
+    { $sort: { _id: -1 } },
+    { $limit: 10 },
+  ];
+  const trendQuery = student
+    ? trendsFor(user._id, trendStages)
+    : Attendance.aggregate([{ $match: records }, ...trendStages]);
+  const markStages = [
+    {
+      $match: {
+        ...(student ? { withheld: { $ne: true } } : {}),
+        internal: { $type: "number" },
+        external: { $type: "number" },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        pass: {
+          $avg: {
+            $cond: [
+              {
+                $gte: [
+                  { $add: ["$internal", "$external"] },
+                  { $ifNull: ["$scale.pass", policy.bands.at(-2)[0]] },
+                ],
+              },
+              100,
+              0,
+            ],
+          },
+        },
+      },
+    },
+  ];
+  const marksQuery = student
+    ? gradesFor(user._id, markStages)
+    : Mark.aggregate([{ $match: records }, ...markStages]);
+  return Promise.all([trendQuery, marksQuery]);
+}
+async function financeStats(user, student) {
+  const match = feeScope(user);
+  const feeStages = [
+    {
+      $group: {
+        _id: null,
+        total: { $sum: "$amount" },
+        paid: { $sum: "$paid" },
+        aid: { $sum: "$aid" },
+      },
+    },
+  ];
+  return student
+    ? await feesFor(user._id, [
+        { $facet: { totals: feeStages, months: collections({}, 6).pipeline() } },
+      ]).then(([row]) => [row.totals, row.months, []])
+    : await Promise.all([
+        Invoice.aggregate(feeStages),
+        collections(match, 6),
+        collections(match, 2, true),
+      ]);
 }

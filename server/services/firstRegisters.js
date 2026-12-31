@@ -39,8 +39,12 @@ export function firstRegister(actor, kind, input) {
     group = { jobs: [], courses: new Set() };
     groups.set(key, group);
     group.task = new Promise((resolve) => setTimeout(resolve, 12)).then(async () => {
-      if (groups.get(key) === group) groups.delete(key);
-      const task = groups.tail.then(() => flush(group.jobs));
+      // Continue filling a waiting group while the previous transaction commits.
+      // Detach before the first await in flush so retries see an immutable job list.
+      const task = groups.tail.then(() => {
+        if (groups.get(key) === group) groups.delete(key);
+        return flush(group.jobs);
+      });
       groups.tail = task.then(
         () => {},
         () => {},

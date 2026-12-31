@@ -689,3 +689,50 @@ Startup 2709 ms. Times are milliseconds. One-request rows are startup probes. Fi
 From the root, node demo.mjs --test passed both local Chrome workflows on ports 4176 and 4177 against synthetic APIs. After adding tenant counter isolation and competing allocation assertions, the targeted platform and permission suites passed five tests across two suites in 13.729 seconds. The repository now has 114 distinct server tests checked across the full and supplementary runs.
 
 Demo only. No approval for real records, staging, pilot or production. Outstanding work includes a sustained mixed load drill, the unresolved 500-register target, cold connection limits, approval of staff duties and reporting rules, private file retention and recovery, independent accessibility review, live delivery and recovery drills and merchant onboarding. No deployment or real data changes.
+
+## Sustained mixed workload after 8ac5ecb
+
+From server run node benchmark.mjs 30000 --mixed --strict. The existing single-operation modes remain available. Mixed mode seeds only a disposable local replica, preconnects clients and measures the selected size for at least 60 seconds. Each client waits for its response and immediately sends another request. Each repeating 20-request sequence interleaves six dashboard requests, seven fee reads, six result reads and one 60-student first-register write. The starting offset varies by client. A shared synthetic teacher submits registers across distinct course, period and date keys. Individual student tokens verify ownership on reads. This is a single college test with no think time, a 50-connection pool and load generator on the API host. It cannot model multiple deployed institutions or establish hosted capacity.
+
+server/services/firstRegisters.js keeps a pending group open while earlier transactions commit and detaches it before the write begins. Transactions retain the 48-register cap. server/services/overview.js groups career and service counts by student, runs independent reads concurrently and calculates fee totals and monthly payments in one scoped aggregation. server/services/student.js indexes enrollment results by student. server/services/studentReads.js and teaching.js load enrollment and marks in parallel and match courses before populating programmes. Withheld grades and records belonging to other users must remain private.
+
+### Accessibility and regression checks
+
+client/src/components/layout/FindPage.jsx keeps the selected option within a changing result list, ignores Enter during input composition and announces results and keyboard instructions. Shell.jsx focuses the named workspace when navigating to a different path. client/e2e/dashboard-local.mjs exercises Ctrl+K, arrow wrap, selection, Escape and focus restoration. These are automated checks, not an independent accessibility certification.
+
+server/services/operations.js now builds the general list cursor only when needed. A separate experiment with per-owner top-N invoice grouping had a worse measured fee p95 of 681 ms and was discarded. The original scoped query remains. server/tests/teaching.test.js exercises concurrent personal fee totals, page boundaries, equal creation timestamps, newest and oldest ordering, separate pending career offers and campus requests. No migration, new environment variables, subscriptions or services. Rollback requires draining writes and reverting the application commit, with all existing register clocks and audit rows preserved.
+
+From server run node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand. All 115 tests in 11 suites passed in 141.524 seconds. Both package linters and 37 client tests passed. From client, set VITE_API_URL=/api and run node node_modules/vite/bin/vite.js build --no-emptyOutDir and node e2e/dashboard-local.mjs. The production build passed (entry 431.30 kB, gzip 142.79 kB). Seven mocked role dashboards and the platform portal passed.
+
+### Sustained performance evidence
+
+Use 15000 instead of 30000 in the mixed command for the 250-client case. AMD Ryzen 5 7520U, 8 logical processors, 15 GiB, Node v24.24.0. Times below are milliseconds. The baseline used the same mixed driver on the previous application. It was run before the batching and read changes. Each run started with its own disposable replica. No cross-run cache or production traffic. All requests returned the expected ownership and values checked by the driver. Failures would stop the run. Recorded transaction retries, register queue refusals and p95 connection pool wait were all zero.
+
+| Run | Clients | Operation | Requests | Requests/s | p50 | p95 | p99 |
+|---|---|---|---|---|---|---|---|
+| Baseline | 500 | dashboard | 13470 | 222.4 | 786 | 1201 | 1449 |
+| Baseline | 500 | fees | 15641 | 258.3 | 272 | 434 | 504 |
+| Baseline | 500 | marks/mine | 13525 | 223.4 | 423 | 651 | 774 |
+| Baseline | 500 | attendance | 2291 | 37.8 | 4035 | 5045 | 5246 |
+| Final | 250 | dashboard | 15445 | 256.9 | 415 | 552 | 617 |
+| Final | 250 | fees | 18000 | 299.4 | 198 | 304 | 361 |
+| Final | 250 | marks/mine | 15412 | 256.3 | 224 | 321 | 386 |
+| Final | 250 | attendance | 2560 | 42.6 | 508 | 727 | 903 |
+| Final | 500 | dashboard | 16163 | 267.7 | 782 | 1034 | 1141 |
+| Final | 500 | fees | 18750 | 310.6 | 374 | 543 | 595 |
+| Final | 500 | marks/mine | 16151 | 267.5 | 456 | 598 | 677 |
+| Final | 500 | attendance | 2713 | 44.9 | 1003 | 1436 | 1515 |
+
+| Case | Startup ms | Traffic ms | Requests | Verified attendance rows | Peak process MiB | Data MiB | Strict exit |
+|---|---|---|---|---|---|---|---|
+| Baseline 500 | 2677 | 60554 | 44927 | 137460 | 586 | 66.1 | 2 |
+| Final 250 | 2530 | 60126 | 51417 | 153600 | 512 | 57.2 | 0 |
+| Final 500 | 2672 | 60372 | 53777 | 162780 | 589 | 73.3 | 2 |
+
+The final 500-client run improved register p95 by 71.5% and reduced dashboard and result p95. Fee p95 regressed from 434 to 543 ms. At 500 the dashboard missed its 1,000 ms target by 34 ms, fees missed 500 ms by 43 ms and marks missed 500 ms by 98 ms. Final 250-client timings were below all four targets. The 500-client test also exceeded 512 MiB process RSS on the combined generator and server. No claim about hosted capacity follows from these measurements. There is no production approval.
+
+### Final local checks
+
+From the root, node demo.mjs --test passed both disposable Chrome journeys (client/e2e/colleges.mjs), including keyboard search from attendance to the correct personal profile and focus on the new workspace. Then node client/e2e/offline.mjs passed mobile offline checks for both origins. No real email, external hosting, payment or production database activity.
+
+Decision. Synthetic demonstration only. Further release work includes reducing read latency under 500 mixed clients, sustained multi-institution and cold-connection tests on representative infrastructure, formal authority and reporting approval, private file retention and recovery, an independent accessibility review, verified live email and disaster recovery, and merchant onboarding. Provider and institution approval gates remain in docs/release-checklist.md.

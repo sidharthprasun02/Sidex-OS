@@ -48,22 +48,26 @@ const byOwner = (rows) => {
   }
   return (id) => map.get(String(id)) || [];
 };
-export const enrollments = batch(async (ids) => {
+async function loadEnrollments(ids) {
   const rows = byOwner(
     await Enrollment.find({ student: { $in: ids } })
       .select("student department program batch semester section elective term rollNumber")
       .lean(),
   );
   return ids.map((id) => rows(id)[0]);
-});
-export const currentCourses = batch(async (ids) => {
-  const entries = await Promise.all(ids.map(enrollments));
+}
+export const enrollments = batch(loadEnrollments);
+async function courseSet(entries, extra = []) {
   const filters = entries.map(studentScope);
   const unique = new Map(filters.map((f) => [JSON.stringify(f), f]));
-  const courses = await Course.find({ $or: [...unique.values()] })
-    .select("department program batch semester section elective electiveTerm code name")
-    .sort({ code: 1 })
-    .lean();
+  const scopes = [...unique.values()];
+  if (extra.length) scopes.push({ _id: { $in: extra } });
+  const courses = scopes.length
+    ? await Course.find({ $or: scopes })
+        .select("department program batch semester section elective electiveTerm code name credits")
+        .sort({ code: 1, _id: 1 })
+        .lean()
+    : [];
   const matchesByFilter = new Map();
   for (const [key, filter] of unique) {
     const { $or: choices, ...fields } = filter;
@@ -78,18 +82,37 @@ export const currentCourses = batch(async (ids) => {
       }),
     );
   }
-  return filters.map((f) => [...matchesByFilter.get(JSON.stringify(f))]);
+
+  return { courses, personal: filters.map((f) => matchesByFilter.get(JSON.stringify(f))) };
+}
+export const currentCourses = batch(async (ids) => {
+  const { personal } = await courseSet(await loadEnrollments(ids));
+  return personal.map((rows) => [...rows]);
 });
 export const marksFor = batch(async (jobs) => {
-  const owned = byOwner(await Mark.find({ student: { $in: jobs.map((j) => j.student) } }).lean());
-  const sets = jobs.map(
-    ({ student, ids }) => new Set([...ids, ...owned(student).map((m) => m.course)].map(String)),
-  );
-  const all = await Course.find({ _id: { $in: [...new Set(sets.flatMap((s) => [...s]))] } })
-    .populate("program", "name code")
-    .lean();
-  return jobs.map(({ student }, i) => ({
-    courses: all.filter((c) => sets[i].has(String(c._id))),
-    marks: owned(student).filter((m) => m.withheld !== true),
-  }));
+  const needsScope = jobs.filter((job) => !job.ids);
+  const [entries, records] = await Promise.all([
+    needsScope.length ? loadEnrollments(needsScope.map((job) => job.student)) : [],
+    Mark.find({ student: { $in: jobs.map((job) => job.student) } })
+      .select("student course internal external scale withheld")
+      .lean(),
+  ]);
+  const owned = byOwner(records);
+  const extra = new Set(records.map((r) => String(r.course)));
+  for (const job of jobs) for (const id of job.ids ?? []) extra.add(String(id));
+  const { courses, personal } = await courseSet(entries, [...extra]);
+  // Scope comparisons use raw IDs before population. Historical IDs are never
+  // shared with classmates, even when requests share the same batch.
+  await Course.populate(courses, { path: "program", select: "name code", options: { lean: true } });
+  const index = new Map(courses.map((c) => [String(c._id), c]));
+  let position = 0;
+  return jobs.map(({ student, ids }) => {
+    const visible = ids ?? personal[position++].map((c) => c._id);
+    const rows = owned(student);
+    const included = new Set([...visible, ...rows.map((m) => m.course)].map(String));
+    return {
+      courses: [...included].map((id) => index.get(id)).filter(Boolean),
+      marks: rows.filter((m) => m.withheld !== true),
+    };
+  });
 });

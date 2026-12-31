@@ -43,7 +43,7 @@ const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
 let listener;
 const clients = [];
 try {
-  if (process.argv.includes("--shared-http")) {
+  if (process.argv.includes("--shared-http") || process.argv.includes("--mixed")) {
     listener = app.listen({ port: 0, host: "127.0.0.1", backlog: 2048 });
     await once(listener, "listening");
   }
@@ -158,51 +158,54 @@ try {
       students.push(...users);
     }
     while (tokens.length < concurrency) tokens.push(await token(students[tokens.length]));
+    async function exercise(path, i, period, counts, date = "2026-01-01", client = i) {
+      const t = performance.now();
+      let r;
+      for (let attempt = 0; attempt <= 5; attempt++) {
+        r = period
+          ? await makeRequest(client, "post", "/api/attendance")
+              .set("Origin", config.CLIENT_ORIGIN)
+              .auth(staff, { type: "bearer" })
+              .send({
+                course: courses[i].id,
+                date,
+                period,
+                rows: students
+                  .slice(i * 60, i * 60 + 60)
+                  .map((u) => ({ student: u.id, version: null, status: "Present" })),
+              })
+          : await makeRequest(i, "get", "/api/" + path).auth(tokens[i], { type: "bearer" });
+        if (!period || r.status !== 503 || r.body.error?.code !== "REGISTER_BUSY") break;
+        counts.busyResponses++;
+        if (attempt === 5) break;
+        await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt + (i % 50) * 10));
+      }
+      const valid =
+        r.status === 200 &&
+        (path !== "dashboard" ||
+          r.body.data.day?.enrollment?.rollNumber === students[i].name.toUpperCase()) &&
+        (path !== "marks/mine" ||
+          (r.body.data.items.length === 1 &&
+            r.body.data.items[0].total === 50 + (i % 30) &&
+            r.body.data.items[0]._id === courses[Math.floor(i / 60)].id)) &&
+        (path !== "fees" ||
+          (r.body.data.items.length === 1 &&
+            r.body.data.items[0]?.title === "Bill " + students[i].name &&
+            r.body.data.items[0].student._id === students[i].id));
+      return {
+        ms: Math.round(performance.now() - t),
+        error: valid ? null : r.body.error?.message || "Incorrect response",
+      };
+    }
     async function run(path, n, period) {
       await warmSockets(n);
       waits.length = 0;
       const before = mutationStats.retries;
       const begin = performance.now();
-      let busyResponses = 0;
+      const counts = { busyResponses: 0 };
       const results = await Promise.all(
         Array.from({ length: n }, async (_, i) => {
-          const t = performance.now();
-          let r;
-          for (let attempt = 0; attempt <= 5; attempt++) {
-            r = period
-              ? await makeRequest(i, "post", "/api/attendance")
-                  .set("Origin", config.CLIENT_ORIGIN)
-                  .auth(staff, { type: "bearer" })
-                  .send({
-                    course: courses[i].id,
-                    date: "2026-01-01",
-                    period,
-                    rows: students
-                      .slice(i * 60, i * 60 + 60)
-                      .map((u) => ({ student: u.id, version: null, status: "Present" })),
-                  })
-              : await makeRequest(i, "get", "/api/" + path).auth(tokens[i], { type: "bearer" });
-            if (!period || r.status !== 503 || r.body.error?.code !== "REGISTER_BUSY") break;
-            busyResponses++;
-            if (attempt === 5) break;
-            await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt + (i % 50) * 10));
-          }
-          const valid =
-            r.status === 200 &&
-            (path !== "dashboard" ||
-              r.body.data.day?.enrollment?.rollNumber === students[i].name.toUpperCase()) &&
-            (path !== "marks/mine" ||
-              (r.body.data.items.length === 1 &&
-                r.body.data.items[0].total === 50 + (i % 30) &&
-                r.body.data.items[0]._id === courses[Math.floor(i / 60)].id)) &&
-            (path !== "fees" ||
-              (r.body.data.items.length === 1 &&
-                r.body.data.items[0]?.title === "Bill " + students[i].name &&
-                r.body.data.items[0].student._id === students[i].id));
-          return {
-            ms: Math.round(performance.now() - t),
-            error: valid ? null : r.body.error?.message || "Incorrect response",
-          };
+          return exercise(path, i, period, counts);
         }),
       );
       const elapsed = performance.now() - begin;
@@ -217,7 +220,7 @@ try {
             size,
             path,
             n,
-            busyResponses,
+            busyResponses: counts.busyResponses,
             errors: errors.length,
             first: errors[0].error,
             written,
@@ -278,7 +281,7 @@ try {
           p99: percentile(times, 0.99),
           errors: errors.length,
           firstError: errors[0]?.error,
-          busyResponses,
+          busyResponses: counts.busyResponses,
           retries: mutationStats.retries - before,
           rssMiB: Math.round(process.memoryUsage().rss / 2 ** 20),
           poolWaitP95: percentile(waits, 0.95),
@@ -288,6 +291,134 @@ try {
       );
       if (errors.length || (period && written !== n * 60))
         throw Error("Stop after an incorrect response or write");
+    }
+    if (process.argv.includes("--mixed")) {
+      if (size !== max) continue;
+      await warmSockets(concurrency);
+      const paths = ["dashboard", "fees", "marks/mine", "attendance"];
+      const samples = paths.map(() => []);
+      const counts = { busyResponses: 0 };
+      waits.length = 0;
+      const initialRetries = mutationStats.retries;
+      const expected = new Map();
+      const startTime = performance.now();
+      let peak = process.memoryUsage().rss;
+      const monitor = setInterval(() => {
+        peak = Math.max(peak, process.memoryUsage().rss);
+      }, 500);
+      const fullCourses = Math.floor(size / 60);
+      let ticket = 0;
+      try {
+        await Promise.all(
+          Array.from({ length: concurrency }, async (_, i) => {
+            let round = 0;
+            do {
+              const op = (round++ + i) % 20;
+              const slot = op === 0 ? 3 : op % 3;
+              let period, date;
+              if (slot === 3) {
+                const id = ticket++;
+                period = 1 + (Math.floor(id / fullCourses) % 16);
+                date = new Date(Date.UTC(2025, 11, 29 - 7 * Math.floor(id / (16 * fullCourses))))
+                  .toISOString()
+                  .slice(0, 10);
+                expected.set(
+                  [date, period, courses[id % fullCourses].id].join("/"),
+                  id % fullCourses,
+                );
+                const result = await exercise(
+                  "attendance",
+                  id % fullCourses,
+                  period,
+                  counts,
+                  date,
+                  i,
+                );
+                if (result.error) throw Error(result.error);
+                samples[slot].push(result.ms);
+              } else {
+                const result = await exercise(paths[slot], i, null, counts);
+                if (result.error) throw Error(result.error);
+                samples[slot].push(result.ms);
+              }
+            } while (performance.now() - startTime < 60000);
+          }),
+        );
+      } finally {
+        clearInterval(monitor);
+      }
+      const elapsed = performance.now() - startTime;
+      const poolWaitP95 = percentile(waits, 0.95),
+        retries = mutationStats.retries - initialRetries;
+      if (
+        expected.size !== ticket ||
+        (await Audit.countDocuments({
+          resource: "attendance",
+          action: "save",
+          actor: teacher._id,
+          count: 60,
+        })) !== ticket ||
+        (await RegisterChange.countDocuments({ revision: 1 })) !== ticket ||
+        (await Attendance.countDocuments()) !== ticket * 60
+      )
+        throw Error("Mixed save count mismatch");
+      const records = await RegisterClock.find().lean();
+      if (records.length !== ticket) throw Error("Missing register");
+      const remaining = new Map();
+      for (const clock of records) {
+        const key = [clock.date, clock.period, clock.course].join("/");
+        const index = expected.get(key);
+        const ids = new Set(students.slice(index * 60, index * 60 + 60).map((s) => s.id));
+        if (
+          index === undefined ||
+          !clock.teacher.equals(teacher._id) ||
+          clock.lockedAt - clock.firstMarkedAt !== 86400000 ||
+          new Set(clock.roster.map(String)).size !== 60 ||
+          !clock.roster.every((id) => ids.has(String(id)))
+        )
+          throw Error("Roster mismatch");
+        remaining.set(key, ids);
+      }
+      for await (const row of Attendance.find()
+        .select("course date period student status updatedBy")
+        .lean()
+        .cursor()) {
+        if (
+          row.status !== "Present" ||
+          !row.updatedBy.equals(teacher._id) ||
+          !remaining.get([row.date, row.period, row.course].join("/"))?.delete(String(row.student))
+        )
+          throw Error("Incorrect mixed row");
+      }
+      if ([...remaining.values()].some((ids) => ids.size)) throw Error("Missing attendance");
+      const stats = await mongo.stats();
+      for (const [i, path] of paths.entries()) {
+        const times = samples[i],
+          targetMs = [1000, 500, 500, 1500][i],
+          p95 = percentile(times, 0.95);
+        if (!times.length) throw Error("Missing operation");
+        if (p95 >= targetMs) misses.push({ path, p95, targetMs });
+        console.log(
+          JSON.stringify({
+            size,
+            concurrency,
+            path,
+            samples: times.length,
+            elapsedMs: Math.round(elapsed),
+            throughput: +((times.length * 1000) / elapsed).toFixed(1),
+            p50: percentile(times, 0.5),
+            p95,
+            p99: percentile(times, 0.99),
+            poolWaitP95,
+            retries,
+            peakMiB: Math.ceil(peak / 2 ** 20),
+            dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
+            busy: counts.busyResponses,
+            written: ticket * 60,
+          }),
+        );
+      }
+      continue;
     }
     await run("dashboard", 1);
     for (const path of ["dashboard", "fees", "marks/mine"]) await run(path, concurrency);

@@ -228,7 +228,16 @@ try {
     await s.goto(origin + "/attendance");
     assert.equal((await (await summary).json()).data.calendar.overall.present, 5);
     const profile = s.waitForResponse((r) => r.url().endsWith("/api/profile"));
-    await s.goto(origin + "/profile");
+    await s.keyboard.press("Control+k");
+    const finder = s.getByRole("combobox", { name: "Search pages" });
+    await finder.fill("My profile");
+    await s
+      .locator('#page-options [aria-selected="true"]')
+      .filter({ hasText: "My profile" })
+      .waitFor();
+    await finder.press("Enter");
+    await s.waitForURL(origin + "/profile");
+    await s.locator("#workspace-content:focus").waitFor();
     const number = (await (await profile).json()).data.enrollment.erpNumber;
     assert.match(number, /^SID-/);
     ids.add(number);

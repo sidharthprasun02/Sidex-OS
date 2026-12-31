@@ -39,7 +39,9 @@ export async function documents(user) {
 
 const schedule = batch(async (jobs) => {
   const students = jobs.map((j) => j.student);
-  const course = { $in: jobs.flatMap((j) => j.ids) };
+  const course = {
+    $in: [...new Map(jobs.flatMap((j) => j.ids.map((id) => [String(id), id]))).values()],
+  };
   const date = jobs[0].date;
   const [profiles, classes, courses, counts, submitted, assignments] = await Promise.all([
     Enrollment.find({ student: { $in: students } })
@@ -78,6 +80,7 @@ const schedule = batch(async (jobs) => {
       .populate("course", "code")
       .lean(),
   ]);
+  const profilesByStudent = new Map(profiles.map((p) => [String(p.student), p]));
   const done = new Set(submitted.map((r) => r.student + ":" + r.assignment));
   const byCourse = new Map();
   for (const { _id, n } of counts) {
@@ -88,7 +91,7 @@ const schedule = batch(async (jobs) => {
   return jobs.map(({ student, ids }) => {
     const allowed = new Set(ids.map(String));
     const owns = (c) => c && allowed.has(String(c._id));
-    const profile = profiles.find((p) => p.student.equals(student));
+    const profile = profilesByStudent.get(String(student));
     const enrollment = profile ? { ...profile } : null;
     if (enrollment) delete enrollment.student;
     const pending = assignments.filter(

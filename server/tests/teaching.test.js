@@ -115,6 +115,46 @@ beforeAll(async () => {
   c4 = await course("CS104", { section: "C", faculty: users.faculty2 });
   c5 = await course("CS201", { semester: 2, credits: 3 });
 });
+test("first-page invoice batches preserve owner, sort, totals and page boundaries", async () => {
+  const createdAt = new Date("2025-01-01");
+  const invoices = await Invoice.insertMany(
+    ["student", "student2"].flatMap((name, index) =>
+      Array.from({ length: 23 + index }, (_, i) => ({
+        student: users[name],
+        title: name + " fee " + i,
+        amount: 100 + i,
+        due: "2099-01-01",
+        createdAt,
+      })),
+    ),
+  );
+  try {
+    await Promise.all(
+      ["student", "student2"].flatMap((name, index) =>
+        ["asc", "desc"].map(async (order) => {
+          const [first, second, small] = await Promise.all([
+            get(name, "fees?size=20&order=" + order),
+            get(name, "fees?page=2&size=20&order=" + order),
+            get(name, "fees?size=1&order=" + order),
+          ]);
+          const ids = invoices
+            .filter((r) => String(r.student) === users[name])
+            .map((r) => r.id)
+            .sort();
+          if (order === "desc") ids.reverse();
+          expect(first.total).toBe(23 + index);
+          expect(small.total).toBe(first.total);
+          expect(small.items.map((r) => r._id)).toEqual(ids.slice(0, 1));
+          expect(first.items.length).toBe(20);
+          expect([...first.items, ...second.items].map((r) => r._id)).toEqual(ids);
+          expect(first.items.every((r) => r.student._id === users[name])).toBe(true);
+        }),
+      ),
+    );
+  } finally {
+    await Invoice.deleteMany({ _id: { $in: invoices.map((i) => i._id) } });
+  }
+});
 test("concurrent student dashboards enforce course audiences, expiry, withheld results and fee ownership", async () => {
   const student = users.student2;
   await Enrollment.updateOne({ student }, { $set: { section: "B" } });
@@ -751,6 +791,14 @@ test("receipts, overpayment, duplicate protection and private fee balances", asy
   await pay(7000, "XYZ").expect(409);
   expect((await get("student", "fees?filter=Overdue")).items[0].paid).toBe(4000);
   expect((await get("student2", "fees")).total).toBe(0);
+  const summaries = await Promise.all(
+    ["student", "student2"].map((role) => get(role, "dashboard")),
+  );
+  expect(summaries.map((r) => r.metrics.Paid)).toEqual(["\u20b940", "\u20b90"]);
+  expect(summaries.map((r) => r.metrics.Outstanding)).toEqual(["\u20b960", "\u20b90"]);
+  expect(
+    summaries.map((r) => r.charts.find((c) => c.title === "Payments by month").points.length),
+  ).toEqual([1, 0]);
   await pay(6000, "DEF").expect(201);
   expect((await get("student", "fees?filter=Paid")).total).toBe(1);
   await call("admin", "delete", "fees/" + id, {}).expect(409);
@@ -1375,6 +1423,12 @@ test.each(["Library", "Hostel", "Transport"])(
     await act("student", id, "request", 0).expect(409);
     await act("student2", a, "cancel", 0).expect(404);
     expect((await get("student2", path + "activity")).total).toBe(0);
+    if (kind === "Library") {
+      const dashboards = await Promise.all(
+        ["student", "student2"].map((role) => get(role, "dashboard")),
+      );
+      expect(dashboards.map((r) => r.metrics["Service requests"])).toEqual([1, 0]);
+    }
     const b = (await act("student2", id, "request", 0).expect(200)).body.data.id;
     const due = { due: "2090-01-01" };
     await act("student", a, "approve", 0, due).expect(403);
@@ -1803,6 +1857,10 @@ test("careers protects company contacts, eligibility, application decisions and 
     action("admin", appId, "review", 4, { status: "Offered", letter, note: "Offer" });
   await offer("javascript:alert(1)").expect(400);
   await offer("https://example.org/offer").expect(200);
+  const dashboards = await Promise.all(
+    ["student", "student2"].map((role) => get(role, "dashboard")),
+  );
+  expect(dashboards.map((r) => r.metrics["Pending offers"])).toEqual([1, 0]);
   expect((await get("student", "inbox?filter=Offer")).total).toBe(1);
   await move("student", "Accepted", 5).expect(200);
   expect((await get("student", "inbox?filter=Offer")).total).toBe(0);

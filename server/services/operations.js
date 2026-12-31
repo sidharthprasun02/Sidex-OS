@@ -148,17 +148,6 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
     where.$and = [...(where.$and || []), { $or: options }];
   }
   const direction = order === "asc" ? 1 : -1;
-  const cursor = Model.find(where)
-    .sort({ ...(key === "notices" ? { important: -1 } : {}), [sort]: direction, _id: direction })
-    .skip((page - 1) * size)
-    .limit(size);
-  if (key === "submissions") cursor.select("-history");
-  if (key === "assignments" && user.role !== "student")
-    cursor.populate("exemptions.student", "name email");
-  if (["fees", "submissions"].includes(key)) cursor.populate("student", "name email");
-  if (["assignments", "notices"].includes(key))
-    cursor.populate("course", "code name section batch semester").populate("author", "name");
-  if (key === "notices") cursor.populate("department", "name");
   let items, total;
   if (
     key === "fees" &&
@@ -180,7 +169,20 @@ export async function list(user, key, { q, page, size, filter, sort, order, assi
       student: { _id: user._id, name: user.name, email: user.email },
       cheques: row.cheques?.map((c) => ({ ...c })),
     }));
-  } else [items, total] = await Promise.all([cursor.lean(), Model.countDocuments(where)]);
+  } else {
+    const cursor = Model.find(where)
+      .sort({ ...(key === "notices" ? { important: -1 } : {}), [sort]: direction, _id: direction })
+      .skip((page - 1) * size)
+      .limit(size);
+    if (key === "submissions") cursor.select("-history");
+    if (key === "assignments" && user.role !== "student")
+      cursor.populate("exemptions.student", "name email");
+    if (["fees", "submissions"].includes(key)) cursor.populate("student", "name email");
+    if (["assignments", "notices"].includes(key))
+      cursor.populate("course", "code name section batch semester").populate("author", "name");
+    if (key === "notices") cursor.populate("department", "name");
+    [items, total] = await Promise.all([cursor.lean(), Model.countDocuments(where)]);
+  }
   if (key === "fees")
     for (const r of items) {
       r.status = status(r);

@@ -23,6 +23,7 @@ export default function FindPage({ links, close }) {
       r._id,
     ]),
   ];
+  const activeIndex = Math.min(index, Math.max(0, items.length - 1));
   const go = useNavigate();
   function choose(path) {
     close();
@@ -32,17 +33,17 @@ export default function FindPage({ links, close }) {
     input.current.focus();
   }, []);
   useEffect(() => {
-    results.current.children[index]?.scrollIntoView({ block: "nearest" });
-  }, [index, query]);
+    results.current.children[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, query, items.length]);
   function onKey(e) {
-    if (!items.length) return;
+    if (!items.length || e.nativeEvent.isComposing) return;
     if (e.key === "Enter") {
       e.preventDefault();
-      choose(items[index][0]);
+      choose(items[activeIndex][0]);
     }
     if (["ArrowDown", "ArrowUp"].includes(e.key)) {
       e.preventDefault();
-      select((index + items.length + (e.key === "ArrowDown" ? 1 : -1)) % items.length);
+      select((activeIndex + items.length + (e.key === "ArrowDown" ? 1 : -1)) % items.length);
     }
   }
   return (
@@ -53,8 +54,10 @@ export default function FindPage({ links, close }) {
           ref={input}
           role="combobox"
           aria-expanded="true"
+          aria-autocomplete="list"
+          aria-describedby="search-hint"
           aria-controls="page-options"
-          aria-activedescendant={items.length ? "page-" + index : undefined}
+          aria-activedescendant={items.length ? "page-" + activeIndex : undefined}
           aria-label="Search pages"
           maxLength={80}
           placeholder="Pages, tasks, notices and reminders"
@@ -66,13 +69,21 @@ export default function FindPage({ links, close }) {
           onKeyDown={onKey}
         />
       </div>
+      <p id="search-hint" className="sr-only">
+        Use Up and Down to move between results. Press Enter to open or Escape to close.
+      </p>
+      {items.length > 0 && (
+        <span className="sr-only" role="status">
+          {items.length} {items.length === 1 ? "result" : "results"}
+        </span>
+      )}
       <div id="page-options" role="listbox" aria-label="Available pages" ref={results}>
         {items.map(([url, label, Icon], i) => (
           <button
             type="button"
             role="option"
             id={"page-" + i}
-            aria-selected={index === i}
+            aria-selected={activeIndex === i}
             tabIndex={-1}
             key={url + "-" + i}
             onClick={() => choose(url)}

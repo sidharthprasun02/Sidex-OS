@@ -2,7 +2,7 @@ import { useBrand } from "../../hooks/branding";
 import { Sections, Theme } from "./Preferences";
 import { Welcome } from "../../pages/HomePanels";
 import Briefing from "./Briefing";
-import { Suspense, createElement, useEffect, useState } from "react";
+import { Suspense, createElement, useEffect, useState, useRef } from "react";
 import { QrCode } from "lucide-react";
 import { Menu, Search, Bell } from "lucide-react";
 import FindPage from "./FindPage";
@@ -50,6 +50,14 @@ export default function Shell() {
   const [leaving, confirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const { pathname } = useLocation();
+  const previousPath = useRef(pathname);
+  const workspace = useRef(null);
+  useEffect(() => {
+    if (previousPath.current !== pathname && !document.querySelector("dialog[open]")) {
+      workspace.current?.focus({ preventScroll: true });
+    }
+    previousPath.current = pathname;
+  }, [pathname]);
   async function logout() {
     setBusy(true);
     try {
@@ -179,7 +187,13 @@ export default function Shell() {
       </header>
       <div className="workspace">
         <aside className="hidden md:block">{nav}</aside>
-        <main id="workspace-content" tabIndex={-1} key={pathname}>
+        <main
+          ref={workspace}
+          aria-label={current || "Workspace"}
+          id="workspace-content"
+          tabIndex={-1}
+          key={pathname}
+        >
           {current && pathname !== "/" && (
             <nav aria-label="Breadcrumb" className="crumb">
               <NavLink to={user.role === "parent" ? "/family" : "/"}>Home</NavLink> / {current}

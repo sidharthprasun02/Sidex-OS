@@ -188,6 +188,21 @@ try {
     await p.locator(".skip").focus();
     await p.keyboard.press("Enter");
     await p.locator("#workspace-content:focus").waitFor();
+    await p.keyboard.press("Control+k");
+    const searchBox = p.getByRole("combobox", { name: "Search pages" });
+    await searchBox.waitFor();
+    await p.locator(".page-search input:focus").waitFor();
+    const options = p.locator("#page-options [role=option]");
+    await p.keyboard.press("ArrowUp");
+    assert.equal(
+      await searchBox.getAttribute("aria-activedescendant"),
+      "page-" + ((await options.count()) - 1),
+    );
+    await p.keyboard.press("ArrowDown");
+    assert.equal(await options.first().getAttribute("aria-selected"), "true");
+    await p.keyboard.press("Escape");
+    await searchBox.waitFor({ state: "detached" });
+    await p.locator("#workspace-content:focus").waitFor();
     await p.setViewportSize({ width: 360, height: 830 });
     const menuTrigger = p.getByRole("button", { name: "Menu", exact: true });
     await menuTrigger.focus();
