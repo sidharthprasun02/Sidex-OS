@@ -113,7 +113,22 @@ async function flush(jobs) {
         ]),
         rosterLookup("sectionHistory.from", "history", date, true),
         rosterLookup("section", "members", date),
-        { $project: { existing: 0 } },
+        // Only pass the IDs needed to validate a register. Historical
+        // and elective sections use the date-sensitive lookup below.
+        {
+          $project: {
+            faculty: 1,
+            department: 1,
+            program: 1,
+            batch: 1,
+            semester: 1,
+            section: 1,
+            elective: 1,
+            electiveTerm: 1,
+            historical: { $gt: [{ $size: "$history" }, 0] },
+            members: "$members.student",
+          },
+        },
       ]).session(session);
       const byId = new Map(courses.map((c) => [String(c._id), c]));
       const eligible = jobs.filter(({ actor, input }) =>
@@ -127,9 +142,9 @@ async function flush(jobs) {
         const { actor, input } = job;
         const course = byId.get(input.course);
         const roster =
-          course.elective || course.history.length
+          course.elective || course.historical
             ? await Enrollment.distinct("student", initialScope(course, date))
-            : course.members.map((m) => m.student);
+            : course.members;
         // Resolve each validated identifier to its existing BSON value once.
         const allowed = new Map(roster.map((id) => [id.toHexString(), id]));
         const students = [];

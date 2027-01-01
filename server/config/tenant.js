@@ -158,6 +158,11 @@ export function requestTenant(req) {
   if (!directory.has(req)) directory.set(req, resolveTenant(originOf(req)));
   return directory.get(req);
 }
+export const isRegisterPost = (req) => req.method === "POST" && req.path === "/attendance";
+export async function requireStorage(tenant) {
+  const usage = await storage((await tenantConnection(tenant._id)).db);
+  if (usage.bytes >= tenant.storageMB * 1048576) fail(409, "Storage limit reached.");
+}
 export function isolate(config) {
   return async (req, res, next) => {
     const origin = originOf(req);
@@ -172,11 +177,9 @@ export function isolate(config) {
       req.path !== "/platform-support"
     ) {
       if (state(tenant) === "read-only") fail(403, "Subscription is read-only.");
-      if (
-        req.method !== "DELETE" &&
-        (await storage((await tenantConnection(tenant._id)).db)).bytes >= tenant.storageMB * 1048576
-      )
-        fail(409, "Storage limit reached.");
+      // The register route enforces quota alongside the academic read
+      // after authentication and before any scheduled or register mutation.
+      if (req.method !== "DELETE" && !isRegisterPost(req)) await requireStorage(tenant);
     }
     res.vary("Origin");
     return within(tenant, () => next());

@@ -91,6 +91,49 @@ afterAll(async () => {
   await mongoose.disconnect();
   await db?.stop();
 });
+test("register quota is checked before mutations, independently per institution", async () => {
+  const tenants = control("institutions");
+  const first = await tenants.findOne({ domain: "one.example.test" });
+  const filter = { _id: first._id };
+  const tenantDb = (await tenantConnection(first._id)).db;
+  const snapshot = async () =>
+    Promise.all(
+      ["erp_attendance", "erp_registerclock", "erp_registerchange", "erp_audit"].map((name) =>
+        tenantDb.collection(name).countDocuments(),
+      ),
+    );
+  const before = await snapshot();
+  try {
+    await tenants.updateOne(filter, { $set: { storageMB: 0 } });
+    const [denial, other] = await Promise.all([
+      call(one, "attendance", a, {}).expect(409),
+      call(two, "attendance", b, {}),
+    ]);
+    expect(denial.body.error.message).toMatch(/Storage limit/);
+    expect([400, 403]).toContain(other.status);
+    await call(one, "attendance/", a, {}).expect(409);
+    expect(await snapshot()).toEqual(before);
+  } finally {
+    await tenants.updateOne(filter, { $set: { storageMB: first.storageMB } });
+  }
+  const allowed = await call(one, "attendance", a, {});
+  expect([400, 403]).toContain(allowed.status);
+});
+test("a failed quota lookup blocks the attendance path and is not cached",async()=>{
+ const tenant=await control("institutions").findOne({domain:"one.example.test"});
+ const database=(await tenantConnection(tenant._id)).db;
+ const stats=database.stats;
+ try{
+   database.stats=async()=>{throw Error("simulated measurement outage")};
+   const response=await call(one,"attendance",a,{}).expect(503);
+   expect(response.body.error.message).toMatch(/Storage usage unavailable/);
+   await call(one,"attendance",b,{}).expect(401);
+ }finally{
+   database.stats=stats;
+ }
+ const recovered=await call(one,"attendance",a,{});
+ expect([400,403]).toContain(recovered.status);
+});
 test("directory lookups share only in-flight work and observe a suspension on the next request", async () => {
   const req = () => ({ get: () => one });
   const first = req();

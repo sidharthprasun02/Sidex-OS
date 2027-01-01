@@ -1,3 +1,4 @@
+import { current, isRegisterPost, requireStorage } from "../config/tenant.js";
 import { RuleVersion, defaults } from "../config/rules.js";
 import { SectionMove } from "../models/SectionMove.js";
 import { Release } from "../models/Support.js";
@@ -38,9 +39,13 @@ const check = together(async () => {
 export async function academicReadiness(req, res, next) {
   if (
     (req.method === "GET" && ["/marks/mine", "/dashboard", "/fees"].includes(req.path)) ||
-    (req.method === "POST" && req.path === "/attendance")
+    isRegisterPost(req)
   ) {
-    const rules = await check();
+    const tenant = current()?.tenant;
+    const [rules] = await Promise.all([
+      check(),
+      tenant && isRegisterPost(req) ? requireStorage(tenant) : null,
+    ]);
     if (rules) {
       res.locals.checkedRules = rules;
       return next();

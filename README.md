@@ -310,6 +310,19 @@ node benchmark.mjs 15000 --mixed --two-colleges --isolated --bounded --service-p
 - With 15000 students per college, add `--uneven` to either two-college saturation command to send 350 clients to North and 150 to South. Without it, each college gets 250 clients.
 - Strict isolated runs fail with exit 2 if API RSS reaches 512 MiB or any operation misses its latency target. Compare measurements using the same process layout, pool size and duration. The load generator still competes for CPU on the same machine.
 
+### Uneven traffic checks
+
+From server, run these separately. Both use the same 70/30 client split and a single API process. Keep MONGO_POOL_SIZE unset for the default ten connections.
+
+```sh
+node benchmark.mjs 15000 --mixed --two-colleges --isolated --bounded --service-pool --uneven --sustained --strict
+node benchmark.mjs 10000 --mixed --two-colleges --isolated --bounded --service-pool --uneven --endurance --strict
+```
+
+For the higher concurrency profile, set `MONGO_POOL_SIZE=16` in the benchmark shell and repeat the same commands. The local 12-minute run with 16 connections met every aggregate goal. The 10-connection run missed North attendance. The API and each worker have their own pool, so verify host connection limits before changing any deployment. The default remains 10. See [measured results](docs/implementation-status.md#extended-uneven-traffic-and-attendance-after-70f17d8).
+
+The first command runs 350 North and 150 South clients for 12 minutes without pauses. It stays within the lifetime of the initial access tokens. The second runs 140 North and 60 South clients for two hours with real refreshes and 1.5 seconds between operations. Review each college separately. A passing aggregate p95 can hide a slow minute on the larger campus.
+
 ### Two-hour local endurance test
 
 Run these separately from the server directory. The first command checks cookie rotation immediately. The second needs two hours plus setup and database verification time. Keep the machine awake and allow several GiB of temporary storage.

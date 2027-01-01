@@ -902,3 +902,44 @@ The uneven split completed 455,393 operations and verified 1,366,080 attendance 
 ### Verification and release status
 
 120 Jest tests across 12 suites, 37 client tests, both linters, the Vite build and both disposable Chrome journeys passed. No paid services, production records or hosted configuration changes. These observations cover a local API, synthetic accounts and a temporary MongoDB replica on one machine. The two-hour test was paced and did not simulate 500 continuously busy clients. Hosted capacity, extended traffic under skew, institutional and accessibility sign-off, recovery objectives, provider delivery and merchant checks remain open. Monitor North attendance tails under heavier traffic before making any production commitment.
+
+## Extended uneven traffic and attendance after 70f17d8
+
+### Changes
+
+server/config/tenant.js and server/services/academicReadiness.js share an exact request predicate for attendance submissions. Institution availability, subscription and module checks remain in isolation middleware. The authenticated register path runs quota measurement and the academic queue lookup together and waits for both before allowing any scheduled work or register save. Other writes keep the earlier quota gate. server/services/firstRegisters.js projects only course fields needed for validation, a history flag and roster identifiers. Elective and historical registrations still use the date-sensitive fallback. No storage result persists across completed checks.
+
+server/benchmark.mjs adds 12-minute uneven saturation and supports the same 70/30 client split in its two-hour paced run. See README for exact commands. The data and initial tokens are synthetic. The regular session expiry, role checks and rate limits apply. Both runs use a shared API, isolated from the driver, with the default ten database connections and optional bounded V8 settings. No new dependency, schema migration or hosted change. Roll back by reverting this commit and restarting the API.
+
+### Twelve minutes without client pauses
+
+Both runs used 350 North and 150 South clients, 15,000 students per institution, a 60-row first register per attendance operation and the same four-operation workload. Times are milliseconds. The previous six-minute 350/150 run used ten connections and measured 1496 ms North attendance with a worst minute of 1602 ms. The new one-minute pilot measured 1369 ms but missed North marks at 520 ms. Different durations and local load make these observations unsuitable for isolating the effect of any one change.
+
+| Pool | Campus | Dashboard p95 | Fees p95 | Marks p95 | Attendance p95 | Attendance p99 | Worst attendance minute p95 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 10 | North | 661 | 433 | 464 | 1585 | 1907 | 2376 |
+| 10 | South | 568 | 396 | 452 | 1197 | 1453 | 1433 |
+| 16 | North | 638 | 428 | 458 | 1376 | 1635 | 1566 |
+| 16 | South | 569 | 402 | 444 | 1093 | 1249 | 1170 |
+
+| Pool | Operations | Attendance rows verified | Checkout p95 ms | Event-loop p95 ms | Peak API MiB | Strict exit |
+|---|---:|---:|---:|---:|---:|---:|
+| 10 | 883192 | 2650140 | 74 | 44 | 222 | 2 |
+| 16 | 890833 | 2672880 | 53 | 67 | 219 | 0 |
+
+The 16-connection run reduced observed North attendance p95 by 209 ms (13.2%) relative to 10. Both use the same new code. Pool pressure fell, while event-loop delay increased. Zero register refusals and transaction retries in both runs. At 16 connections only North attendance in minute 12 exceeded its minute threshold. The aggregate test does not enforce every minute. The intermediate six-minute 16-connection run also passed the aggregate goals at 1377/1077 ms attendance with 218 MiB peak API RSS. The 16-connection setting is optional. The default and hosted settings remain unchanged.
+
+### Two hours of paced uneven traffic
+
+Exit 0. Both institutions used 10,000 synthetic students and shared the optional 16-connection API pool. North ran 140 clients and South ran 60. Each client waited 1.5 seconds after an operation. This checks long-lived sessions and continued record growth separately from saturation. No endpoint missed its p95 goal in any of the 120 measured minutes.
+
+| Campus | Dashboard p95 ms | Fees p95 ms | Marks p95 ms | Attendance p95 ms | Attendance p99 ms | Worst attendance minute p95 ms | Rows verified | Cookie rotations |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| North | 87 | 54 | 59 | 152 | 182 | 229 | 1944660 | 1269 |
+| South | 81 | 54 | 59 | 143 | 170 | 273 | 834120 | 549 |
+
+926,157 measured operations and 1,818 verified HTTP refreshes. All 202 accounts renewed nine times. Database checks validated 46,313 registers and 2,778,780 attendance rows. No queue refusals, transaction retries or failed correctness checks. The API rose from 98 MiB at the start to a 196 MiB peak and ended at 194 MiB. The last 30 minute peaks ranged from 193 to 194 MiB. Pool wait p95 was 1 ms and event-loop delay p95 was 20 ms. The separate client process peaked at 357 MiB. The measurements do not include database memory or establish performance on a free hosted instance.
+
+### Checks and release decision
+
+Server Jest passed 122 tests across 12 suites. Client Node passed 37 tests. Both ESLint runs, Vite build and two disposable Chrome journeys passed. server/tests/platform.test.js checks isolation during quota exhaustion, failed measurements, recovery and cross-institution authentication. Production approval remains open. Validate provider capacity, recurring attendance tail spikes, hosted recovery, delivery, accessibility and institutional sign-off before a pilot. No real records, deployments or hosted settings changed.

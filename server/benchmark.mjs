@@ -8,13 +8,16 @@ if (servicePool !== null && (!Number.isInteger(servicePool) || servicePool < 1 |
 const bounded = process.argv.includes("--bounded");
 const endurance = process.argv.includes("--endurance");
 const smoke = process.argv.includes("--renewal-smoke");
-const minutes = endurance
-  ? 120
-  : process.argv.includes("--extended")
-    ? 6
-    : process.argv.includes("--soak")
-      ? 3
-      : 1;
+const sustained = process.argv.includes("--sustained");
+const minutes = sustained
+  ? 12
+  : endurance
+    ? 120
+    : process.argv.includes("--extended")
+      ? 6
+      : process.argv.includes("--soak")
+        ? 3
+        : 1;
 const duration = minutes * 60000;
 const isolated = process.argv.includes("--isolated");
 if ((bounded || servicePool) && !isolated)
@@ -70,8 +73,18 @@ if (!stages.some(([n]) => n === max)) throw Error("Choose 1000, 5000, 10000, 150
 if ((endurance || smoke) && (!multi || !isolated || max !== 10000 || (endurance && smoke)))
   throw Error("Use 10000 --mixed --two-colleges --isolated for the 200-client renewal test");
 const uneven = process.argv.includes("--uneven");
-if (uneven && (!multi || max !== 15000))
-  throw Error("Use 15000 --mixed --two-colleges with --uneven");
+if (uneven && (!multi || (max !== 15000 && !endurance && !smoke)))
+  throw Error("Use 15000 --mixed --two-colleges with --uneven, or 10000 with a renewal test");
+if (
+  sustained &&
+  (!uneven ||
+    endurance ||
+    smoke ||
+    !isolated ||
+    process.argv.includes("--soak") ||
+    process.argv.includes("--extended"))
+)
+  throw Error("Use --sustained with isolated uneven traffic and no other duration flag");
 const misses = [];
 const start = performance.now();
 const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
@@ -254,7 +267,11 @@ try {
     }
     for (const [size, clientsPerCollege] of stages) {
       const concurrency =
-        uneven && size === max ? (campusIndex === 0 ? 350 : 150) : clientsPerCollege;
+        uneven && size === max
+          ? campusIndex === 0
+            ? (clientsPerCollege * 14) / 10
+            : (clientsPerCollege * 6) / 10
+          : clientsPerCollege;
       if (size > max) break;
       while (courses.length * 60 < size) {
         const section = "S" + courses.length;
@@ -481,7 +498,7 @@ try {
           peak = Math.max(peak, process.memoryUsage().rss);
         }, 500);
         let progress;
-        if (endurance)
+        if (endurance || sustained)
           progress = setInterval(
             () =>
               console.log(
