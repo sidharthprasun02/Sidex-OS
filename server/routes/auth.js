@@ -29,7 +29,7 @@ import { roles } from "../config/permissions.js";
 import { registrar } from "./registrar.js";
 import { teaching } from "./teaching.js";
 import { academics } from "./academics.js";
-import { activateTransfers } from "../services/transfers.js";
+import { academicReadiness } from "../services/academicReadiness.js";
 import { university } from "./university.js";
 import { services } from "./services.js";
 import { track } from "../services/audit.js";
@@ -77,7 +77,7 @@ export function routes(config, gateway) {
     body({ currentPassword: secret, password }),
     auth.changePassword,
   );
-  router.use(signedIn, requireChanged, exportLimit(), activateTransfers, track);
+  router.use(signedIn, requireChanged, exportLimit(), academicReadiness, track);
   router.post(
     "/users/student/recovery",
     authorize("super_admin"),

@@ -307,4 +307,18 @@ node benchmark.mjs 15000 --mixed --two-colleges --isolated --bounded --service-p
 - `--isolated` measures API RSS independently of the client driver and MongoDB. The 100 ms samples can miss short peaks. The API reports event-loop delay and pool checkout wait in milliseconds.
 - `--bounded` applies the optional `npm run start:bounded` V8 settings to the API process. These set old space to 288 MiB and semi-space to 24 MiB. They do not cap the entire process. The normal start command is unchanged.
 - `--service-pool` reads MONGO_POOL_SIZE from the shell, defaulting to 10 as in server.js. Both accept integers from 1 through 30. Set it only after checking headroom for every API and worker process. The historical benchmark default is 50. `--soak` extends the measured interval from one to three minutes. Use `--extended` instead for six minutes. Each operation reports request count and p95 by start minute in `perMinute`. The isolated API reports sampled RSS peaks in MiB in `minutePeaks`. These peaks are shared across institutions. The strict threshold is evaluated over the full interval.
+- With 15000 students per college, add `--uneven` to either two-college saturation command to send 350 clients to North and 150 to South. Without it, each college gets 250 clients.
 - Strict isolated runs fail with exit 2 if API RSS reaches 512 MiB or any operation misses its latency target. Compare measurements using the same process layout, pool size and duration. The load generator still competes for CPU on the same machine.
+
+### Two-hour local endurance test
+
+Run these separately from the server directory. The first command checks cookie rotation immediately. The second needs two hours plus setup and database verification time. Keep the machine awake and allow several GiB of temporary storage.
+
+```sh
+node benchmark.mjs 10000 --mixed --two-colleges --isolated --bounded --service-pool --renewal-smoke --strict
+node benchmark.mjs 10000 --mixed --two-colleges --isolated --bounded --service-pool --endurance --strict
+```
+
+The endurance workload uses 100 clients and 10,000 synthetic students per institution. Each client waits 1.5 seconds between requests. The two colleges share one API and database pool. The smaller client count keeps the application refresh limiter in effect on the shared loopback address. Initial sessions use the existing fixture issuer. Subsequent renewals use the normal HTTP refresh route and verify cookie rotation, user and institution. Each simulated faculty account shares one in-flight refresh across its registers. Renewal time and think time are excluded from endpoint latency. The synthetic storage allowance is 4096 MiB per institution. There is no change to hosted quotas.
+
+Progress lines report rotations and started registers every five minutes. Wait for the final response and persisted-row checks before interpreting the results. Every endpoint must have samples in every minute and every account must renew at least nine times. Use the separate 500-client commands to assess saturation.

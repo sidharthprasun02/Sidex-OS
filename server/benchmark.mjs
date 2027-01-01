@@ -6,7 +6,15 @@ const servicePool = process.argv.includes("--service-pool")
 if (servicePool !== null && (!Number.isInteger(servicePool) || servicePool < 1 || servicePool > 30))
   throw Error("MONGO_POOL_SIZE must be 1 to 30");
 const bounded = process.argv.includes("--bounded");
-const minutes = process.argv.includes("--extended") ? 6 : process.argv.includes("--soak") ? 3 : 1;
+const endurance = process.argv.includes("--endurance");
+const smoke = process.argv.includes("--renewal-smoke");
+const minutes = endurance
+  ? 120
+  : process.argv.includes("--extended")
+    ? 6
+    : process.argv.includes("--soak")
+      ? 3
+      : 1;
 const duration = minutes * 60000;
 const isolated = process.argv.includes("--isolated");
 if ((bounded || servicePool) && !isolated)
@@ -59,6 +67,11 @@ const stages = [
 ];
 const max = Number(process.argv[2] || 1000);
 if (!stages.some(([n]) => n === max)) throw Error("Choose 1000, 5000, 10000, 15000 or 30000");
+if ((endurance || smoke) && (!multi || !isolated || max !== 10000 || (endurance && smoke)))
+  throw Error("Use 10000 --mixed --two-colleges --isolated for the 200-client renewal test");
+const uneven = process.argv.includes("--uneven");
+if (uneven && (!multi || max !== 15000))
+  throw Error("Use 15000 --mixed --two-colleges with --uneven");
 const misses = [];
 const start = performance.now();
 const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
@@ -104,7 +117,7 @@ try {
         status: "active",
         start: "2020-01-01",
         expiry: "2099-12-31",
-        storageMB: 2048,
+        storageMB: endurance ? 4096 : 2048,
       }))
     : [];
   if (multi) {
@@ -187,8 +200,50 @@ try {
       passwordHash: "no-login",
     });
     const teacher = await User.create(person("teacher", "faculty"));
+    let rotations = 0;
     async function token(u) {
-      return (await issue({ cookie() {} }, u, config)).accessToken;
+      let cookie;
+      const issued = await issue(
+        {
+          cookie(name, value) {
+            cookie = name + "=" + value;
+          },
+        },
+        u,
+        config,
+      );
+      return { cookie, access: issued.accessToken, id: u.id };
+    }
+    async function renew(auth) {
+      if (auth.pending) return auth.pending;
+      if (performance.now() < auth.next) return;
+      auth.pending = (async () => {
+        const response = await request(endpoint)
+          .post("/api/auth/refresh")
+          .set("Origin", origin)
+          .set("Cookie", auth.cookie)
+          .send({})
+          .timeout(30000);
+        const data = response.body.data;
+        const cookie = response.headers["set-cookie"]?.[0]?.split(";")[0];
+        if (
+          response.status !== 200 ||
+          !cookie ||
+          cookie === auth.cookie ||
+          !data?.accessToken ||
+          data.user?.id !== auth.id ||
+          data.user?.institution !== tenant._id
+        )
+          throw Error("Synthetic session renewal failed: " + response.status);
+        auth.cookie = cookie;
+        auth.access = data.accessToken;
+        auth.rotations = (auth.rotations ?? 0) + 1;
+        auth.next = performance.now() + 13 * 60000;
+        rotations++;
+      })().finally(() => {
+        delete auth.pending;
+      });
+      return auth.pending;
     }
     const staff = await token(teacher);
     const students = [],
@@ -197,7 +252,9 @@ try {
     function percentile(values, p) {
       return values.slice().sort((a, b) => a - b)[Math.ceil(values.length * p) - 1] ?? null;
     }
-    for (const [size, concurrency] of stages) {
+    for (const [size, clientsPerCollege] of stages) {
+      const concurrency =
+        uneven && size === max ? (campusIndex === 0 ? 350 : 150) : clientsPerCollege;
       if (size > max) break;
       while (courses.length * 60 < size) {
         const section = "S" + courses.length;
@@ -263,7 +320,7 @@ try {
           r = period
             ? await makeRequest(client, "post", "/api/attendance")
                 .set("Origin", origin)
-                .auth(staff, { type: "bearer" })
+                .auth(staff.access, { type: "bearer" })
                 .send({
                   course: courses[i].id,
                   date,
@@ -272,7 +329,9 @@ try {
                     .slice(i * 60, i * 60 + 60)
                     .map((u) => ({ student: u.id, version: null, status: "Present" })),
                 })
-            : await makeRequest(i, "get", "/api/" + path).auth(tokens[i], { type: "bearer" });
+            : await makeRequest(i, "get", "/api/" + path).auth(tokens[i].access, {
+                type: "bearer",
+              });
           if (!period || r.status !== 503 || r.body.error?.code !== "REGISTER_BUSY") break;
           counts.busyResponses++;
           if (attempt === 5) break;
@@ -400,7 +459,7 @@ try {
             await request(endpoint)
               .get("/api/" + path)
               .set("Origin", wrongOrigin)
-              .auth(tokens[0], { type: "bearer" })
+              .auth(tokens[0].access, { type: "bearer" })
               .expect(401);
           }
         }
@@ -412,16 +471,36 @@ try {
         const initialRetries = mutationStats.retries;
         const expected = new Map();
         const startTime = performance.now();
+        if (endurance || smoke) {
+          [staff, ...tokens].forEach((auth, i) => {
+            auth.next = startTime + (smoke ? 0 : (4 + (9 * i) / concurrency) * 60000);
+          });
+        }
         let peak = process.memoryUsage().rss;
         const monitor = setInterval(() => {
           peak = Math.max(peak, process.memoryUsage().rss);
         }, 500);
+        let progress;
+        if (endurance)
+          progress = setInterval(
+            () =>
+              console.log(
+                JSON.stringify({
+                  college: tenant.name,
+                  minutesElapsed: Math.floor((performance.now() - startTime) / 60000),
+                  rotations,
+                  registers: ticket,
+                }),
+              ),
+            300000,
+          );
         const fullCourses = Math.floor(size / 60);
         let ticket = 0;
         try {
           await Promise.all(
             Array.from({ length: concurrency }, async (_, i) => {
               let round = 0;
+              if (endurance) await new Promise((resolve) => setTimeout(resolve, i * 15));
               do {
                 const minute = Math.min(
                   minutes - 1,
@@ -429,6 +508,7 @@ try {
                 );
                 const op = (round++ + i) % 20;
                 const slot = op === 0 ? 3 : op % 3;
+                if (endurance || smoke) await renew(slot === 3 ? staff : tokens[i]);
                 let period, date;
                 if (slot === 3) {
                   const id = ticket++;
@@ -455,12 +535,19 @@ try {
                   if (result.error) throw Error(result.error);
                   samples[slot][minute].push(result.ms);
                 }
+                if (endurance) await new Promise((resolve) => setTimeout(resolve, 1500));
               } while (performance.now() - startTime < duration);
             }),
           );
         } finally {
           clearInterval(monitor);
+          clearInterval(progress);
         }
+        if (
+          (endurance || smoke) &&
+          [staff, ...tokens].some((auth) => (auth.rotations ?? 0) < (endurance ? 9 : 1))
+        )
+          throw Error("Missing session rotations");
         const elapsed = performance.now() - startTime;
         const api = await finished();
         if (!campusIndex && api?.apiPeakMiB >= 512)
@@ -523,7 +610,8 @@ try {
           const times = samples[i].flat(),
             targetMs = [1000, 500, 500, 1500][i],
             p95 = percentile(times, 0.95);
-          if (!times.length) throw Error("Missing operation");
+          if (samples[i].some((window) => !window.length))
+            throw Error("Missing operation in a measured minute");
           if (p95 >= targetMs) misses.push({ college: tenant?.name, path, p95, targetMs });
           console.log(
             JSON.stringify({
@@ -531,6 +619,8 @@ try {
               concurrency,
               path,
               college: tenant?.name,
+              rotations,
+              thinkMs: endurance ? 1500 : 0,
               samples: times.length,
               perMinute: samples[i].map((window) => ({
                 n: window.length,

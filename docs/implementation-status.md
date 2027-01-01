@@ -852,3 +852,53 @@ Strict exit 2. Both institutions passed the overall dashboard, fees, attendance 
 A separate one-minute experiment combining mark and enrollment reads yielded 543 and 557 ms p95. It did not improve both colleges and was reverted. The retained code passed 120 Jest tests across 12 suites, 37 client tests, both ESLint runs, the Vite build and both disposable Chrome journeys.
 
 Release remains blocked by marks latency, intermittent attendance slowdowns and the outstanding institutional, accessibility, recovery and provider checks in the release checklist. A six-minute local test on evenly split synthetic traffic cannot establish hosted capacity, multi-hour stability or performance with skewed traffic. No hosted changes or production data access.
+
+## Academic request latency and two-hour stability after 2be2558
+
+### Changes and verification scope
+
+server/services/academicReadiness.js combines the latest rules and bounded checks for due transfers, timetable releases, exams and supplements in one database call. The middleware in server/routes/auth.js runs after authentication, password enforcement and export limiting. It applies to the dashboard, personal marks, fee history and attendance submissions. server/config/rules.js uses the resulting rules only for that request. The existing ordered processing and transactional authority checks handle pending work. The in-flight lookup is scoped to one institution's connection and does not retain completed decisions. server/tests/teaching.test.js checks due publication triggered by concurrent personal marks reads, modified academic rules and a transfer with revoked authority on a fee request.
+
+server/benchmark.mjs now supports an uneven 350/150 split as well as cookie rotation and a two-hour paced mode. The README lists commands and fixture settings. No changes to production token lifetime, rate limits, credentials, pool, storage or deployment settings. Roll back by reverting this commit and restarting the API. No migration is necessary.
+
+### Renewal check
+
+The one-minute renewal smoke test exercised 100 clients per college. All 202 synthetic accounts rotated their cookies and retained their original user and institution. The run verified 79,020 North and 79,080 South attendance rows. The API peaked at 201 MiB and all aggregate thresholds passed.
+
+### Two-hour endurance result
+
+Exit 0. Two synthetic institutions shared one loopback API and ten database connections. The test used 100 paced clients and 10,000 students at each institution. Each client waited 1.5 seconds between operations. Both institutions used the same emails and roll numbers. This run measured long-lived sessions and database growth. The saturation tests below omit the pause.
+
+| Institution | Operation | Samples | p95 ms | p99 ms | Worst minute p95 ms |
+|---|---|---:|---:|---:|---:|
+| North | Dashboard | 138936 | 86 | 105 | 206 |
+| North | Fees | 162103 | 53 | 67 | 124 |
+| North | Marks | 138949 | 60 | 77 | 142 |
+| North | Attendance | 23147 | 156 | 185 | 544 |
+| South | Dashboard | 138914 | 87 | 108 | 213 |
+| South | Fees | 162088 | 54 | 67 | 134 |
+| South | Marks | 138927 | 59 | 76 | 159 |
+| South | Attendance | 23161 | 154 | 186 | 324 |
+
+926,225 measured operations over 120 minutes. In addition, 202 accounts renewed through HTTP nine times each (1,818 successful rotations). Cross-institution tokens were rejected. The scan verified 1,388,820 North and 1,389,660 South attendance rows and their corresponding rosters, audit counts, versions and 24-hour lock intervals. Zero register queue refusals or transaction retries. Each endpoint had samples in every minute and even its worst minute passed the p95 goal.
+
+API RSS started at 99 MiB, peaked at 197 MiB in minute 11, and ended at 193 MiB. Minute peaks were 190 to 192 MiB during minutes 31 to 60 and 192 to 194 MiB over the last 30 minutes. This small increase merits monitoring on longer runs. The peak excludes the load generator (361 MiB) and database. Pool wait p95 was 4 ms and event-loop delay p95 was 20 ms.
+
+### Six-minute saturation results
+
+Both runs used 500 clients, 15,000 students per institution, a ten-connection pool, bounded V8 settings and no think time. In server run node benchmark.mjs 15000 --mixed --two-colleges --isolated --bounded --service-pool --extended --strict and add --uneven for the second run. Both strict commands exited 0. All times are milliseconds. The last two columns report the slowest individual minute on the two historically sensitive endpoints.
+
+| Campus | Clients | Dashboard p95 | Fees p95 | Marks p95 | Attendance p95 | Worst marks p95 | Worst attendance p95 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| North | 250 | 578 | 410 | 451 | 1291 | 476 | 1325 |
+| South | 250 | 578 | 398 | 446 | 1262 | 486 | 1375 |
+| North | 350 | 612 | 419 | 457 | 1496 | 499 | 1602 |
+| South | 150 | 549 | 391 | 443 | 1189 | 472 | 1231 |
+
+The equal split completed 459,291 operations and checked 1,378,440 attendance rows. All per-minute p95 targets passed. The earlier equal run measured marks at 547/545 ms and attendance at 1431/1451 ms for North/South respectively. The new samples showed improvement, although single runs cannot establish statistical significance. Peak shared API RSS was 222 MiB. Pool wait p95 was 73 ms.
+
+The uneven split completed 455,393 operations and verified 1,366,080 attendance rows. API RSS peaked at 226 MiB. Pool wait p95 was 71 ms. Both tests recorded zero queue refusals and transaction retries. North had only 4 ms of headroom on aggregate attendance p95 and an attendance p99 of 1800 ms. Its worst minute missed the threshold by 102 ms. The overall gate does not guarantee every minute or every response meets the target.
+
+### Verification and release status
+
+120 Jest tests across 12 suites, 37 client tests, both linters, the Vite build and both disposable Chrome journeys passed. No paid services, production records or hosted configuration changes. These observations cover a local API, synthetic accounts and a temporary MongoDB replica on one machine. The two-hour test was paced and did not simulate 500 continuously busy clients. Hosted capacity, extended traffic under skew, institutional and accessibility sign-off, recovery objectives, provider delivery and merchant checks remain open. Monitor North attendance tails under heavier traffic before making any production commitment.

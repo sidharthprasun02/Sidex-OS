@@ -45,6 +45,7 @@ export const academicContext = (publishDue) => async (req, res, next) => {
     )
   )
     return next();
+  if (res.locals.checkedRules) return context.run(res.locals.checkedRules, next);
   // Scheduled exam releases use their stored scales. Wait for both
   // operations before exposing results or entering the grading context.
   const [rules] = await Promise.all([concurrentRules(), publishDue(req)]);

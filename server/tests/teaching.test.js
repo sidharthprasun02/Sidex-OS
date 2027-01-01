@@ -1374,10 +1374,15 @@ test("moderated results release on time and supplementary grades preserve the or
     (await get("student", "documents")).courses.find((r) => r._id === course.id).total;
   expect(await result()).toBeNull();
   await Exam.updateOne({ _id: id }, { publishAt: new Date(Date.now() - 1000) });
-  const readers = Array.from({ length: 8 }, () => result());
+  // Concurrent marks requests must publish a newly due exam exactly once.
+  const readers = Array.from({ length: 8 }, async () => {
+    const report = await get("student", "marks/mine?q=CS198");
+    return report.items.find((row) => row._id === course.id).total;
+  });
   expect(await Promise.all(readers)).toEqual(Array(8).fill(30));
   const v = (await rows())[0].version;
   expect(v).toBe(8);
+  expect(await result()).toBe(30);
   await act("student2", id, "backlog", v).expect(409);
   await act("student", id, "backlog", v).expect(200);
   const next = { ...plan, source: id, title: "Repeat", date: "2025-06-05" };
@@ -2775,6 +2780,7 @@ test("branding is public, policy writes are privileged and grade snapshots survi
   await call("hod", "post", "support/plan", { ...opts, confirm: "0".repeat(64) }).expect(409);
   await publish("super_admin", 0, next).expect(409);
   expect((await get("student", "attendance/mine")).policy.attendanceMinimum).toBe(83);
+  expect((await get("student", "marks/mine")).policy.attendanceMinimum).toBe(83);
   await call("faculty", "post", "attendance", {
     course: course.id,
     date: today(),
@@ -3287,8 +3293,9 @@ test("scheduled transfers reserve seats, cancel, recheck authority and apply onc
     (await get("faculty", key)).items.some((r) => r.title.includes("Cancelled") && !r.read),
   ).toBe(true);
   const second = await schedule();
-  await SectionMove.updateOne({ _id: second }, { author: users.faculty });
-  await applyDue(effective);
+  await SectionMove.updateOne({ _id: second }, { author: users.faculty, effective: today() });
+  // A due transfer forces the full transactional checks even on a fees read.
+  await get("student", "fees");
   expect((await SectionMove.findById(second)).status).toBe("Blocked");
   const third = await schedule();
   await applyDue(today());
