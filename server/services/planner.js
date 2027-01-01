@@ -260,13 +260,16 @@ export async function plan(
   return confirm && !queued ? mutate(run) : run();
 }
 
-export async function publishDue(day = today()) {
-  const due = { status: "Scheduled", effective: { $lte: day } };
-  const jobs = await Release.find(due)
+export function dueReleases(day) {
+  return Release.find({ status: "Scheduled", effective: { $lte: day } })
     .sort({ effective: 1, _id: 1 })
     .limit(10)
     .select("_id")
     .lean();
+}
+export async function publishDue(day = today(), pending) {
+  const due = { status: "Scheduled", effective: { $lte: day } };
+  const jobs = pending ?? (await dueReleases(day));
   for (const job of jobs)
     await mutate(async () => {
       const row = await Release.findOne({ ...due, _id: job._id }).select("+settings +digest");

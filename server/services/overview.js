@@ -95,15 +95,14 @@ export async function overview(user, studentSchedule) {
   const allowed = (resource) => enabled(resource) && can(user.role, resource, "read");
   const student = user.role === "student";
   const coursesPending = student && allowed("assignments") ? currentCourses(user._id) : null;
-  const academic = coursesPending?.then((courses) => {
-    const ids = courses.map((c) => c._id);
+  const academic = coursesPending?.then(({ courses, enrollment }) => {
     return Promise.all([
-      studentDay(user, courses),
+      studentDay(user, courses, enrollment),
       transcript(
         user,
         "marks",
         { page: 1, size: 10000, q: "", sort: "code", order: "asc" },
-        { currentIds: ids },
+        { scopedCourses: courses, program: enrollment?.program },
       ),
     ]);
   });
@@ -115,7 +114,8 @@ export async function overview(user, studentSchedule) {
           .then((rows) =>
             noticesFor(
               user,
-              rows?.map((c) => c._id),
+              rows?.courses.map((c) => c._id),
+              rows?.enrollment,
             ),
           )
           .then(studentNotices),
@@ -233,7 +233,7 @@ export async function overview(user, studentSchedule) {
     metrics[key] = counts[i];
   });
   if (allowed("assignments")) {
-    const ids = student ? (await coursesPending).map((c) => c._id) : await courseIds(user);
+    const ids = student ? (await coursesPending).courses.map((c) => c._id) : await courseIds(user);
 
     const records = student ? { student: user._id } : { course: { $in: ids } };
     metrics["Courses"] = ids.length;

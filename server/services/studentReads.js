@@ -119,11 +119,37 @@ async function courseSet(entries, extra = [], withProgram = false) {
   return { courses, personal: filters.map((f) => matchesByFilter.get(JSON.stringify(f))) };
 }
 export const currentCourses = batch(async (ids) => {
-  const { personal } = await courseSet(await loadEnrollments(ids));
-  return personal.map((rows) => [...rows]);
+  // Reuse the scoped enrollment for the day view and notice targeting.
+  // Project the public fields explicitly before exposing the profile.
+  const entries = await loadEnrollments(ids);
+  const [{ personal }, programs] = await Promise.all([
+    courseSet(entries),
+    Program.find({
+      _id: { $in: [...new Set(entries.filter(Boolean).map((e) => String(e.program)))] },
+    })
+      .select("code name")
+      .lean(),
+  ]);
+  const byProgram = new Map(programs.map((p) => [String(p._id), p]));
+  return personal.map((courses, i) => {
+    const e = entries[i];
+    if (!e) return { courses, enrollment: null };
+    const { _id, rollNumber, section, batch, semester } = e;
+    return {
+      courses,
+      enrollment: {
+        _id,
+        rollNumber,
+        section,
+        batch,
+        semester,
+        program: byProgram.get(String(e.program)) ?? null,
+      },
+    };
+  });
 });
 export const marksFor = batch(async (jobs) => {
-  const needsScope = jobs.filter((job) => !job.ids);
+  const needsScope = jobs.filter((job) => !job.scopedCourses);
   const [entries, records] = await Promise.all([
     needsScope.length ? loadEnrollments(needsScope.map((job) => job.student)) : [],
     Mark.find({ student: { $in: jobs.map((job) => job.student) } })
@@ -131,8 +157,19 @@ export const marksFor = batch(async (jobs) => {
       .lean(),
   ]);
   const owned = byOwner(records);
-  const extra = new Set(records.map((r) => String(r.course)));
-  for (const job of jobs) for (const id of job.ids ?? []) extra.add(String(id));
+  // A dashboard already resolved its own current courses. Only fetch
+  // historical courses and independently scoped transcript requests.
+  const snapshots = jobs.map(
+    ({ scopedCourses, program }) =>
+      scopedCourses && new Map(scopedCourses.map((c) => [String(c._id), { ...c, program }])),
+  );
+  const extra = new Set();
+  jobs.forEach(({ student }, i) => {
+    for (const row of owned(student)) {
+      const id = String(row.course);
+      if (!snapshots[i]?.has(id)) extra.add(id);
+    }
+  });
   const { courses, personal } = await courseSet(entries, [...extra], true);
   // Scope comparisons use raw IDs before population. Historical IDs are never
   // shared with classmates, even when requests share the same batch.
@@ -142,12 +179,12 @@ export const marksFor = batch(async (jobs) => {
   }
   const index = new Map(courses.map((c) => [String(c._id), c]));
   let position = 0;
-  return jobs.map(({ student, ids }) => {
-    const visible = ids ?? personal[position++].map((c) => c._id);
+  return jobs.map(({ student }, i) => {
+    const visible = snapshots[i]?.keys() ?? personal[position++].map((c) => c._id);
     const rows = owned(student);
     const included = new Set([...visible, ...rows.map((m) => m.course)].map(String));
     return {
-      courses: [...included].map((id) => index.get(id)).filter(Boolean),
+      courses: [...included].map((id) => snapshots[i]?.get(id) ?? index.get(id)).filter(Boolean),
       marks: rows.filter((m) => m.withheld !== true),
     };
   });

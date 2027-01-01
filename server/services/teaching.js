@@ -228,7 +228,12 @@ async function attendanceCalendar(student, rows) {
   ]);
   return { overall, days };
 }
-export async function transcript(actor, kind, query, { calendar = false, currentIds } = {}) {
+export async function transcript(
+  actor,
+  kind,
+  query,
+  { calendar = false, scopedCourses, program } = {},
+) {
   const student = actor._id;
   const attendance = kind === "attendance";
   let courses,
@@ -237,14 +242,14 @@ export async function transcript(actor, kind, query, { calendar = false, current
   if (attendance || actor.role !== "student") {
     const Model = attendance ? Attendance : Mark;
     const historical = await Model.distinct("course", { student });
-    const current = currentIds ? { _id: { $in: currentIds } } : await scope(actor, "courses");
+    const current = await scope(actor, "courses");
     courses = await Course.find({ $or: [current, { _id: { $in: historical } }] })
       .populate("program", "name code")
       .lean();
     summary = attendance ? await summaries({ student }, "course") : null;
     marks = attendance ? [] : await Mark.find({ student, withheld: { $ne: true } }).lean();
   } else {
-    ({ courses, marks } = await marksFor({ student, ids: currentIds }));
+    ({ courses, marks } = await marksFor({ student, scopedCourses, program }));
   }
   const index = new Map(marks.map((m) => [String(m.course), m]));
   const all = courses.map((c) => ({

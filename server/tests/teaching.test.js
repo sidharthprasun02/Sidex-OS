@@ -204,6 +204,16 @@ test("concurrent student dashboards enforce course audiences, expiry, withheld r
         expect(dash.daily.exams[0]?.candidates).toBeUndefined();
         expect(dash.metrics.Notices).toBe(i % 2 ? 1 : 2);
         expect(dash.day.enrollment.rollNumber).toBe(role.toUpperCase());
+        expect(Object.keys(dash.day.enrollment).sort()).toEqual([
+          "_id",
+          "batch",
+          "program",
+          "rollNumber",
+          "section",
+          "semester",
+        ]);
+        expect(dash.day.enrollment.section).toBe(i % 2 ? "B" : "A");
+        expect(dash.results.map((r) => r.total)).toEqual(i % 2 ? [] : [62]);
         expect(fees.items.map((r) => r.title)).toEqual(["Private bill " + (i % 2 ? 0 : 1)]);
         expect(grades.items.map((r) => r._id).sort()).toEqual(i % 2 ? [c3] : [c1, c2].sort());
         expect(grades.items.filter((r) => r.total !== null).map((r) => r.total)).toEqual(
@@ -1297,8 +1307,10 @@ test("moderated results release on time and supplementary grades preserve the or
     (await get("student", "documents")).courses.find((r) => r._id === course.id).total;
   expect(await result()).toBeNull();
   await Exam.updateOne({ _id: id }, { publishAt: new Date(Date.now() - 1000) });
-  expect(await result()).toBe(30);
+  const readers = Array.from({ length: 8 }, () => result());
+  expect(await Promise.all(readers)).toEqual(Array(8).fill(30));
   const v = (await rows())[0].version;
+  expect(v).toBe(8);
   await act("student2", id, "backlog", v).expect(409);
   await act("student", id, "backlog", v).expect(200);
   const next = { ...plan, source: id, title: "Repeat", date: "2025-06-05" };

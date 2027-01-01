@@ -106,17 +106,28 @@ async function flush(jobs) {
   return mutate(
     async (session) => {
       const saved = new Set();
-      const subjects = jobs.map((j) => j.input.course);
-      const where = { date, period, course: { $in: subjects } };
-      const excluded = new Set();
-      for (const Model of [RegisterClock, Attendance, Lecture]) {
-        for (const id of await Model.distinct("course", where)) excluded.add(String(id));
-      }
-      const courses = await Course.find({ _id: { $in: subjects } }).lean();
+      // Keep all exclusions in the transaction snapshot. A bounded indexed
+      // existence check per source avoids serial client/database round trips.
+      const subjects = jobs.map((j) => new Types.ObjectId(j.input.course));
+      const courses = await Course.aggregate([
+        { $match: { _id: { $in: subjects } } },
+        ...[RegisterClock, Attendance, Lecture].flatMap((Model) => [
+          {
+            $lookup: {
+              from: Model.collection.name,
+              localField: "_id",
+              foreignField: "course",
+              pipeline: [{ $match: { date, period } }, { $limit: 1 }, { $project: { _id: 1 } }],
+              as: "existing",
+            },
+          },
+          { $match: { "existing.0": { $exists: false } } },
+        ]),
+        { $project: { existing: 0 } },
+      ]).session(session);
       const byId = new Map(courses.map((c) => [String(c._id), c]));
-      const eligible = jobs.filter(
-        ({ actor, input }) =>
-          !excluded.has(input.course) && byId.get(input.course)?.faculty?.equals(actor._id),
+      const eligible = jobs.filter(({ actor, input }) =>
+        byId.get(input.course)?.faculty?.equals(actor._id),
       );
       const rosterFor = await rostersFor(
         eligible.map((j) => byId.get(j.input.course)),

@@ -423,16 +423,15 @@ async function publish(e) {
   e.publishAt = undefined;
 }
 // Release on the first authenticated academic read after the deadline, including after a cold start.
-export async function publishDue(req, res, next) {
+export async function publishDue(req) {
   if (
     req.method !== "GET" ||
     !/^\/(dashboard|exams|marks|performance|insights|documents|family|administration|support|desk)(\/|$)/.test(
       req.path,
     )
   )
-    return next();
+    return;
   await releaseDue();
-  next();
 }
 const releaseDue = together(async () => {
   const due = { phase: "Approved", publishAt: { $lte: new Date() } };

@@ -7,11 +7,11 @@ import { fail } from "../utils/http.js";
 export const today = () => new Date(Date.now() + 19800000).toISOString().slice(0, 10);
 export const courseIds = async (user) => Course.distinct("_id", await scope(user, "courses"));
 export const feeScope = (user) => (user.role === "student" ? { student: user._id } : {});
-export async function noticesFor(user, currentIds) {
+export async function noticesFor(user, currentIds, profile) {
   const valid = { expires: { $not: { $lt: today() } } };
   if (["admin", "super_admin"].includes(user.role)) return valid;
   const student = user.role === "student";
-  const enrollment = student ? await enrollments(user._id) : null;
+  const enrollment = student && profile === undefined ? await enrollments(user._id) : profile;
   return {
     ...valid,
     $or: [

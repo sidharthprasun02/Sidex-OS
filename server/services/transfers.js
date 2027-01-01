@@ -1,5 +1,5 @@
 import { together } from "../utils/coalesce.js";
-import { publishDue } from "./planner.js";
+import { publishDue, dueReleases } from "./planner.js";
 import { SectionMove, reserved } from "../models/SectionMove.js";
 import { current, state } from "../config/tenant.js";
 import { User } from "../models/User.js";
@@ -203,8 +203,11 @@ export async function applyDue(day = today()) {
     });
 }
 const drain = together(async () => {
-  await applyDue();
-  await publishDue();
+  // Overlap discovery only. Release mutations still follow section moves
+  // and recheck the schedule and authority inside each transaction.
+  const day = today();
+  const [, pending] = await Promise.all([applyDue(day), dueReleases(day)]);
+  await publishDue(day, pending);
 });
 export async function activateTransfers(req, res, next) {
   const tenant = current()?.tenant;

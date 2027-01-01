@@ -776,3 +776,41 @@ The final single run checked 55,143 operations and 166,500 attendance rows. The 
 Release remains blocked. Measure event-loop and database time separately with a dedicated load generator, test longer and uneven workloads and verify hosted memory independently. The institutional, accessibility, retention, recovery, mail and payment approvals in the release checklist remain open. No production data accessed or deployment requested.
 
 Regression checks passed. Server Jest ran 116 tests across 11 suites. Client Node ran 37 tests. Both ESLint checks, the Vite build and both disposable Chrome journeys via node demo.mjs --test passed.
+
+## Isolated API latency and memory after 4283675
+
+### Student reads and first registers
+
+The dashboard reuses one student enrollment for notice audience, daily profile and current program information. Only the public enrollment fields are returned. Each transcript uses its own scoped course snapshot and loads missing historical courses by the student's marks. Standalone transcripts still resolve their own scope. See server/services/studentReads.js, overview.js, operations.js, student.js and teaching.js. The concurrent dashboard test in server/tests/teaching.test.js checks the enrollment projection, sections, withholding and results.
+
+server/services/transfers.js and planner.js overlap release discovery with transfer processing. Publication still follows the transfers and rechecks status and authority in the transaction. server/config/rules.js, routes/auth.js and services/exams.js overlap reading the current rules with publishing approved exams that use stored scales. server/services/firstRegisters.js uses a single transactional course aggregation with limited lookups for existing clocks, attendance and lectures. Existing records still go through the normal version and correction checks.
+
+### Test setup and rollback
+
+See README for commands. server/benchmark.mjs keeps compact student identifiers and forks server/benchmarkApi.mjs when requested. The API uses only the disposable local replica. RSS, event-loop and checkout measurements span the shared traffic interval. The API pool, memory and retry fields are process-wide. Per-college counts and latencies remain separate. The generator uses the original closed-loop mix, attendance checks and token isolation checks. Measurements exclude fixture creation and the final database scan.
+
+No database migration or required environment change. server/config/env.js validates MONGO_POOL_SIZE from 1 through 30 and server/server.js preserves 10 by default. Tests in server/tests/pool.test.js check defaults and invalid values. server/package.json adds an opt-in bounded start script. Restart using the original start command to remove the heap settings. Revert this commit and restart to restore prior read and register paths. Production deployment and data remain untouched.
+
+### Measurements with separate processes
+
+Node 24.24.0, 15 GiB reported RAM, Ryzen 5 7520U. Local closed-loop traffic with 500 preconnected clients, using the same four path mix as before. Paired runs use 250 clients and 15,000 students per campus. The initial single-campus isolated reference on the prior application, unbounded heap and a 50-connection API pool measured 714/367/487/1395 ms p95 and 413 MiB peak API RSS. Process layout, pool size, duration and heap settings matter. Do not interpret the previous combined-process RSS as API memory savings.
+
+Final bounded runs below use the README commands. For the second paired run set MONGO_POOL_SIZE=18 in the benchmark shell. Times are p95 milliseconds. The API peak is shared across campuses in a paired run.
+
+| Campus | Seconds | Pool | Dashboard | Fees | Marks | Attendance | API peak MiB | Attendance rows |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| North | 180 | 10 | 721 | 436 | 528 | 1666 | 215 | 293640 |
+| South | 180 | 10 | 682 | 427 | 539 | 1521 | 215 | 298500 |
+| North | 180 | 18 | 704 | 441 | 538 | 1484 | 220 | 288660 |
+| South | 180 | 18 | 704 | 432 | 532 | 1523 | 220 | 289740 |
+| Single | 60 | 10 | 726 | 424 | 505 | 1837 | 207 | 208440 |
+
+All three bounded tests returned exit 2. The 512 MiB sampled API RSS gate passed. Dashboard and fees met their strict targets of 1000 and 500 ms. Marks remained above 500 ms in every bounded run. Only North at 18 connections met 1500 ms attendance. Neither test of two colleges had queue refusals, transaction retries or a failed isolation or write check. The 10-connection and 18-connection paired tests ended at 210 and 216 MiB respectively. Pool checkout p95 was 77 and 52 ms. Event loop delay p95 was 47 and 76 ms. Increasing pool size did not consistently improve results, so the default remains unchanged. An experiment overlapping discovery of due exams with section transfers increased pool wait to 90 ms and was removed.
+
+### Like-for-like reference and release decision
+
+From server, node benchmark.mjs 30000 --mixed --isolated --strict repeated the original single-college isolated test with the benchmark's 50-connection pool and default V8 settings. All targets passed with 73,915 operations including 221,820 attendance rows. Dashboard p95 fell from 714 to 604 ms and marks from 487 to 462 ms. Fees rose from 367 to 373 ms, attendance from 1395 to 1408 ms and sampled API peak from 413 to 416 MiB. One sample per version cannot establish statistical significance. The 50-connection benchmark is outside the supported service configuration. It provides a local comparison only.
+
+All 118 Jest tests in 12 suites and 37 client tests passed. Both ESLint runs, the Vite build and two disposable Chrome journeys passed. The tests include eight simultaneous readers during scheduled exam publication and a single version increment.
+
+Release remains blocked. The tighter memory settings met the local RSS goal but service-profile marks and attendance still require optimization. The three-minute runs do not establish long-term stability or performance under asymmetric demand. Hosted resource validation, academic authority and retention sign-off, independent accessibility review, verified mail delivery, recovery drills and merchant approval remain open. No hosted settings or data changed.

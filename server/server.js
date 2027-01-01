@@ -10,7 +10,7 @@ import { initAcademic } from "./models/Academic.js";
 const settings = config();
 try {
   await mongoose.connect(settings.MONGODB_URI, {
-    maxPoolSize: 10,
+    maxPoolSize: settings.MONGO_POOL_SIZE,
     ...(settings.MULTI_TENANT ? { autoCreate: false, autoIndex: false } : {}),
   });
   if (settings.MULTI_TENANT) {

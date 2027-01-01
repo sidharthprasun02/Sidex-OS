@@ -17,6 +17,7 @@ export function config(env = process.env) {
       );
     });
   const schema = z.object({
+    MONGO_POOL_SIZE: z.coerce.number().int().min(1).max(30).default(10),
     PAYMENT_PROVIDER: z.enum(["disabled", "razorpay_test"]).default("disabled"),
     RAZORPAY_KEY_ID: z.string().optional(),
     RAZORPAY_KEY_SECRET: z.string().optional(),

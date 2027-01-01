@@ -1,4 +1,17 @@
 // Local, disposable smoke measurements. No external URI, server or credentials accepted.
+import { fork } from "node:child_process";
+const servicePool = process.argv.includes("--service-pool")
+  ? Number(process.env.MONGO_POOL_SIZE ?? 10)
+  : null;
+if (servicePool !== null && (!Number.isInteger(servicePool) || servicePool < 1 || servicePool > 30))
+  throw Error("MONGO_POOL_SIZE must be 1 to 30");
+const bounded = process.argv.includes("--bounded");
+const duration = process.argv.includes("--soak") ? 180000 : 60000;
+const isolated = process.argv.includes("--isolated");
+if ((bounded || servicePool) && !isolated)
+  throw Error("Use --isolated with --bounded or --service-pool");
+if ((isolated || duration > 60000) && !process.argv.includes("--mixed"))
+  throw Error("Use --mixed with --isolated or --soak");
 import os from "node:os";
 import { connection, control, within } from "./config/tenant.js";
 import { platformIndexes } from "./routes/platform.js";
@@ -50,14 +63,33 @@ const start = performance.now();
 const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
 // Default retains the historical Supertest baseline. A single loopback listener
 // isolates the cost of creating a separate HTTP server for every request.
-let listener;
+let listener, child;
+function exchange(message) {
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      child.off("exit", fail);
+      child.off("message", receive);
+      child.off("error", fail);
+    }
+    function fail() {
+      cleanup();
+      reject(Error("Benchmark API terminated"));
+    }
+    function receive(data) {
+      cleanup();
+      resolve(data);
+    }
+    child.once("exit", fail).once("message", receive).once("error", fail);
+    child.send(message);
+  });
+}
 const clients = [];
 try {
-  if (process.argv.includes("--shared-http") || process.argv.includes("--mixed")) {
+  if (!isolated && (process.argv.includes("--shared-http") || process.argv.includes("--mixed"))) {
     listener = app.listen({ port: 0, host: "127.0.0.1", backlog: 2048 });
     await once(listener, "listening");
   }
-  const endpoint = listener ? "http://127.0.0.1:" + listener.address().port : app;
+  let endpoint = listener ? "http://127.0.0.1:" + listener.address().port : app;
   await mongoose.connect(db.getUri(multi ? "sidex_control_bench" : "sidex_disposable_bench"), {
     maxPoolSize: 50,
     ...(multi ? { autoCreate: false, autoIndex: false } : {}),
@@ -78,16 +110,28 @@ try {
     await platformIndexes();
     await control("institutions").insertMany(colleges);
   } else await initAcademic();
-  function barrier() {
+  if (isolated) {
+    child = fork(new URL("./benchmarkApi.mjs", import.meta.url), [], {
+      execArgv: bounded ? ["--max-old-space-size=288", "--max-semi-space-size=24"] : [],
+    });
+    const port = await exchange({
+      uri: db.getUri(multi ? "sidex_control_bench" : "sidex_disposable_bench"),
+      config,
+      servicePool,
+      colleges,
+    });
+    endpoint = "http://127.0.0.1:" + port;
+  }
+  function barrier(command) {
     let count = 0;
     const { promise, resolve } = Promise.withResolvers();
     return () => {
-      if (++count === (multi ? 2 : 1)) resolve();
+      if (++count === (multi ? 2 : 1)) resolve(child ? exchange(command) : undefined);
       return promise;
     };
   }
-  const ready = barrier(),
-    finished = barrier();
+  const ready = barrier("start"),
+    finished = barrier("end");
   const waits = [];
   mongoose.connection.getClient().on("connectionCheckedOut", (e) => waits.push(e.durationMS));
   async function campus(tenant, campusIndex) {
@@ -99,13 +143,13 @@ try {
       if (multi) index = index * 2 + campusIndex;
       const r = request(endpoint)[method](path);
       if (multi && path !== "/health") r.set("Origin", origin);
-      if (!listener) return r;
+      if (!listener && !child) return r;
       clients[index] ??= new Agent({ keepAlive: true, maxSockets: 1 });
       return r.agent(clients[index]).set("Connection", "keep-alive");
     };
     async function warmSockets(n) {
       // Open one socket per simulated user in small waves before the measured burst.
-      if (!listener) return;
+      if (!listener && !child) return;
       for (let i = 0; i < n; i += 32)
         await Promise.all(
           Array.from({ length: Math.min(32, n - i) }, (_, offset) =>
@@ -116,7 +160,7 @@ try {
     const mongo = connection().db;
     console.log(
       JSON.stringify({
-        listener: listener ? "shared-loopback" : "per-request",
+        listener: child ? "isolated" : listener ? "shared-loopback" : "per-request",
         cpu: os.cpus()[0].model,
         cores: os.cpus().length,
         ramGiB: Math.round(os.totalmem() / 2 ** 30),
@@ -200,7 +244,14 @@ try {
             updatedBy: teacher._id,
           })),
         );
-        students.push(...users);
+        students.push(
+          ...users.map(({ id, name, credentialVersion, role }) => ({
+            id,
+            name,
+            credentialVersion,
+            role,
+          })),
+        );
       }
       while (tokens.length < concurrency) tokens.push(await token(students[tokens.length]));
       async function exercise(path, i, period, counts, date = "2026-01-01", client = i) {
@@ -398,14 +449,16 @@ try {
                   if (result.error) throw Error(result.error);
                   samples[slot].push(result.ms);
                 }
-              } while (performance.now() - startTime < 60000);
+              } while (performance.now() - startTime < duration);
             }),
           );
         } finally {
           clearInterval(monitor);
         }
         const elapsed = performance.now() - startTime;
-        await finished();
+        const api = await finished();
+        if (!campusIndex && api?.apiPeakMiB >= 512)
+          misses.push({ path: "apiRSS", peakMiB: api.apiPeakMiB, targetMiB: 512 });
         const poolWaitP95 = percentile(waits, 0.95),
           retries = mutationStats.retries - initialRetries;
         if (
@@ -472,7 +525,9 @@ try {
               p99: percentile(times, 0.99),
               poolWaitP95,
               retries,
-              peakMiB: Math.ceil(peak / 2 ** 20),
+              ...(api
+                ? { ...api, bounded, driverPeakMiB: Math.ceil(peak / 2 ** 20) }
+                : { peakMiB: Math.ceil(peak / 2 ** 20) }),
               dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
               busy: counts.busyResponses,
               written: ticket * 60,
@@ -492,6 +547,11 @@ try {
   if (misses.length && process.argv.includes("--strict")) process.exitCode = 2;
 } finally {
   for (const client of clients) client?.destroy();
+  if (child?.connected) {
+    const stopped = once(child, "exit");
+    child.send("close");
+    await stopped;
+  }
   if (listener?.listening) await new Promise((resolve) => listener.close(resolve));
   await mongoose.disconnect();
   await db.stop();

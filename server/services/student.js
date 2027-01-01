@@ -43,11 +43,7 @@ const schedule = batch(async (jobs) => {
     $in: [...new Map(jobs.flatMap((j) => j.ids.map((id) => [String(id), id]))).values()],
   };
   const date = jobs[0].date;
-  const [profiles, classes, counts, submitted, assignments] = await Promise.all([
-    Enrollment.find({ student: { $in: students } })
-      .select("student rollNumber program section batch semester")
-      .populate("program", "code name")
-      .lean(),
+  const [classes, counts, submitted, assignments] = await Promise.all([
     Slot.find({ course, day: new Date(date).getUTCDay() || 7 })
       .select("course start end room")
       .sort({ start: 1 })
@@ -79,7 +75,7 @@ const schedule = batch(async (jobs) => {
       .populate("course", "code")
       .lean(),
   ]);
-  const profilesByStudent = new Map(profiles.map((p) => [String(p.student), p]));
+
   const done = new Set(submitted.map((r) => r.student + ":" + r.assignment));
   const byCourse = new Map();
   for (const { _id, n } of counts) {
@@ -87,12 +83,9 @@ const schedule = batch(async (jobs) => {
     if (!byCourse.has(key)) byCourse.set(key, {});
     byCourse.get(key)[_id.status] = n;
   }
-  return jobs.map(({ student, ids, courses }) => {
+  return jobs.map(({ student, ids, courses, enrollment }) => {
     const allowed = new Set(ids.map(String));
     const owns = (c) => c && allowed.has(String(c._id));
-    const profile = profilesByStudent.get(String(student));
-    const enrollment = profile ? { ...profile } : null;
-    if (enrollment) delete enrollment.student;
     const pending = assignments.filter(
       (a) =>
         owns(a.course) &&
@@ -107,21 +100,19 @@ const schedule = batch(async (jobs) => {
       tasks: pending
         .slice(0, 4)
         .map(({ _id, title, due, course }) => ({ _id, title, due, course })),
-      attendance: courses
-        .filter(owns)
-        .map(({ _id, code, name }) => ({
-          _id,
-          code,
-          name,
-          ...attendanceSummary(byCourse.get(student + ":" + _id)),
-        })),
+      attendance: courses.filter(owns).map(({ _id, code, name }) => ({
+        _id,
+        code,
+        name,
+        ...attendanceSummary(byCourse.get(student + ":" + _id)),
+      })),
     };
   });
 });
-export async function studentDay(user, courses) {
+export async function studentDay(user, courses, enrollment) {
   const ids = courses.map((c) => c._id);
   const date = today();
-  const day = await schedule({ student: user._id, ids, date, courses });
-  if (day.date !== date) return studentDay(user, courses);
+  const day = await schedule({ student: user._id, ids, date, courses, enrollment });
+  if (day.date !== date) return studentDay(user, courses, enrollment);
   return { ...day, classes: working(date) ? day.classes : [], minimum: policy.attendanceMinimum };
 }

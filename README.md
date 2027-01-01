@@ -293,3 +293,17 @@ Personal Google accounts have a daily recipient limit. The relay reserves the fi
 ### Local concurrency checks
 
 From server, run `node benchmark.mjs 30000 --mixed --strict` for one college or `node benchmark.mjs 15000 --mixed --two-colleges --strict` for two colleges sharing one API and pool. Both run 500 preconnected clients for at least one minute against disposable local data. The number is students per college. Use 1000 for a smaller development check. Exit code 2 means at least one latency target failed. See [implementation status](docs/implementation-status.md) for the measured scope and limitations.
+
+### Measure API memory separately
+
+Run these in server with dependencies installed. Each command starts a temporary local MongoDB replica and a separate loopback API. No hosted database or credentials are required.
+
+```sh
+node benchmark.mjs 30000 --mixed --isolated --bounded --service-pool --strict
+node benchmark.mjs 15000 --mixed --two-colleges --isolated --bounded --service-pool --soak --strict
+```
+
+- `--isolated` measures API RSS independently of the client driver and MongoDB. The 100 ms samples can miss short peaks. The API reports event-loop delay and pool checkout wait in milliseconds.
+- `--bounded` applies the optional `npm run start:bounded` V8 settings to the API process. These set old space to 288 MiB and semi-space to 24 MiB. They do not cap the entire process. The normal start command is unchanged.
+- `--service-pool` reads MONGO_POOL_SIZE from the shell, defaulting to 10 as in server.js. Both accept integers from 1 through 30. Set it only after checking headroom for every API and worker process. The historical benchmark default is 50. `--soak` extends the measured interval from one to three minutes.
+- Strict isolated runs fail with exit 2 if API RSS reaches 512 MiB or any operation misses its latency target. Compare measurements using the same process layout, pool size and duration. The load generator still competes for CPU on the same machine.

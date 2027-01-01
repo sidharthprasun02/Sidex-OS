@@ -38,15 +38,18 @@ export const active = () => context.getStore() || defaults;
 export const latest = async () =>
   (await RuleVersion.findOne().sort({ _id: -1 }).lean())?.rules || defaults;
 const concurrentRules = together(latest);
-export async function academicContext(req, res, next) {
+export const academicContext = (publishDue) => async (req, res, next) => {
   if (
     !/^\/(dashboard|performance|insights|attendance|marks|timetable|family|support|documents|lectures|desk|administration|exams|institution)(\/|$)/.test(
       req.path,
     )
   )
     return next();
-  context.run(await concurrentRules(), next);
-}
+  // Scheduled exam releases use their stored scales. Wait for both
+  // operations before exposing results or entering the grading context.
+  const [rules] = await Promise.all([concurrentRules(), publishDue(req)]);
+  context.run(rules, next);
+};
 export function working(date) {
   const r = active();
   return (

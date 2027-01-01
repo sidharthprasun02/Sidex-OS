@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
+    "start:bounded": "node --max-old-space-size=288 --max-semi-space-size=24 server.js",
     "dev": "node --watch server.js",
     "demo": "node seed/demo.js",
     "seed": "node seed/index.js",

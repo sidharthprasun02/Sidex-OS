@@ -110,7 +110,7 @@ export function routes(config, gateway) {
   });
   if (config.MULTI_TENANT) platformSupport(router);
   customize(router, config);
-  router.use(academicContext, publishDue);
+  router.use(academicContext(publishDue));
   setup(router);
   router.use("/inbox", inbox);
   router.use("/institution", institution);
