@@ -436,9 +436,19 @@ export async function publishDue(req) {
 const releaseDue = together(async () => {
   const due = { phase: "Approved", publishAt: { $lte: new Date() } };
   const sources = [Exam, Supplement];
-  const pendingBySource = await Promise.all(
-    sources.map((Model) => Model.find(due).select("_id").lean()),
-  );
+  // Read both indexed queues with one pool checkout. Each mutation below
+  // still checks the phase and deadline inside its own transaction.
+  const queued = await Exam.aggregate([
+    { $match: due },
+    { $project: { _id: 1 } },
+    {
+      $unionWith: {
+        coll: Supplement.collection.name,
+        pipeline: [{ $match: due }, { $project: { _id: 1, repeat: { $literal: true } } }],
+      },
+    },
+  ]);
+  const pendingBySource = [queued.filter((r) => !r.repeat), queued.filter((r) => r.repeat)];
   for (const [index, Model] of sources.entries()) {
     const pending = pendingBySource[index];
     for (const { _id } of pending)

@@ -9,7 +9,7 @@ import { mutationStats } from "./services/registrar.js";
 
 if (!process.send) throw Error("Use benchmark.mjs --isolated --mixed");
 process.once("disconnect", () => process.exit());
-const [{ uri, config, colleges, servicePool }] = await once(process, "message");
+const [{ uri, config, colleges, servicePool, minutes }] = await once(process, "message");
 if (!uri.startsWith("mongodb://127.0.0.1:")) throw Error("Local fixture required");
 const app = createApp(config);
 await mongoose.connect(uri, {
@@ -23,6 +23,7 @@ await once(listener, "listening");
 const loop = monitorEventLoopDelay({ resolution: 10 });
 const waits = new Uint32Array(60001);
 let timer, peak, base, retries;
+const minutePeaks = Array(minutes).fill(0);
 const rss = () => Math.ceil(process.memoryUsage.rss() / 1048576);
 mongoose.connection.getClient().on("connectionCheckedOut", (e) => {
   if (timer) waits[Math.min(60000, Math.round(e.durationMS))]++;
@@ -31,8 +32,12 @@ process.on("message", async (command) => {
   if (command === "start") {
     retries = mutationStats.retries;
     peak = base = rss();
+    const start = performance.now();
     timer = setInterval(() => {
-      peak = Math.max(peak, rss());
+      const i = Math.min(minutes - 1, Math.floor((performance.now() - start) / 60000));
+      const current = rss();
+      minutePeaks[i] = Math.max(minutePeaks[i], current);
+      peak = Math.max(peak, current);
     }, 100);
     loop.enable();
     process.send("ready");
@@ -42,6 +47,7 @@ process.on("message", async (command) => {
     let rank = Math.ceil(waits.reduce((a, b) => a + b, 0) * 0.95);
     process.send({
       apiPoolSize: servicePool ?? 50,
+      minutePeaks,
       apiBaseMiB: base,
       apiPeakMiB: Math.max(peak, rss()),
       apiEndMiB: rss(),

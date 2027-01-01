@@ -814,3 +814,41 @@ From server, node benchmark.mjs 30000 --mixed --isolated --strict repeated the o
 All 118 Jest tests in 12 suites and 37 client tests passed. Both ESLint runs, the Vite build and two disposable Chrome journeys passed. The tests include eight simultaneous readers during scheduled exam publication and a single version increment.
 
 Release remains blocked. The tighter memory settings met the local RSS goal but service-profile marks and attendance still require optimization. The three-minute runs do not establish long-term stability or performance under asymmetric demand. Hosted resource validation, academic authority and retention sign-off, independent accessibility review, verified mail delivery, recovery drills and merchant approval remain open. No hosted settings or data changed.
+
+## Extended multi-institution stability after c4c5b43
+
+### Query changes
+
+- server/services/firstRegisters.js retrieves ordinary roster members and an indication of prior transfers with the course eligibility query inside the active transaction. Only student IDs are joined. Electives and historical moves use the existing date-specific membership query. The teacher check, version checks, writes and audit rules still apply.
+- server/services/overview.js groups students by the complete notice audience and expiry filter. It counts shared notices once and adds only each author's own non-overlapping notices. server/services/exams.js reads approved exams and supplements with one database checkout via $unionWith and rechecks each release in a transaction.
+- server/tests/teaching.test.js checks overlapping authorship, expiry and a first register entered after a student moved sections. The fixture uses only the temporary replica.
+- Short experiments combining dashboard joins, lengthening the batch timer and prefetching transcript scope increased latency. The final branch excludes those changes.
+
+### Reproduction
+
+From server with MONGO_POOL_SIZE unset, run node benchmark.mjs 15000 --mixed --two-colleges --isolated --bounded --service-pool --extended --strict. server/benchmark.mjs runs six minutes of measured traffic after seeding and warming sockets. server/benchmarkApi.mjs samples the shared API RSS every 100 ms. The per-minute request samples are assigned by start time and include the response latency of work finishing after the final minute. Whole-run gates are unchanged. The register check streams clocks and attendance, tracking outstanding student positions with one bit per student for the synthetic 60-person sections. This avoids retaining all clock documents and a set of IDs for each register.
+
+No new dependency, migration or deployment configuration. Revert this commit and restart to restore the previous queries. No production data is required.
+
+### Six-minute run
+
+The two institutions shared one API and a ten-connection pool. Each had 15,000 students and 250 active clients. Both ran for 360,329 ms. The driver completed 393,263 operations. It verified 588,000 North and 591,120 South attendance rows, including individual membership and status, clocks, register histories and audit counts. No correctness failures, queue refusals or transaction retries were observed. Both directions of crossed student tokens were rejected before the measurement.
+
+| Institution and path | Requests | Overall p95 ms | p99 ms | Minute 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| North dashboard | 58817 | 671 | 797 | 779 | 649 | 644 | 630 | 666 | 671 |
+| North fees | 68570 | 441 | 517 | 488 | 413 | 447 | 399 | 443 | 453 |
+| North marks | 58792 | 547 | 627 | 623 | 515 | 511 | 521 | 549 | 530 |
+| North attendance | 9800 | 1431 | 1599 | 1546 | 1318 | 1382 | 1427 | 1434 | 1591 |
+| South dashboard | 59223 | 689 | 802 | 777 | 627 | 631 | 652 | 695 | 671 |
+| South fees | 69030 | 427 | 503 | 484 | 417 | 403 | 411 | 428 | 430 |
+| South marks | 59179 | 545 | 626 | 622 | 512 | 493 | 527 | 552 | 536 |
+| South attendance | 9852 | 1451 | 1694 | 1563 | 1405 | 1315 | 1300 | 1480 | 1503 |
+
+Shared API RSS peaks by minute were 217, 222, 217, 216, 217 and 218 MiB. RSS started at 103 and ended at 216 MiB. Event-loop delay p95 was 48 ms and database checkout p95 was 79 ms. There was no steady increase in minute peaks. This observation does not exclude leaks over longer periods. The generator peaked separately at 485 MiB.
+
+Strict exit 2. Both institutions passed the overall dashboard, fees, attendance and memory thresholds. Attendance exceeded 1500 ms in minutes one and six on both campuses. The earlier three-minute ten-connection run reported attendance p95 of 1666 and 1521 ms. Marks increased from 528 and 539 to 547 and 545 ms, still above 500 ms. Runs of different duration and background activity cannot establish a causal speedup.
+
+A separate one-minute experiment combining mark and enrollment reads yielded 543 and 557 ms p95. It did not improve both colleges and was reverted. The retained code passed 120 Jest tests across 12 suites, 37 client tests, both ESLint runs, the Vite build and both disposable Chrome journeys.
+
+Release remains blocked by marks latency, intermittent attendance slowdowns and the outstanding institutional, accessibility, recovery and provider checks in the release checklist. A six-minute local test on evenly split synthetic traffic cannot establish hosted capacity, multi-hour stability or performance with skewed traffic. No hosted changes or production data access.

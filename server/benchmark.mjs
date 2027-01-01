@@ -6,12 +6,13 @@ const servicePool = process.argv.includes("--service-pool")
 if (servicePool !== null && (!Number.isInteger(servicePool) || servicePool < 1 || servicePool > 30))
   throw Error("MONGO_POOL_SIZE must be 1 to 30");
 const bounded = process.argv.includes("--bounded");
-const duration = process.argv.includes("--soak") ? 180000 : 60000;
+const minutes = process.argv.includes("--extended") ? 6 : process.argv.includes("--soak") ? 3 : 1;
+const duration = minutes * 60000;
 const isolated = process.argv.includes("--isolated");
 if ((bounded || servicePool) && !isolated)
   throw Error("Use --isolated with --bounded or --service-pool");
 if ((isolated || duration > 60000) && !process.argv.includes("--mixed"))
-  throw Error("Use --mixed with --isolated or --soak");
+  throw Error("Use --mixed with --isolated, --soak or --extended");
 import os from "node:os";
 import { connection, control, within } from "./config/tenant.js";
 import { platformIndexes } from "./routes/platform.js";
@@ -117,6 +118,7 @@ try {
     const port = await exchange({
       uri: db.getUri(multi ? "sidex_control_bench" : "sidex_disposable_bench"),
       config,
+      minutes,
       servicePool,
       colleges,
     });
@@ -404,7 +406,7 @@ try {
         }
         await ready();
         const paths = ["dashboard", "fees", "marks/mine", "attendance"];
-        const samples = paths.map(() => []);
+        const samples = paths.map(() => Array.from({ length: minutes }, () => []));
         const counts = { busyResponses: 0 };
         waits.length = 0;
         const initialRetries = mutationStats.retries;
@@ -421,6 +423,10 @@ try {
             Array.from({ length: concurrency }, async (_, i) => {
               let round = 0;
               do {
+                const minute = Math.min(
+                  minutes - 1,
+                  Math.floor((performance.now() - startTime) / 60000),
+                );
                 const op = (round++ + i) % 20;
                 const slot = op === 0 ? 3 : op % 3;
                 let period, date;
@@ -443,11 +449,11 @@ try {
                     i,
                   );
                   if (result.error) throw Error(result.error);
-                  samples[slot].push(result.ms);
+                  samples[slot][minute].push(result.ms);
                 } else {
                   const result = await exercise(paths[slot], i, null, counts);
                   if (result.error) throw Error(result.error);
-                  samples[slot].push(result.ms);
+                  samples[slot][minute].push(result.ms);
                 }
               } while (performance.now() - startTime < duration);
             }),
@@ -473,40 +479,48 @@ try {
           (await Attendance.countDocuments()) !== ticket * 60
         )
           throw Error("Mixed save count mismatch");
-        const records = await RegisterClock.find().lean();
-        if (records.length !== ticket) throw Error("Missing register");
+        // Stream the verification scan and keep only one 60-bit mask per register.
+        const positions = new Map(students.map((u, i) => [u.id, i]));
         const remaining = new Map();
-        for (const clock of records) {
+        const full = (1n << 60n) - 1n;
+        for await (const clock of RegisterClock.find().lean().cursor()) {
           const key = [clock.date, clock.period, clock.course].join("/");
           const index = expected.get(key);
-          const ids = new Set(students.slice(index * 60, index * 60 + 60).map((s) => s.id));
           if (
             index === undefined ||
+            remaining.has(key) ||
             !clock.teacher.equals(teacher._id) ||
             clock.lockedAt - clock.firstMarkedAt !== 86400000 ||
+            clock.roster.length !== 60 ||
             new Set(clock.roster.map(String)).size !== 60 ||
-            !clock.roster.every((id) => ids.has(String(id)))
+            !clock.roster.every((id) => Math.floor(positions.get(String(id)) / 60) === index)
           )
             throw Error("Roster mismatch");
-          remaining.set(key, ids);
+          remaining.set(key, full);
         }
+        if (remaining.size !== ticket) throw Error("Missing register");
         for await (const row of Attendance.find()
           .select("course date period student status updatedBy")
           .lean()
           .cursor()) {
+          const key = [row.date, row.period, row.course].join("/");
+          const pos = positions.get(String(row.student));
+          const mask = remaining.get(key);
           if (
             row.status !== "Present" ||
             !row.updatedBy.equals(teacher._id) ||
-            !remaining
-              .get([row.date, row.period, row.course].join("/"))
-              ?.delete(String(row.student))
+            !mask ||
+            Math.floor(pos / 60) !== expected.get(key)
           )
             throw Error("Incorrect mixed row");
+          const bit = 1n << BigInt(pos % 60);
+          if (!(mask & bit)) throw Error("Duplicate attendance");
+          remaining.set(key, mask ^ bit);
         }
-        if ([...remaining.values()].some((ids) => ids.size)) throw Error("Missing attendance");
+        if ([...remaining.values()].some(Boolean)) throw Error("Missing attendance");
         const stats = await mongo.stats();
         for (const [i, path] of paths.entries()) {
-          const times = samples[i],
+          const times = samples[i].flat(),
             targetMs = [1000, 500, 500, 1500][i],
             p95 = percentile(times, 0.95);
           if (!times.length) throw Error("Missing operation");
@@ -518,6 +532,10 @@ try {
               path,
               college: tenant?.name,
               samples: times.length,
+              perMinute: samples[i].map((window) => ({
+                n: window.length,
+                p95: percentile(window, 0.95),
+              })),
               elapsedMs: Math.round(elapsed),
               throughput: +((times.length * 1000) / elapsed).toFixed(1),
               p50: percentile(times, 0.5),

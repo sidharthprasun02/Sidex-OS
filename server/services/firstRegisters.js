@@ -64,41 +64,29 @@ export function firstRegister(actor, kind, input) {
       groups.depth--;
     });
 }
-// One indexed read for ordinary parallel sections. Historical transfers and
-// electives keep the full date-sensitive membership predicate.
-async function rostersFor(courses, date) {
-  const rosters = new Map(),
-    groups = new Map();
-  for (const c of courses) {
-    if (c.elective) continue;
-    const { program, batch, semester } = c;
-    const key = [program, batch, semester].join(":");
-    if (!groups.has(key))
-      groups.set(key, { scope: { program, batch, semester }, sections: new Set() });
-    groups.get(key).sections.add(c.section);
-  }
-  for (const { scope, sections } of groups.values()) {
-    if (sections.size < 2) continue;
-    const filter = { ...scope, section: { $in: [...sections] } };
-    if (await Enrollment.exists({ ...scope, "sectionHistory.from": filter.section })) continue;
-    const rows = await Enrollment.aggregate([
-      {
-        $match: {
-          ...filter,
-          $or: [{ sectionSince: { $exists: false } }, { sectionSince: { $lte: date } }],
-        },
-      },
-      { $group: { _id: "$section", students: { $addToSet: "$student" } } },
-    ]);
-    for (const section of sections)
-      rosters.set([scope.program, scope.batch, scope.semester, section].join(":"), []);
-    for (const row of rows)
-      rosters.set([scope.program, scope.batch, scope.semester, row._id].join(":"), row.students);
-  }
-  return async (course) => {
-    const key = [course.program, course.batch, course.semester, course.section].join(":");
-    if (!course.elective && rosters.has(key)) return rosters.get(key);
-    return Enrollment.distinct("student", initialScope(course, date));
+// Fetch regular section rosters in the same snapshot as eligibility.
+// Any history for a section, or an elective, requires the full date predicate.
+function rosterLookup(field, as, date, history = false) {
+  const match = {
+    $expr: {
+      $and: ["program", "batch", "semester"].map((key) => ({ $eq: ["$" + key, "$$" + key] })),
+    },
+  };
+  if (!history)
+    match.$or = [{ sectionSince: { $exists: false } }, { sectionSince: { $lte: date } }];
+  return {
+    $lookup: {
+      from: Enrollment.collection.name,
+      localField: "section",
+      foreignField: field,
+      let: { program: "$program", batch: "$batch", semester: "$semester" },
+      pipeline: [
+        { $match: match },
+        ...(history ? [{ $limit: 1 }] : []),
+        { $project: { student: 1, _id: 0 } },
+      ],
+      as,
+    },
   };
 }
 async function flush(jobs) {
@@ -123,15 +111,13 @@ async function flush(jobs) {
           },
           { $match: { "existing.0": { $exists: false } } },
         ]),
+        rosterLookup("sectionHistory.from", "history", date, true),
+        rosterLookup("section", "members", date),
         { $project: { existing: 0 } },
       ]).session(session);
       const byId = new Map(courses.map((c) => [String(c._id), c]));
       const eligible = jobs.filter(({ actor, input }) =>
         byId.get(input.course)?.faculty?.equals(actor._id),
-      );
-      const rosterFor = await rostersFor(
-        eligible.map((j) => byId.get(j.input.course)),
-        date,
       );
       const clocks = [],
         changes = [],
@@ -140,7 +126,10 @@ async function flush(jobs) {
       for (const job of eligible) {
         const { actor, input } = job;
         const course = byId.get(input.course);
-        const roster = await rosterFor(course);
+        const roster =
+          course.elective || course.history.length
+            ? await Enrollment.distinct("student", initialScope(course, date))
+            : course.members.map((m) => m.student);
         // Resolve each validated identifier to its existing BSON value once.
         const allowed = new Map(roster.map((id) => [id.toHexString(), id]));
         const students = [];

@@ -17,16 +17,44 @@ import { policy } from "../config/grading.js";
 import { Assignment, Invoice, Notice, Submission } from "../models/Operations.js";
 import { Attendance, Mark } from "../models/Teaching.js";
 import { courseIds, feeScope, noticesFor, today } from "./operations.js";
-// Keep the exact audience expression for each student, including authorship.
-// Only counts leave MongoDB. Each facet produces at most one small document.
+// Count a shared notice audience once. Authors also see their own active
+// notices outside that audience, but never twice.
 const moneyFormat = new Intl.NumberFormat("en-IN");
 const studentNotices = batch(async (filters) => {
   if (filters.length === 1) return [await Notice.countDocuments(filters[0])];
-  const facets = Object.fromEntries(
-    filters.map((where, i) => ["count" + i, [{ $match: where }, { $count: "n" }]]),
-  );
-  const [counts] = await Notice.aggregate([{ $match: { $or: filters } }, { $facet: facets }]);
-  return filters.map((_, i) => counts["count" + i][0]?.n ?? 0);
+  const grouped = new Map();
+  filters.forEach(({ expires, $or: [{ author }, audience] }, index) => {
+    const key = JSON.stringify([expires, audience]);
+    if (!grouped.has(key)) grouped.set(key, { expires, audience, owners: [] });
+    grouped.get(key).owners.push({ author, index });
+  });
+  const groups = [...grouped.values()];
+  const facets = {};
+  groups.forEach(({ expires, audience, owners }, i) => {
+    facets["shared" + i] = [{ $match: { expires, ...audience } }, { $count: "n" }];
+    facets["other" + i] = [
+      { $match: { expires, author: { $in: owners.map((o) => o.author) }, $nor: [audience] } },
+      { $group: { _id: "$author", n: { $sum: 1 } } },
+    ];
+  });
+  const [counts] = await Notice.aggregate([
+    {
+      $match: {
+        $or: groups.map(({ expires, audience, owners }) => ({
+          expires,
+          $or: [audience, { author: { $in: owners.map((o) => o.author) } }],
+        })),
+      },
+    },
+    { $facet: facets },
+  ]);
+  const results = [];
+  groups.forEach(({ owners }, i) => {
+    const own = new Map(counts["other" + i].map((row) => [String(row._id), row.n]));
+    for (const { author, index } of owners)
+      results[index] = (counts["shared" + i][0]?.n ?? 0) + (own.get(String(author)) ?? 0);
+  });
+  return results;
 });
 const exams = [Exam, Supplement].map((model) => ownedRows(model, "candidates.student"));
 // Group counts only for the authenticated students in this tenant's current batch.

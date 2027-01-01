@@ -155,6 +155,27 @@ test("first-page invoice batches preserve owner, sort, totals and page boundarie
     await Invoice.deleteMany({ _id: { $in: invoices.map((i) => i._id) } });
   }
 });
+test("classmates share audience counts but retain distinct author exceptions", async () => {
+  const rows = await Notice.insertMany(
+    [
+      { course: c1, author: users.student },
+      { course: c3, author: users.student },
+      { course: c3, author: users.student2, expires: "2001-01-01" },
+      { role: "faculty", author: users.admin },
+      { batch: 2026, author: users.admin },
+    ].map((fields, i) => ({ ...fields, title: "Audience " + i, body: "Test" })),
+  );
+  try {
+    const roles = Array.from({ length: 12 }, (_, i) => (i % 2 ? "student" : "student2"));
+    const dashboards = await Promise.all(roles.map((role) => get(role, "dashboard")));
+    expect(dashboards.map((d) => d.metrics.Notices)).toEqual(
+      roles.map((role) => (role === "student" ? 3 : 2)),
+    );
+  } finally {
+    await Notice.deleteMany({ _id: { $in: rows.map((r) => r._id) } });
+  }
+});
+
 test("concurrent student dashboards enforce course audiences, expiry, withheld results and fee ownership", async () => {
   const student = users.student2;
   await Enrollment.updateOne({ student }, { $set: { section: "B" } });
@@ -232,6 +253,52 @@ test("concurrent student dashboards enforce course audiences, expiry, withheld r
       await Model.deleteMany({ _id: { $in: rows.map((r) => r._id) } });
   }
 });
+test("a first register after a transfer reconstructs the section on the class date", async () => {
+  const student = users.student2;
+  const key = { course: c1, date: "2025-01-28", period: 14 };
+  await Enrollment.updateOne(
+    { student },
+    {
+      $set: {
+        section: "B",
+        sectionSince: "2025-02-01",
+        sectionHistory: [
+          {
+            from: "A",
+            to: "B",
+            semester: 1,
+            start: "2025-01-01",
+            end: "2025-02-01",
+            actor: users.admin,
+          },
+        ],
+      },
+    },
+  );
+  try {
+    await call("faculty", "post", "attendance", {
+      ...key,
+      rows: [{ student, status: "Present", version: null }],
+    }).expect(200);
+    const clock = await RegisterClock.findOne(key);
+    expect(clock.roster.map(String).sort()).toEqual([users.student, student].sort());
+    await call("faculty", "post", "attendance", {
+      ...key,
+      date: "2025-02-03",
+      rows: [{ student, status: "Present", version: null }],
+    }).expect(400);
+  } finally {
+    await Enrollment.updateOne(
+      { student },
+      { $set: { section: "A" }, $unset: { sectionSince: 1, sectionHistory: 1 } },
+    );
+    const clock = await RegisterClock.findOneAndDelete(key);
+    if (clock) await RegisterChange.deleteMany({ register: clock._id });
+    await Attendance.deleteMany(key);
+    await Audit.deleteMany({ resource: "attendance", target: c1, actor: users.faculty });
+  }
+});
+
 test("concurrent first saves keep instructors, snapshots, versions and audit entries independent", async () => {
   const date = "2025-02-04",
     period = 13;
