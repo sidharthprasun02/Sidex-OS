@@ -2,7 +2,7 @@ import { batch } from "../utils/coalesce.js";
 import { attendanceSummary } from "../config/grading.js";
 import { identityFor } from "./identity.js";
 import { working } from "../config/rules.js";
-import { Enrollment, Course } from "../models/Academic.js";
+import { Enrollment } from "../models/Academic.js";
 import { Slot, Attendance } from "../models/Teaching.js";
 import { Assignment, Submission } from "../models/Operations.js";
 import { transcript } from "./teaching.js";
@@ -43,7 +43,7 @@ const schedule = batch(async (jobs) => {
     $in: [...new Map(jobs.flatMap((j) => j.ids.map((id) => [String(id), id]))).values()],
   };
   const date = jobs[0].date;
-  const [profiles, classes, courses, counts, submitted, assignments] = await Promise.all([
+  const [profiles, classes, counts, submitted, assignments] = await Promise.all([
     Enrollment.find({ student: { $in: students } })
       .select("student rollNumber program section batch semester")
       .populate("program", "code name")
@@ -57,7 +57,6 @@ const schedule = batch(async (jobs) => {
         populate: { path: "faculty", select: "name" },
       })
       .lean(),
-    Course.find({ _id: course }).select("name code").sort({ code: 1 }).lean(),
     Attendance.aggregate([
       { $match: { student: { $in: students }, course } },
       {
@@ -88,7 +87,7 @@ const schedule = batch(async (jobs) => {
     if (!byCourse.has(key)) byCourse.set(key, {});
     byCourse.get(key)[_id.status] = n;
   }
-  return jobs.map(({ student, ids }) => {
+  return jobs.map(({ student, ids, courses }) => {
     const allowed = new Set(ids.map(String));
     const owns = (c) => c && allowed.has(String(c._id));
     const profile = profilesByStudent.get(String(student));
@@ -110,13 +109,19 @@ const schedule = batch(async (jobs) => {
         .map(({ _id, title, due, course }) => ({ _id, title, due, course })),
       attendance: courses
         .filter(owns)
-        .map((c) => ({ ...c, ...attendanceSummary(byCourse.get(student + ":" + c._id)) })),
+        .map(({ _id, code, name }) => ({
+          _id,
+          code,
+          name,
+          ...attendanceSummary(byCourse.get(student + ":" + _id)),
+        })),
     };
   });
 });
-export async function studentDay(user, ids) {
+export async function studentDay(user, courses) {
+  const ids = courses.map((c) => c._id);
   const date = today();
-  const day = await schedule({ student: user._id, ids, date });
-  if (day.date !== date) return studentDay(user, ids);
+  const day = await schedule({ student: user._id, ids, date, courses });
+  if (day.date !== date) return studentDay(user, courses);
   return { ...day, classes: working(date) ? day.classes : [], minimum: policy.attendanceMinimum };
 }

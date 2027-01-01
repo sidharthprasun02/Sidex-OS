@@ -10,7 +10,7 @@ import request from "supertest";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import { createApp } from "../app.js";
 import { measurements } from "../services/diagnostics.js";
-import { storage } from "../config/tenant.js";
+import { storage, requestTenant } from "../config/tenant.js";
 import { allocate, validateBudget } from "../services/platformBudget.js";
 import { platformIndexes } from "../routes/platform.js";
 import { within, control, state, tenantConnection } from "../config/tenant.js";
@@ -90,6 +90,29 @@ beforeAll(async () => {
 afterAll(async () => {
   await mongoose.disconnect();
   await db?.stop();
+});
+test("directory lookups share only in-flight work and observe a suspension on the next request", async () => {
+  const req = () => ({ get: () => one });
+  const first = req();
+  expect(requestTenant(first)).toBe(requestTenant(first));
+  const [left, right] = await Promise.all([requestTenant(first), requestTenant(req())]);
+  left.disabled.push("support");
+  expect(right.disabled).toEqual([]);
+  const tenants = control("institutions");
+  const filter = { _id: right._id };
+  try {
+    await tenants.updateOne(filter, { $set: { status: "suspended" } });
+    await Promise.all(
+      Array.from({ length: 24 }, (_, i) =>
+        i % 2
+          ? call(one, "departments", a).expect(403)
+          : call(two, "departments", b).expect("Access-Control-Allow-Origin", two).expect(200),
+      ),
+    );
+  } finally {
+    await tenants.updateOne(filter, { $set: { status: right.status } });
+  }
+  await call(one, "departments", a).expect(200);
 });
 test("parallel queries, joins, sessions and writes stay within the campus", async () => {
   const tenants = await Promise.all(

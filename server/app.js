@@ -1,7 +1,7 @@
 import { probes, observe, identify, logRequest } from "./services/diagnostics.js";
 import { platform } from "./routes/platform.js";
 import { paymentProvider, webhook } from "./routes/payments.js";
-import { isolate, resolveTenant } from "./config/tenant.js";
+import { isolate, requestTenant } from "./config/tenant.js";
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
@@ -18,22 +18,26 @@ export function createApp(config) {
     throw Error("Use sidex_payment_sandbox for test payments.");
   const origins = [config.CLIENT_ORIGIN, config.LEGACY_CLIENT_ORIGIN].filter(Boolean);
   app.disable("x-powered-by");
+  // API responses are no-store. Avoid hashing private JSON for conditional GETs.
+  app.disable("etag");
   if (process.env.RENDER) app.set("trust proxy", 1);
   app.use(helmet());
   app.use(identify);
   if (process.env.NODE_ENV !== "test") app.use(morgan(logRequest));
   app.use(
-    cors({
-      origin: config.MULTI_TENANT
-        ? (origin, done) => {
-            if (!origin || origin === config.PLATFORM_ORIGIN) return done(null, true);
-            resolveTenant(origin).then((t) => done(null, !!t), done);
-          }
-        : origins,
-      credentials: true,
-      exposedHeaders: ["X-Request-ID"],
-      methods: ["GET", "POST", "PATCH", "DELETE"],
-    }),
+    cors((req, options) =>
+      options(null, {
+        origin: config.MULTI_TENANT
+          ? (origin, done) => {
+              if (!origin || origin === config.PLATFORM_ORIGIN) return done(null, true);
+              requestTenant(req).then((t) => done(null, !!t), done);
+            }
+          : origins,
+        credentials: true,
+        exposedHeaders: ["X-Request-ID"],
+        methods: ["GET", "POST", "PATCH", "DELETE"],
+      }),
+    ),
   );
   probes(app);
   webhook(app, gateway);

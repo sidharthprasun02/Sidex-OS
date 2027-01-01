@@ -8,18 +8,20 @@ import { can } from "../config/permissions.js";
 import { fail } from "../utils/http.js";
 
 const lookup = batch(async (claims) => {
-  const sessions = await Session.find({
-    _id: { $in: [...new Set(claims.map((c) => c.sid))] },
-    expiresAt: { $gt: new Date() },
-  })
-    .select("user version expiresAt")
-    .lean();
-  const users = await User.find({
-    _id: { $in: [...new Set(sessions.map((s) => String(s.user)))] },
-    active: true,
-  })
-    .select("+credentialVersion")
-    .lean();
+  const [sessions, users] = await Promise.all([
+    Session.find({
+      _id: { $in: [...new Set(claims.map((c) => c.sid))] },
+      expiresAt: { $gt: new Date() },
+    })
+      .select("user version expiresAt")
+      .lean(),
+    User.find({
+      _id: { $in: [...new Set(claims.map((c) => c.sub))] },
+      active: true,
+    })
+      .select("+credentialVersion")
+      .lean(),
+  ]);
   const bySession = new Map(sessions.map((s) => [String(s._id), s]));
   const byUser = new Map(users.map((u) => [String(u._id), u]));
   return claims.map((c) => {
@@ -33,7 +35,7 @@ const lookup = batch(async (claims) => {
       s.expiresAt <= new Date()
     )
       return null;
-    return User.hydrate(u);
+    return u;
   });
 });
 export const authenticate = (config) => {
@@ -54,7 +56,15 @@ export const authenticate = (config) => {
       fail(401, "Invalid session.");
     const user = await lookup(claims);
     if (!user) fail(401, "Session expired.");
-    req.user = user;
+    // These read-only endpoints use plain fields. Keep document defaults
+    // and methods for account operations, writes and legacy records.
+    req.user =
+      req.method === "GET" &&
+      user.role === "student" &&
+      user.mustChangePassword === false &&
+      ["/dashboard", "/fees", "/marks/mine"].includes(req.path)
+        ? { ...user, id: claims.sub }
+        : User.hydrate(user);
     req.sessionId = claims.sid;
     next();
   };

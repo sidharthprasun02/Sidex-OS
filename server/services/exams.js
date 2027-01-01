@@ -436,8 +436,12 @@ export async function publishDue(req, res, next) {
 }
 const releaseDue = together(async () => {
   const due = { phase: "Approved", publishAt: { $lte: new Date() } };
-  for (const Model of [Exam, Supplement]) {
-    const pending = await Model.find(due).select("_id").lean();
+  const sources = [Exam, Supplement];
+  const pendingBySource = await Promise.all(
+    sources.map((Model) => Model.find(due).select("_id").lean()),
+  );
+  for (const [index, Model] of sources.entries()) {
+    const pending = pendingBySource[index];
     for (const { _id } of pending)
       await mutate(async () => {
         const e = await Model.findOne({ ...due, _id });

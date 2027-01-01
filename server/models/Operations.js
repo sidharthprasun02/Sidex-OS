@@ -20,7 +20,10 @@ function model(name, fields, unique) {
     schema.index({ notices: 1, noticeFailed: 1, checked: 1 });
     schema.index({ digest: 1, digestFailed: 1, digestCheck: 1 });
   }
-  if (name === "Invoice") schema.index({ student: 1, due: 1 });
+  if (name === "Invoice") {
+    schema.index({ student: 1, due: 1 });
+    schema.index({ student: 1, createdAt: -1, _id: -1 });
+  }
   if (name === "Audit") schema.index({ resource: 1, createdAt: -1, _id: -1 });
   if (unique) schema.index(unique, { unique: true });
   return tenantModel(name, schema, "erp_" + name.toLowerCase());

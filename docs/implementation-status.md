@@ -736,3 +736,43 @@ The final 500-client run improved register p95 by 71.5% and reduced dashboard an
 From the root, node demo.mjs --test passed both disposable Chrome journeys (client/e2e/colleges.mjs), including keyboard search from attendance to the correct personal profile and focus on the new workspace. Then node client/e2e/offline.mjs passed mobile offline checks for both origins. No real email, external hosting, payment or production database activity.
 
 Decision. Synthetic demonstration only. Further release work includes reducing read latency under 500 mixed clients, sustained multi-institution and cold-connection tests on representative infrastructure, formal authority and reporting approval, private file retention and recovery, an independent accessibility review, verified live email and disaster recovery, and merchant onboarding. Provider and institution approval gates remain in docs/release-checklist.md.
+
+## Sustained traffic across institutions after 7e2ed0e
+
+### Student read latency
+
+- server/middleware/auth.js fetches sessions and active accounts concurrently after token verification. Session ownership, credential version and expiry must still match. Student dashboard, fee and marks reads skip document hydration only for accounts with an explicit completed password change.
+- server/services/overview.js and student.js start the schedule and transcript as soon as the student's scoped courses arrive. Attendance reuses the same course list and returns only the existing public fields. studentReads.js joins program details in the result query while retaining raw program IDs for cohort checks. exams.js overlaps independent due-list reads and keeps publication transactional.
+- server/models/Operations.js adds an invoice index on student, createdAt descending and _id descending for stable first-page reads. Review storage and query plans before enabling it in each hosted database. server/app.js disables automatic ETags on this no-store API.
+- server/config/tenant.js shares pending institution queries only within one directory database and host. CORS and isolation reuse one request snapshot. Separate requests check the directory again. server/tests/platform.test.js covers suspension during concurrent access, origin handling and independent disabled-module arrays.
+
+### Multi-institution verification
+
+From server on Node 24 run node benchmark.mjs 15000 --mixed --two-colleges --strict. Both synthetic institutions share one HTTP endpoint, MongoDB replica and 50-connection pool. Each has 15,000 students and 250 clients. Both use overlapping emails and roll numbers with different program codes, marks and invoice titles. Before traffic, each institution rejects the other's student token on dashboard, fees and marks. Barriers synchronize the start and defer database verification until both finish. Each response is checked, then each database is checked for register, teacher, roster, audit, version history, 24-hour clock and attendance ownership. Retry and pool statistics cover the shared process. RSS includes the generator and must not be added across colleges.
+
+The comparison command is node benchmark.mjs 30000 --mixed --strict. Both modes use the same 60-second closed-loop mix described above. The two-college test splits clients evenly and exercises distinct sessions. Neither mode covers uneven tenant sizes, long-term drift, multiple API replicas, cold starts or external network latency.
+
+Rollback by reverting this commit and restarting the API. The additive index can remain for older code. No migration, new environment variables, paid dependencies or production operations are required for local checks.
+
+### Local measurements
+
+Same machine as the previous mixed run. Times are p95 milliseconds. First two-college measurements already include parallel auth and exam queries and in-flight tenant resolution. Intermediate measurements include the program join, fee index and request-scoped directory lookup. Final measurements also include dashboard scheduling, course reuse and ETag removal.
+
+| Run | Dashboard | Fees | Marks | Attendance |
+|---|---:|---:|---:|---:|
+| Strict upper bound | 1000 | 500 | 500 | 1500 |
+| Previous single | 1034 | 543 | 598 | 1436 |
+| Intermediate single | 940 | 448 | 506 | 1676 |
+| Final single | 950 | 519 | 616 | 1828 |
+| First north | 1674 | 704 | 1032 | 1945 |
+| First south | 1507 | 767 | 970 | 2090 |
+| Intermediate north | 1167 | 585 | 765 | 1874 |
+| Intermediate south | 1155 | 594 | 780 | 1826 |
+| Final north | 875 | 514 | 662 | 1748 |
+| Final south | 945 | 507 | 664 | 1733 |
+
+The final single run checked 55,143 operations and 166,500 attendance rows. The final paired run checked 25,600 north and 25,450 south operations, including 76,500 and 77,220 attendance rows respectively. No failed correctness checks, queue refusals or transaction retries. Pool wait p95 was zero milliseconds. Peak process RSS reached 599 MiB single and 594 MiB paired. Both strict commands exited 2. Only dashboard consistently passed. Single-college marks and attendance regressed against the previous run. Timing differences across samples cannot isolate the contribution of any individual change.
+
+Release remains blocked. Measure event-loop and database time separately with a dedicated load generator, test longer and uneven workloads and verify hosted memory independently. The institutional, accessibility, retention, recovery, mail and payment approvals in the release checklist remain open. No production data accessed or deployment requested.
+
+Regression checks passed. Server Jest ran 116 tests across 11 suites. Client Node ran 37 tests. Both ESLint checks, the Vite build and both disposable Chrome journeys via node demo.mjs --test passed.

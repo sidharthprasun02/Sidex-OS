@@ -1,6 +1,7 @@
 import { batch } from "../utils/coalesce.js";
 import { User } from "../models/User.js";
-import { Course, Enrollment } from "../models/Academic.js";
+import { Types } from "mongoose";
+import { Course, Enrollment, Program } from "../models/Academic.js";
 import { Mark } from "../models/Teaching.js";
 import { studentScope } from "./registrar.js";
 
@@ -57,16 +58,48 @@ async function loadEnrollments(ids) {
   return ids.map((id) => rows(id)[0]);
 }
 export const enrollments = batch(loadEnrollments);
-async function courseSet(entries, extra = []) {
+async function courseSet(entries, extra = [], withProgram = false) {
   const filters = entries.map(studentScope);
   const unique = new Map(filters.map((f) => [JSON.stringify(f), f]));
   const scopes = [...unique.values()];
-  if (extra.length) scopes.push({ _id: { $in: extra } });
+  if (extra.length) scopes.push({ _id: { $in: extra.map((id) => new Types.ObjectId(id)) } });
   const courses = scopes.length
-    ? await Course.find({ $or: scopes })
-        .select("department program batch semester section elective electiveTerm code name credits")
-        .sort({ code: 1, _id: 1 })
-        .lean()
+    ? withProgram
+      ? await Course.aggregate([
+          { $match: { $or: scopes } },
+          { $sort: { code: 1, _id: 1 } },
+          {
+            $lookup: {
+              from: Program.collection.name,
+              localField: "program",
+              foreignField: "_id",
+              as: "details",
+            },
+          },
+          {
+            $project: {
+              department: 1,
+              program: 1,
+              batch: 1,
+              semester: 1,
+              section: 1,
+              elective: 1,
+              electiveTerm: 1,
+              code: 1,
+              name: 1,
+              credits: 1,
+              "details.name": 1,
+              "details.code": 1,
+              "details._id": 1,
+            },
+          },
+        ])
+      : await Course.find({ $or: scopes })
+          .select(
+            "department program batch semester section elective electiveTerm code name credits",
+          )
+          .sort({ code: 1, _id: 1 })
+          .lean()
     : [];
   const matchesByFilter = new Map();
   for (const [key, filter] of unique) {
@@ -100,10 +133,13 @@ export const marksFor = batch(async (jobs) => {
   const owned = byOwner(records);
   const extra = new Set(records.map((r) => String(r.course)));
   for (const job of jobs) for (const id of job.ids ?? []) extra.add(String(id));
-  const { courses, personal } = await courseSet(entries, [...extra]);
+  const { courses, personal } = await courseSet(entries, [...extra], true);
   // Scope comparisons use raw IDs before population. Historical IDs are never
   // shared with classmates, even when requests share the same batch.
-  await Course.populate(courses, { path: "program", select: "name code", options: { lean: true } });
+  for (const course of courses) {
+    course.program = course.details[0] ?? null;
+    delete course.details;
+  }
   const index = new Map(courses.map((c) => [String(c._id), c]));
   let position = 0;
   return jobs.map(({ student, ids }) => {

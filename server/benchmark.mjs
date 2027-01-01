@@ -1,5 +1,10 @@
 // Local, disposable smoke measurements. No external URI, server or credentials accepted.
 import os from "node:os";
+import { connection, control, within } from "./config/tenant.js";
+import { platformIndexes } from "./routes/platform.js";
+const multi = process.argv.includes("--two-colleges");
+if (multi && !process.argv.includes("--mixed")) throw Error("Use --mixed with --two-colleges");
+
 import { Agent } from "node:http";
 import { once } from "node:events";
 import mongoose from "mongoose";
@@ -24,6 +29,11 @@ const config = {
   CLIENT_ORIGIN: "http://127.0.0.1:5174",
   JWT_SECRET: randomToken(),
   production: false,
+  MULTI_TENANT: multi,
+  PLATFORM_ORIGIN: "https://operator.example.test",
+  PLATFORM_SECRET: randomToken(),
+  PLATFORM_BASE: "example.test",
+  PLATFORM_EMAIL: "operator@example.test",
 };
 const app = createApp(config);
 const stages = [
@@ -48,386 +58,440 @@ try {
     await once(listener, "listening");
   }
   const endpoint = listener ? "http://127.0.0.1:" + listener.address().port : app;
-  const makeRequest = (index, method, path) => {
-    const r = request(endpoint)[method](path);
-    if (!listener) return r;
-    clients[index] ??= new Agent({ keepAlive: true, maxSockets: 1 });
-    return r.agent(clients[index]).set("Connection", "keep-alive");
-  };
-  async function warmSockets(n) {
-    // Open one socket per simulated user in small waves before the measured burst.
-    if (!listener) return;
-    for (let i = 0; i < n; i += 32)
-      await Promise.all(
-        Array.from({ length: Math.min(32, n - i) }, (_, offset) =>
-          makeRequest(i + offset, "get", "/health").expect(200),
-        ),
-      );
+  await mongoose.connect(db.getUri(multi ? "sidex_control_bench" : "sidex_disposable_bench"), {
+    maxPoolSize: 50,
+    ...(multi ? { autoCreate: false, autoIndex: false } : {}),
+  });
+  const colleges = multi
+    ? ["north", "south"].map((name, i) => ({
+        _id: String(i + 1).repeat(24),
+        domain: name + ".example.test",
+        name,
+        disabled: [],
+        status: "active",
+        start: "2020-01-01",
+        expiry: "2099-12-31",
+        storageMB: 2048,
+      }))
+    : [];
+  if (multi) {
+    await platformIndexes();
+    await control("institutions").insertMany(colleges);
+  } else await initAcademic();
+  function barrier() {
+    let count = 0;
+    const { promise, resolve } = Promise.withResolvers();
+    return () => {
+      if (++count === (multi ? 2 : 1)) resolve();
+      return promise;
+    };
   }
-  await mongoose.connect(db.getUri("sidex_disposable_bench"), { maxPoolSize: 50 });
-  await initAcademic();
-  const mongo = mongoose.connection.db;
+  const ready = barrier(),
+    finished = barrier();
   const waits = [];
   mongoose.connection.getClient().on("connectionCheckedOut", (e) => waits.push(e.durationMS));
-  console.log(
-    JSON.stringify({
-      listener: listener ? "shared-loopback" : "per-request",
-      cpu: os.cpus()[0].model,
-      cores: os.cpus().length,
-      ramGiB: Math.round(os.totalmem() / 2 ** 30),
-      node: process.version,
-      startupMs: Math.round(performance.now() - start),
-    }),
-  );
-  const dept = await Department.create({ code: "SYN", name: "Synthetic" });
-  const p = await Program.create({
-    code: "BENCH",
-    name: "Synthetic program",
-    semesters: 8,
-    department: dept._id,
-  });
-  const cohort = { program: p._id, department: dept._id, semester: 1, batch: 2026 };
-  const person = (name, role) => ({
-    name,
-    email: name + "@load.test",
-    role,
-    department: dept._id,
-    mustChangePassword: false,
-    passwordHash: "no-login",
-  });
-  const teacher = await User.create(person("teacher", "faculty"));
-  async function token(u) {
-    return (await issue({ cookie() {} }, u, config)).accessToken;
-  }
-  const staff = await token(teacher);
-  const students = [],
-    courses = [],
-    tokens = [];
-  function percentile(values, p) {
-    return values.slice().sort((a, b) => a - b)[Math.ceil(values.length * p) - 1] ?? null;
-  }
-  for (const [size, concurrency] of stages) {
-    if (size > max) break;
-    while (courses.length * 60 < size) {
-      const section = "S" + courses.length;
-      courses.push(
-        await Course.create({
-          ...cohort,
-          name: "Synthetic class",
-          code: "CS101",
-          section,
-          credits: 3,
-          faculty: teacher._id,
-        }),
-      );
+  async function campus(tenant, campusIndex) {
+    const origin = tenant ? "https://" + tenant.domain : config.CLIENT_ORIGIN;
+    const programCode = tenant ? tenant.name.toUpperCase() : "BENCH";
+    const billPrefix = tenant ? tenant.name + " bill " : "Bill ";
+    const external = 50 + campusIndex;
+    const makeRequest = (index, method, path) => {
+      if (multi) index = index * 2 + campusIndex;
+      const r = request(endpoint)[method](path);
+      if (multi && path !== "/health") r.set("Origin", origin);
+      if (!listener) return r;
+      clients[index] ??= new Agent({ keepAlive: true, maxSockets: 1 });
+      return r.agent(clients[index]).set("Connection", "keep-alive");
+    };
+    async function warmSockets(n) {
+      // Open one socket per simulated user in small waves before the measured burst.
+      if (!listener) return;
+      for (let i = 0; i < n; i += 32)
+        await Promise.all(
+          Array.from({ length: Math.min(32, n - i) }, (_, offset) =>
+            makeRequest(i + offset, "get", "/health").expect(200),
+          ),
+        );
     }
-    while (students.length < size) {
-      const base = students.length;
-      const users = await User.insertMany(
-        Array.from({ length: Math.min(500, size - base) }, (_, i) =>
-          person("s" + (base + i), "student"),
-        ),
-      );
-      const course = (i) => courses[Math.floor((base + i) / 60)];
-      await Enrollment.insertMany(
-        users.map((u, i) => ({
-          ...cohort,
-          section: course(i).section,
-          student: u._id,
-          rollNumber: u.name.toUpperCase(),
-          erpNumber: numberFor(u._id),
-        })),
-      );
-      await Invoice.insertMany(
-        users.map((u) => ({
-          student: u._id,
-          title: "Bill " + u.name,
-          amount: 5000,
-          due: "2099-01-01",
-        })),
-      );
-      await Mark.insertMany(
-        users.map((u, i) => ({
-          student: u._id,
-          course: course(i)._id,
-          internal: (base + i) % 30,
-          external: 50,
-          updatedBy: teacher._id,
-        })),
-      );
-      students.push(...users);
+    const mongo = connection().db;
+    console.log(
+      JSON.stringify({
+        listener: listener ? "shared-loopback" : "per-request",
+        cpu: os.cpus()[0].model,
+        cores: os.cpus().length,
+        ramGiB: Math.round(os.totalmem() / 2 ** 30),
+        node: process.version,
+        startupMs: Math.round(performance.now() - start),
+      }),
+    );
+    const dept = await Department.create({ code: "SYN", name: "Synthetic" });
+    const p = await Program.create({
+      code: programCode,
+      name: "Synthetic program",
+      semesters: 8,
+      department: dept._id,
+    });
+    const cohort = { program: p._id, department: dept._id, semester: 1, batch: 2026 };
+    const person = (name, role) => ({
+      name,
+      email: name + "@load.test",
+      role,
+      department: dept._id,
+      mustChangePassword: false,
+      passwordHash: "no-login",
+    });
+    const teacher = await User.create(person("teacher", "faculty"));
+    async function token(u) {
+      return (await issue({ cookie() {} }, u, config)).accessToken;
     }
-    while (tokens.length < concurrency) tokens.push(await token(students[tokens.length]));
-    async function exercise(path, i, period, counts, date = "2026-01-01", client = i) {
-      const t = performance.now();
-      let r;
-      for (let attempt = 0; attempt <= 5; attempt++) {
-        r = period
-          ? await makeRequest(client, "post", "/api/attendance")
-              .set("Origin", config.CLIENT_ORIGIN)
-              .auth(staff, { type: "bearer" })
-              .send({
-                course: courses[i].id,
-                date,
-                period,
-                rows: students
-                  .slice(i * 60, i * 60 + 60)
-                  .map((u) => ({ student: u.id, version: null, status: "Present" })),
-              })
-          : await makeRequest(i, "get", "/api/" + path).auth(tokens[i], { type: "bearer" });
-        if (!period || r.status !== 503 || r.body.error?.code !== "REGISTER_BUSY") break;
-        counts.busyResponses++;
-        if (attempt === 5) break;
-        await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt + (i % 50) * 10));
+    const staff = await token(teacher);
+    const students = [],
+      courses = [],
+      tokens = [];
+    function percentile(values, p) {
+      return values.slice().sort((a, b) => a - b)[Math.ceil(values.length * p) - 1] ?? null;
+    }
+    for (const [size, concurrency] of stages) {
+      if (size > max) break;
+      while (courses.length * 60 < size) {
+        const section = "S" + courses.length;
+        courses.push(
+          await Course.create({
+            ...cohort,
+            name: "Synthetic class",
+            code: "CS101",
+            section,
+            credits: 3,
+            faculty: teacher._id,
+          }),
+        );
       }
-      const valid =
-        r.status === 200 &&
-        (path !== "dashboard" ||
-          r.body.data.day?.enrollment?.rollNumber === students[i].name.toUpperCase()) &&
-        (path !== "marks/mine" ||
-          (r.body.data.items.length === 1 &&
-            r.body.data.items[0].total === 50 + (i % 30) &&
-            r.body.data.items[0]._id === courses[Math.floor(i / 60)].id)) &&
-        (path !== "fees" ||
-          (r.body.data.items.length === 1 &&
-            r.body.data.items[0]?.title === "Bill " + students[i].name &&
-            r.body.data.items[0].student._id === students[i].id));
-      return {
-        ms: Math.round(performance.now() - t),
-        error: valid ? null : r.body.error?.message || "Incorrect response",
-      };
-    }
-    async function run(path, n, period) {
-      await warmSockets(n);
-      waits.length = 0;
-      const before = mutationStats.retries;
-      const begin = performance.now();
-      const counts = { busyResponses: 0 };
-      const results = await Promise.all(
-        Array.from({ length: n }, async (_, i) => {
-          return exercise(path, i, period, counts);
-        }),
-      );
-      const elapsed = performance.now() - begin;
-      const times = results.map((r) => r.ms),
-        errors = results.filter((r) => r.error);
-      const written = period
-        ? await Attendance.countDocuments({ period, status: "Present" })
-        : undefined;
-      if (errors.length)
-        throw Error(
+      while (students.length < size) {
+        const base = students.length;
+        const users = await User.insertMany(
+          Array.from({ length: Math.min(500, size - base) }, (_, i) =>
+            person("s" + (base + i), "student"),
+          ),
+        );
+        const course = (i) => courses[Math.floor((base + i) / 60)];
+        await Enrollment.insertMany(
+          users.map((u, i) => ({
+            ...cohort,
+            section: course(i).section,
+            student: u._id,
+            rollNumber: u.name.toUpperCase(),
+            erpNumber: numberFor(u._id),
+          })),
+        );
+        await Invoice.insertMany(
+          users.map((u) => ({
+            student: u._id,
+            title: billPrefix + u.name,
+            amount: 5000,
+            due: "2099-01-01",
+          })),
+        );
+        await Mark.insertMany(
+          users.map((u, i) => ({
+            student: u._id,
+            course: course(i)._id,
+            internal: (base + i) % 30,
+            external,
+            updatedBy: teacher._id,
+          })),
+        );
+        students.push(...users);
+      }
+      while (tokens.length < concurrency) tokens.push(await token(students[tokens.length]));
+      async function exercise(path, i, period, counts, date = "2026-01-01", client = i) {
+        const t = performance.now();
+        let r;
+        for (let attempt = 0; attempt <= 5; attempt++) {
+          r = period
+            ? await makeRequest(client, "post", "/api/attendance")
+                .set("Origin", origin)
+                .auth(staff, { type: "bearer" })
+                .send({
+                  course: courses[i].id,
+                  date,
+                  period,
+                  rows: students
+                    .slice(i * 60, i * 60 + 60)
+                    .map((u) => ({ student: u.id, version: null, status: "Present" })),
+                })
+            : await makeRequest(i, "get", "/api/" + path).auth(tokens[i], { type: "bearer" });
+          if (!period || r.status !== 503 || r.body.error?.code !== "REGISTER_BUSY") break;
+          counts.busyResponses++;
+          if (attempt === 5) break;
+          await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt + (i % 50) * 10));
+        }
+        const valid =
+          r.status === 200 &&
+          (path !== "dashboard" ||
+            (r.body.data.day?.enrollment?.rollNumber === students[i].name.toUpperCase() &&
+              r.body.data.day.enrollment.program?.code === programCode)) &&
+          (path !== "marks/mine" ||
+            (r.body.data.items.length === 1 &&
+              r.body.data.items[0].total === external + (i % 30) &&
+              r.body.data.items[0]._id === courses[Math.floor(i / 60)].id)) &&
+          (path !== "fees" ||
+            (r.body.data.items.length === 1 &&
+              r.body.data.items[0]?.title === billPrefix + students[i].name &&
+              r.body.data.items[0].student._id === students[i].id));
+        return {
+          ms: Math.round(performance.now() - t),
+          error: valid ? null : r.body.error?.message || "Incorrect response",
+        };
+      }
+      async function run(path, n, period) {
+        await warmSockets(n);
+        waits.length = 0;
+        const before = mutationStats.retries;
+        const begin = performance.now();
+        const counts = { busyResponses: 0 };
+        const results = await Promise.all(
+          Array.from({ length: n }, async (_, i) => {
+            return exercise(path, i, period, counts);
+          }),
+        );
+        const elapsed = performance.now() - begin;
+        const times = results.map((r) => r.ms),
+          errors = results.filter((r) => r.error);
+        const written = period
+          ? await Attendance.countDocuments({ period, status: "Present" })
+          : undefined;
+        if (errors.length)
+          throw Error(
+            JSON.stringify({
+              size,
+              path,
+              n,
+              busyResponses: counts.busyResponses,
+              errors: errors.length,
+              first: errors[0].error,
+              written,
+            }),
+          );
+        if (period) {
+          const clocks = await RegisterClock.find({ period }).lean();
+          const changes = await RegisterChange.find({
+            register: { $in: clocks.map((c) => c._id) },
+          }).lean();
+          const byClock = new Map(changes.map((c) => [String(c.register), c]));
+          const received = await Attendance.find({ period }).select("student course").lean();
+          const pairs = new Set(received.map((r) => r.course + ":" + r.student));
+          if (
+            clocks.length !== n ||
+            changes.length !== n ||
+            (await Audit.countDocuments({
+              actor: teacher._id,
+              resource: "attendance",
+              action: "save",
+              count: 60,
+            })) !== stages.filter(([s]) => s <= size).reduce((sum, [, count]) => sum + count, 0)
+          )
+            throw Error("Register or audit count mismatch");
+          for (const clock of clocks) {
+            const i = courses.findIndex((c) => c._id.equals(clock.course));
+            const roster = new Set(clock.roster.map(String));
+            const edits = byClock.get(String(clock._id));
+            if (
+              i < 0 ||
+              i >= n ||
+              !clock.teacher.equals(teacher._id) ||
+              clock.lockedAt - clock.firstMarkedAt !== 86400000 ||
+              roster.size !== 60 ||
+              edits?.changes.length !== 60 ||
+              !students
+                .slice(i * 60, i * 60 + 60)
+                .every((u) => roster.has(u.id) && pairs.has(clock.course + ":" + u.id))
+            )
+              throw Error("Incorrect roster, attendance, actor or lock");
+          }
+        }
+        const targetMs = period ? 1500 : path === "dashboard" ? 1000 : 500;
+        const p95 = percentile(times, 0.95);
+        // Single-request probes measure startup and are excluded from warm targets.
+        if (n > 1 && p95 >= targetMs) misses.push({ size, path, n, p95, targetMs });
+        const stats = await mongo.stats();
+        console.log(
           JSON.stringify({
             size,
             path,
             n,
-            busyResponses: counts.busyResponses,
+            perSecond: +((n * 1000) / elapsed).toFixed(1),
+            p50: percentile(times, 0.5),
+            p95,
+            targetMs: n > 1 ? targetMs : undefined,
+            latencyPassed: n > 1 ? p95 < targetMs : undefined,
+            p99: percentile(times, 0.99),
             errors: errors.length,
-            first: errors[0].error,
+            firstError: errors[0]?.error,
+            busyResponses: counts.busyResponses,
+            retries: mutationStats.retries - before,
+            rssMiB: Math.round(process.memoryUsage().rss / 2 ** 20),
+            poolWaitP95: percentile(waits, 0.95),
+            dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
             written,
           }),
         );
-      if (period) {
-        const clocks = await RegisterClock.find({ period }).lean();
-        const changes = await RegisterChange.find({
-          register: { $in: clocks.map((c) => c._id) },
-        }).lean();
-        const byClock = new Map(changes.map((c) => [String(c.register), c]));
-        const received = await Attendance.find({ period }).select("student course").lean();
-        const pairs = new Set(received.map((r) => r.course + ":" + r.student));
+        if (errors.length || (period && written !== n * 60))
+          throw Error("Stop after an incorrect response or write");
+      }
+      if (process.argv.includes("--mixed")) {
+        if (size !== max) continue;
+        await warmSockets(concurrency);
+        if (multi) {
+          const wrongOrigin = "https://" + colleges[1 - campusIndex].domain;
+          for (const path of ["dashboard", "marks/mine", "fees"]) {
+            await request(endpoint)
+              .get("/api/" + path)
+              .set("Origin", wrongOrigin)
+              .auth(tokens[0], { type: "bearer" })
+              .expect(401);
+          }
+        }
+        await ready();
+        const paths = ["dashboard", "fees", "marks/mine", "attendance"];
+        const samples = paths.map(() => []);
+        const counts = { busyResponses: 0 };
+        waits.length = 0;
+        const initialRetries = mutationStats.retries;
+        const expected = new Map();
+        const startTime = performance.now();
+        let peak = process.memoryUsage().rss;
+        const monitor = setInterval(() => {
+          peak = Math.max(peak, process.memoryUsage().rss);
+        }, 500);
+        const fullCourses = Math.floor(size / 60);
+        let ticket = 0;
+        try {
+          await Promise.all(
+            Array.from({ length: concurrency }, async (_, i) => {
+              let round = 0;
+              do {
+                const op = (round++ + i) % 20;
+                const slot = op === 0 ? 3 : op % 3;
+                let period, date;
+                if (slot === 3) {
+                  const id = ticket++;
+                  period = 1 + (Math.floor(id / fullCourses) % 16);
+                  date = new Date(Date.UTC(2025, 11, 29 - 7 * Math.floor(id / (16 * fullCourses))))
+                    .toISOString()
+                    .slice(0, 10);
+                  expected.set(
+                    [date, period, courses[id % fullCourses].id].join("/"),
+                    id % fullCourses,
+                  );
+                  const result = await exercise(
+                    "attendance",
+                    id % fullCourses,
+                    period,
+                    counts,
+                    date,
+                    i,
+                  );
+                  if (result.error) throw Error(result.error);
+                  samples[slot].push(result.ms);
+                } else {
+                  const result = await exercise(paths[slot], i, null, counts);
+                  if (result.error) throw Error(result.error);
+                  samples[slot].push(result.ms);
+                }
+              } while (performance.now() - startTime < 60000);
+            }),
+          );
+        } finally {
+          clearInterval(monitor);
+        }
+        const elapsed = performance.now() - startTime;
+        await finished();
+        const poolWaitP95 = percentile(waits, 0.95),
+          retries = mutationStats.retries - initialRetries;
         if (
-          clocks.length !== n ||
-          changes.length !== n ||
+          expected.size !== ticket ||
           (await Audit.countDocuments({
-            actor: teacher._id,
             resource: "attendance",
             action: "save",
+            actor: teacher._id,
             count: 60,
-          })) !== stages.filter(([s]) => s <= size).reduce((sum, [, count]) => sum + count, 0)
+          })) !== ticket ||
+          (await RegisterChange.countDocuments({ revision: 1 })) !== ticket ||
+          (await Attendance.countDocuments()) !== ticket * 60
         )
-          throw Error("Register or audit count mismatch");
-        for (const clock of clocks) {
-          const i = courses.findIndex((c) => c._id.equals(clock.course));
-          const roster = new Set(clock.roster.map(String));
-          const edits = byClock.get(String(clock._id));
+          throw Error("Mixed save count mismatch");
+        const records = await RegisterClock.find().lean();
+        if (records.length !== ticket) throw Error("Missing register");
+        const remaining = new Map();
+        for (const clock of records) {
+          const key = [clock.date, clock.period, clock.course].join("/");
+          const index = expected.get(key);
+          const ids = new Set(students.slice(index * 60, index * 60 + 60).map((s) => s.id));
           if (
-            i < 0 ||
-            i >= n ||
+            index === undefined ||
             !clock.teacher.equals(teacher._id) ||
             clock.lockedAt - clock.firstMarkedAt !== 86400000 ||
-            roster.size !== 60 ||
-            edits?.changes.length !== 60 ||
-            !students
-              .slice(i * 60, i * 60 + 60)
-              .every((u) => roster.has(u.id) && pairs.has(clock.course + ":" + u.id))
+            new Set(clock.roster.map(String)).size !== 60 ||
+            !clock.roster.every((id) => ids.has(String(id)))
           )
-            throw Error("Incorrect roster, attendance, actor or lock");
+            throw Error("Roster mismatch");
+          remaining.set(key, ids);
         }
+        for await (const row of Attendance.find()
+          .select("course date period student status updatedBy")
+          .lean()
+          .cursor()) {
+          if (
+            row.status !== "Present" ||
+            !row.updatedBy.equals(teacher._id) ||
+            !remaining
+              .get([row.date, row.period, row.course].join("/"))
+              ?.delete(String(row.student))
+          )
+            throw Error("Incorrect mixed row");
+        }
+        if ([...remaining.values()].some((ids) => ids.size)) throw Error("Missing attendance");
+        const stats = await mongo.stats();
+        for (const [i, path] of paths.entries()) {
+          const times = samples[i],
+            targetMs = [1000, 500, 500, 1500][i],
+            p95 = percentile(times, 0.95);
+          if (!times.length) throw Error("Missing operation");
+          if (p95 >= targetMs) misses.push({ college: tenant?.name, path, p95, targetMs });
+          console.log(
+            JSON.stringify({
+              size,
+              concurrency,
+              path,
+              college: tenant?.name,
+              samples: times.length,
+              elapsedMs: Math.round(elapsed),
+              throughput: +((times.length * 1000) / elapsed).toFixed(1),
+              p50: percentile(times, 0.5),
+              p95,
+              p99: percentile(times, 0.99),
+              poolWaitP95,
+              retries,
+              peakMiB: Math.ceil(peak / 2 ** 20),
+              dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
+              busy: counts.busyResponses,
+              written: ticket * 60,
+            }),
+          );
+        }
+        continue;
       }
-      const targetMs = period ? 1500 : path === "dashboard" ? 1000 : 500;
-      const p95 = percentile(times, 0.95);
-      // Single-request probes measure startup and are excluded from warm targets.
-      if (n > 1 && p95 >= targetMs) misses.push({ size, path, n, p95, targetMs });
-      const stats = await mongo.stats();
-      console.log(
-        JSON.stringify({
-          size,
-          path,
-          n,
-          perSecond: +((n * 1000) / elapsed).toFixed(1),
-          p50: percentile(times, 0.5),
-          p95,
-          targetMs: n > 1 ? targetMs : undefined,
-          latencyPassed: n > 1 ? p95 < targetMs : undefined,
-          p99: percentile(times, 0.99),
-          errors: errors.length,
-          firstError: errors[0]?.error,
-          busyResponses: counts.busyResponses,
-          retries: mutationStats.retries - before,
-          rssMiB: Math.round(process.memoryUsage().rss / 2 ** 20),
-          poolWaitP95: percentile(waits, 0.95),
-          dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
-          written,
-        }),
-      );
-      if (errors.length || (period && written !== n * 60))
-        throw Error("Stop after an incorrect response or write");
+      await run("dashboard", 1);
+      for (const path of ["dashboard", "fees", "marks/mine"]) await run(path, concurrency);
+      await run("attendance", concurrency, stages.findIndex(([s]) => s === size) + 1);
     }
-    if (process.argv.includes("--mixed")) {
-      if (size !== max) continue;
-      await warmSockets(concurrency);
-      const paths = ["dashboard", "fees", "marks/mine", "attendance"];
-      const samples = paths.map(() => []);
-      const counts = { busyResponses: 0 };
-      waits.length = 0;
-      const initialRetries = mutationStats.retries;
-      const expected = new Map();
-      const startTime = performance.now();
-      let peak = process.memoryUsage().rss;
-      const monitor = setInterval(() => {
-        peak = Math.max(peak, process.memoryUsage().rss);
-      }, 500);
-      const fullCourses = Math.floor(size / 60);
-      let ticket = 0;
-      try {
-        await Promise.all(
-          Array.from({ length: concurrency }, async (_, i) => {
-            let round = 0;
-            do {
-              const op = (round++ + i) % 20;
-              const slot = op === 0 ? 3 : op % 3;
-              let period, date;
-              if (slot === 3) {
-                const id = ticket++;
-                period = 1 + (Math.floor(id / fullCourses) % 16);
-                date = new Date(Date.UTC(2025, 11, 29 - 7 * Math.floor(id / (16 * fullCourses))))
-                  .toISOString()
-                  .slice(0, 10);
-                expected.set(
-                  [date, period, courses[id % fullCourses].id].join("/"),
-                  id % fullCourses,
-                );
-                const result = await exercise(
-                  "attendance",
-                  id % fullCourses,
-                  period,
-                  counts,
-                  date,
-                  i,
-                );
-                if (result.error) throw Error(result.error);
-                samples[slot].push(result.ms);
-              } else {
-                const result = await exercise(paths[slot], i, null, counts);
-                if (result.error) throw Error(result.error);
-                samples[slot].push(result.ms);
-              }
-            } while (performance.now() - startTime < 60000);
-          }),
-        );
-      } finally {
-        clearInterval(monitor);
-      }
-      const elapsed = performance.now() - startTime;
-      const poolWaitP95 = percentile(waits, 0.95),
-        retries = mutationStats.retries - initialRetries;
-      if (
-        expected.size !== ticket ||
-        (await Audit.countDocuments({
-          resource: "attendance",
-          action: "save",
-          actor: teacher._id,
-          count: 60,
-        })) !== ticket ||
-        (await RegisterChange.countDocuments({ revision: 1 })) !== ticket ||
-        (await Attendance.countDocuments()) !== ticket * 60
-      )
-        throw Error("Mixed save count mismatch");
-      const records = await RegisterClock.find().lean();
-      if (records.length !== ticket) throw Error("Missing register");
-      const remaining = new Map();
-      for (const clock of records) {
-        const key = [clock.date, clock.period, clock.course].join("/");
-        const index = expected.get(key);
-        const ids = new Set(students.slice(index * 60, index * 60 + 60).map((s) => s.id));
-        if (
-          index === undefined ||
-          !clock.teacher.equals(teacher._id) ||
-          clock.lockedAt - clock.firstMarkedAt !== 86400000 ||
-          new Set(clock.roster.map(String)).size !== 60 ||
-          !clock.roster.every((id) => ids.has(String(id)))
-        )
-          throw Error("Roster mismatch");
-        remaining.set(key, ids);
-      }
-      for await (const row of Attendance.find()
-        .select("course date period student status updatedBy")
-        .lean()
-        .cursor()) {
-        if (
-          row.status !== "Present" ||
-          !row.updatedBy.equals(teacher._id) ||
-          !remaining.get([row.date, row.period, row.course].join("/"))?.delete(String(row.student))
-        )
-          throw Error("Incorrect mixed row");
-      }
-      if ([...remaining.values()].some((ids) => ids.size)) throw Error("Missing attendance");
-      const stats = await mongo.stats();
-      for (const [i, path] of paths.entries()) {
-        const times = samples[i],
-          targetMs = [1000, 500, 500, 1500][i],
-          p95 = percentile(times, 0.95);
-        if (!times.length) throw Error("Missing operation");
-        if (p95 >= targetMs) misses.push({ path, p95, targetMs });
-        console.log(
-          JSON.stringify({
-            size,
-            concurrency,
-            path,
-            samples: times.length,
-            elapsedMs: Math.round(elapsed),
-            throughput: +((times.length * 1000) / elapsed).toFixed(1),
-            p50: percentile(times, 0.5),
-            p95,
-            p99: percentile(times, 0.99),
-            poolWaitP95,
-            retries,
-            peakMiB: Math.ceil(peak / 2 ** 20),
-            dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
-            busy: counts.busyResponses,
-            written: ticket * 60,
-          }),
-        );
-      }
-      continue;
-    }
-    await run("dashboard", 1);
-    for (const path of ["dashboard", "fees", "marks/mine"]) await run(path, concurrency);
-    await run("attendance", concurrency, stages.findIndex(([s]) => s === size) + 1);
   }
+  if (multi) await Promise.all(colleges.map((t, index) => within(t, () => campus(t, index))));
+  else await campus(null, 0);
   console.log(JSON.stringify({ latencyMisses: misses }));
   if (misses.length && process.argv.includes("--strict")) process.exitCode = 2;
 } finally {
-  for (const client of clients) client.destroy();
+  for (const client of clients) client?.destroy();
   if (listener?.listening) await new Promise((resolve) => listener.close(resolve));
   await mongoose.disconnect();
   await db.stop();

@@ -289,3 +289,7 @@ Deploy server/mail/Code.gs as a standalone Apps Script web app executing as the 
 Set MAIL_TEST_TO to one real address during verification. Remove it only after confirming a recovery email reaches that inbox. The relay takes precedence over Resend. To revert to the Resend test configuration, restore MAIL_TEST_TO and remove both relay variables together.
 
 Personal Google accounts have a daily recipient limit. The relay reserves the final ten recipients for password recovery. Notice and reminder delivery requires user opt-in and an awake backend. Delivery can be delayed when the free service sleeps or quota runs out. The relay only accepts signed fixed templates. It rejects stale requests and uses temporary cache entries to reduce duplicates. Do not rely on it for emergency broadcasts.
+
+### Local concurrency checks
+
+From server, run `node benchmark.mjs 30000 --mixed --strict` for one college or `node benchmark.mjs 15000 --mixed --two-colleges --strict` for two colleges sharing one API and pool. Both run 500 preconnected clients for at least one minute against disposable local data. The number is students per college. Use 1000 for a smaller development check. Exit code 2 means at least one latency target failed. See [implementation status](docs/implementation-status.md) for the measured scope and limitations.

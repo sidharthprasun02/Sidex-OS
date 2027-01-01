@@ -124,6 +124,8 @@ export const portal = (t) => "https://" + t.domain;
 export function originOf(req) {
   return req.get("origin") || "https://" + req.hostname.toLowerCase();
 }
+// Share only an in-flight directory lookup. Do not cache completed authorisations.
+const resolving = new WeakMap();
 export async function resolveTenant(origin) {
   let host;
   try {
@@ -133,13 +135,34 @@ export async function resolveTenant(origin) {
   } catch {
     return null;
   }
-  return control("institutions").findOne({ $or: [{ domain: host }, { verified: host }] });
+  const db = mongoose.connection.db;
+  let pending = resolving.get(db);
+  if (!pending) {
+    pending = new Map();
+    resolving.set(db, pending);
+  }
+  if (!pending.has(host)) {
+    pending.set(
+      host,
+      control("institutions")
+        .findOne({ $or: [{ domain: host }, { verified: host }] })
+        .finally(() => pending.delete(host)),
+    );
+  }
+  const t = await pending.get(host);
+  return t ? { ...t, disabled: [...t.disabled] } : null;
+}
+// CORS and isolation use the same directory snapshot within one request.
+const directory = new WeakMap();
+export function requestTenant(req) {
+  if (!directory.has(req)) directory.set(req, resolveTenant(originOf(req)));
+  return directory.get(req);
 }
 export function isolate(config) {
   return async (req, res, next) => {
     const origin = originOf(req);
     if (origin === config.PLATFORM_ORIGIN) fail(403, "Use the platform portal.");
-    const tenant = await resolveTenant(origin);
+    const tenant = await requestTenant(req);
     if (!tenant || state(tenant) === "suspended") fail(403, "Institution unavailable.");
     const area = req.path.split("/")[1]?.toLowerCase();
     if (tenant.disabled.includes(area)) fail(403, "Module unavailable.");

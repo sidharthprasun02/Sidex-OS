@@ -95,6 +95,18 @@ export async function overview(user, studentSchedule) {
   const allowed = (resource) => enabled(resource) && can(user.role, resource, "read");
   const student = user.role === "student";
   const coursesPending = student && allowed("assignments") ? currentCourses(user._id) : null;
+  const academic = coursesPending?.then((courses) => {
+    const ids = courses.map((c) => c._id);
+    return Promise.all([
+      studentDay(user, courses),
+      transcript(
+        user,
+        "marks",
+        { page: 1, size: 10000, q: "", sort: "code", order: "asc" },
+        { currentIds: ids },
+      ),
+    ]);
+  });
   const details = student
     ? Promise.all([
         coursesPending ? classStats(user, true) : null,
@@ -215,7 +227,7 @@ export async function overview(user, studentSchedule) {
       : undefined,
     details,
     ...Object.values(counters),
-    coursesPending,
+    academic,
   ]);
   Object.keys(counters).forEach((key, i) => {
     metrics[key] = counts[i];
@@ -278,15 +290,7 @@ export async function overview(user, studentSchedule) {
       }
     }
     if (student) {
-      const [schedule, report] = await Promise.all([
-        studentDay(user, ids),
-        transcript(
-          user,
-          "marks",
-          { page: 1, size: 10000, q: "", sort: "code", order: "asc" },
-          { currentIds: ids },
-        ),
-      ]);
+      const [schedule, report] = await academic;
       day = schedule;
       const totals = day.attendance.reduce(
         (sum, row) => ({ held: sum.held + row.held, present: sum.present + row.present }),
