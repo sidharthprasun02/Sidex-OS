@@ -1,7 +1,7 @@
 import { batch, batchLimit } from "../utils/coalesce.js";
 import { current } from "../config/tenant.js";
 import jwt from "jsonwebtoken";
-import { createSecretKey } from "node:crypto";
+import { createHash, createSecretKey } from "node:crypto";
 import { Session } from "../models/Session.js";
 import { User } from "../models/User.js";
 import { can } from "../config/permissions.js";
@@ -42,14 +42,35 @@ const lookup = batch(async (claims) => {
 });
 export const authenticate = (config) => {
   const key = createSecretKey(Buffer.from(config.JWT_SECRET, "utf8"));
+  // Reuse signature checks only within a short window and the same
+  // signing context. Session, user and tenant checks still run every time.
+  const verified = new Map();
+  let second;
   return async (req, res, next) => {
     let claims;
     try {
-      claims = jwt.verify(req.get("authorization")?.match(/^Bearer (\S+)$/)?.[1], key, {
-        algorithms: ["HS256"],
-        issuer: "campus-api",
-        audience: "campus-web",
-      });
+      const token = req.get("authorization")?.match(/^Bearer (\S+)$/)?.[1];
+      const now = Math.floor(Date.now() / 1000);
+      if (second === undefined || now < second || now - second >= 30) {
+        verified.clear();
+        second = now;
+      }
+      const digest =
+        token && /^[\x21-\x7e]{1,1024}$/.test(token)
+          ? createHash("sha256").update(token).digest("hex")
+          : null;
+      claims = verified.get(digest);
+      if (claims && (claims.exp <= now || claims.nbf > now)) claims = null;
+      if (!claims) {
+        claims = jwt.verify(token, key, {
+          clockTimestamp: now,
+          algorithms: ["HS256"],
+          issuer: "campus-api",
+          audience: "campus-web",
+        });
+        if (digest && verified.size < 1024 && Number.isFinite(claims.exp) && claims.exp > now)
+          verified.set(digest, claims);
+      }
     } catch {
       fail(401, "Please sign in again.");
     }

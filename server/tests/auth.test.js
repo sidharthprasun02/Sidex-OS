@@ -1,4 +1,5 @@
-import { beforeAll, afterAll, test, expect } from "@jest/globals";
+import { beforeAll, afterAll, test, expect, jest } from "@jest/globals";
+import jwt from "jsonwebtoken";
 import request from "supertest";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
@@ -85,11 +86,27 @@ test("invalid credentials, invalid origin and structured input", async () => {
   await post("/login", { email: "admin@campus.test", password: "wrong" }).expect(401);
   await request(app).get("/api/dashboard").expect(401);
 });
+test("a repeated bearer expires at its exact deadline within a verification window", async () => {
+  const { body } = await login("faculty").expect(200);
+  const token = body.data.accessToken;
+  const deadline = jwt.decode(token).exp * 1000;
+  const clock = jest.spyOn(Date, "now").mockReturnValue(deadline - 1000);
+  try {
+    await get("auth/me", token).expect(200);
+    await get("auth/me", token).expect(200);
+    clock.mockReturnValue(deadline);
+    await get("auth/me", token).expect(401);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test("revoking other sessions invalidates access and refresh only for this account", async () => {
   const first = await login("hod").expect(200);
   const second = await login("hod").expect(200);
   const other = await login("accountant").expect(200);
   const current = second.body.data.accessToken;
+  await get("auth/me", first.body.data.accessToken).expect(200);
   const info = (await get("auth/sessions", current).expect(200)).body.data;
   expect(info.others).toBe(1);
   expect(Object.keys(info.current).sort()).toEqual(["createdAt", "expiresAt"]);
