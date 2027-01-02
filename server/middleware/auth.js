@@ -1,4 +1,4 @@
-import { batch } from "../utils/coalesce.js";
+import { batch, batchLimit } from "../utils/coalesce.js";
 import { current } from "../config/tenant.js";
 import jwt from "jsonwebtoken";
 import { createSecretKey } from "node:crypto";
@@ -14,12 +14,14 @@ const lookup = batch(async (claims) => {
       expiresAt: { $gt: new Date() },
     })
       .select("user version expiresAt")
+      .batchSize(batchLimit)
       .lean(),
     User.find({
       _id: { $in: [...new Set(claims.map((c) => c.sub))] },
       active: true,
     })
       .select("+credentialVersion")
+      .batchSize(batchLimit)
       .lean(),
   ]);
   const bySession = new Map(sessions.map((s) => [String(s._id), s]));

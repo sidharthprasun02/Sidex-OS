@@ -15,6 +15,7 @@ export function together(work) {
   };
 }
 // Collect a short burst of independent inputs, then route results by position.
+export const batchLimit = 128;
 export function batch(work) {
   const queues = new WeakMap();
   return (input) => {
@@ -29,7 +30,7 @@ export function batch(work) {
       });
     }
     const index = q.inputs.push(input) - 1;
-    if (q.inputs.length >= 128) queues.delete(db);
+    if (q.inputs.length >= batchLimit) queues.delete(db);
     return q.promise.then((results) => results[index]);
   };
 }

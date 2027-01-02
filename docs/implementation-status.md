@@ -943,3 +943,24 @@ Exit 0. Both institutions used 10,000 synthetic students and shared the optional
 ### Checks and release decision
 
 Server Jest passed 122 tests across 12 suites. Client Node passed 37 tests. Both ESLint runs, Vite build and two disposable Chrome journeys passed. server/tests/platform.test.js checks isolation during quota exhaustion, failed measurements, recovery and cross-institution authentication. Production approval remains open. Validate provider capacity, recurring attendance tail spikes, hosted recovery, delivery, accessibility and institutional sign-off before a pilot. No real records, deployments or hosted settings changed.
+
+## Capacity retest after 7bcca02
+
+Local synthetic tests only. No migration or provider configuration required. In server, set MONGO_POOL_SIZE=16 and run node benchmark.mjs 15000 --mixed --two-colleges --isolated --bounded --service-pool --uneven --sustained --strict-windows. Repeat with 26. Default pool stays 10. For rollback revert this commit and restart the API.
+
+server/services/studentReads.js groups courses by class before applying the full existing ownership and elective predicates, and reuses scope keys. Enrollment, marks and server/middleware/auth.js user and session queries use the batch bound in server/utils/coalesce.js as their cursor batch size. No completed sessions or grades are cached. server/tests/teaching.test.js exercises simultaneous faculty saves in matching and different periods. Mixed-period write batching and transaction caps of 20 and 64 failed to deliver consistent latency and were discarded.
+
+server/benchmark.mjs now reports per-minute misses and MongoDB data, index and collection totals. Both 12-minute runs exited 2, as intended for latency failures. The following values are milliseconds except counts and bytes.
+
+| Pool | College | Clients | Dashboard p95 | Fees p95 | Marks p95 | Attendance p95 | Worst minute attendance p95 | Verified rows | Logical bytes |
+|---|---|---|---|---|---|---|---|---|---|
+| 16 | North | 350 | 739 | 494 | 539 | 1641 | 1777 | 1543680 | 680082953 |
+| 16 | South | 150 | 690 | 483 | 540 | 1330 | 1428 | 688620 | 320823191 |
+| 26 | North | 350 | 722 | 493 | 526 | 1623 | 1755 | 1538280 | 677324173 |
+| 26 | South | 150 | 677 | 481 | 538 | 1284 | 1362 | 682080 | 318338521 |
+
+No busy responses or transaction retries. At 16 and 26 connections respectively, API peak RSS was 220 and 222 MiB, pool wait p95 was 65 and 36 ms, event loop delay p95 was 85 and 105 ms. Neither run demonstrates a reliable improvement over the previous baseline. North attendance, marks and occasional fee windows remain open. Profile API CPU and event-loop stalls with a separate load generator before recommending a new pool size.
+
+The two fixtures alone required about 1 GB combined. One [Atlas free cluster](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/) cannot fit this workload. Include other databases and growth before approving even a smaller pilot. HTTP request counts do not measure MongoDB operations. Provider readiness and idle memory do not demonstrate sustained capacity. Require authenticated Atlas usage, a fresh verified backup, an approved staging capacity rehearsal and the existing release checklist before launch.
+
+Verification passed for 123 Jest tests across 12 suites, 37 client tests, both ESLint checks, Vite production build and both disposable Chrome journeys. Hosted checks were limited to read-only monitoring and readiness.

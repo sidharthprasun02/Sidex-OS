@@ -299,47 +299,51 @@ test("a first register after a transfer reconstructs the section on the class da
   }
 });
 
-test("concurrent first saves keep instructors, snapshots, versions and audit entries independent", async () => {
-  const date = "2025-02-04",
-    period = 13;
-  const save = (role, course, status) =>
-    call(role, "post", "attendance", {
-      date,
-      period,
-      course,
-      rows: [{ student: users.student, status, version: null }],
-    });
-  const entries = [
-    ["faculty", c1, "Present"],
-    ["faculty2", c2, "Absent"],
-  ];
-  await Promise.all(entries.map((args) => save(...args).expect(200)));
-  await save("faculty2", c1, "Present").expect(404);
-  await save("faculty", c1, "Present").expect(409);
-  for (const [role, course, status] of entries) {
-    const key = { date, period, course };
-    const clock = await RegisterClock.findOne(key);
-    expect(String(clock.teacher)).toBe(users[role]);
-    expect(clock.roster.map(String).sort()).toEqual([users.student, users.student2].sort());
-    expect(+clock.lockedAt - clock.firstMarkedAt).toBe(86400000);
-    const register = clock._id;
-    const change = await RegisterChange.findOne({ register });
-    expect(String(change.editor)).toBe(users[role]);
-    expect(change.changes[0].after).toBe(status);
-    const audit = {
-      actor: users[role],
-      target: course,
-      resource: "attendance",
-      action: "save",
-      count: 1,
-    };
-    expect(await Audit.countDocuments(audit)).toBe(1);
-    await Audit.deleteOne(audit);
-    await RegisterChange.deleteOne({ register });
-    await RegisterClock.deleteOne(key);
-    await Attendance.deleteMany(key);
-  }
-});
+test.each([12, 13])(
+  "concurrent first saves with second period %i keep instructors, snapshots, versions and audit entries independent",
+  async (secondPeriod) => {
+    const date = "2025-02-04",
+      period = 13;
+    const save = (role, course, status) =>
+      call(role, "post", "attendance", {
+        date,
+        period: course === c2 ? secondPeriod : period,
+        course,
+        rows: [{ student: users.student, status, version: null }],
+      });
+    const entries = [
+      ["faculty", c1, "Present"],
+      ["faculty2", c2, "Absent"],
+    ];
+    await Promise.all(entries.map((args) => save(...args).expect(200)));
+    await save("faculty2", c1, "Present").expect(404);
+    await save("faculty", c1, "Present").expect(409);
+    for (const [role, course, status] of entries) {
+      const key = { date, period: course === c2 ? secondPeriod : period, course };
+      expect((await Attendance.findOne(key)).status).toBe(status);
+      const clock = await RegisterClock.findOne(key);
+      expect(String(clock.teacher)).toBe(users[role]);
+      expect(clock.roster.map(String).sort()).toEqual([users.student, users.student2].sort());
+      expect(+clock.lockedAt - clock.firstMarkedAt).toBe(86400000);
+      const register = clock._id;
+      const change = await RegisterChange.findOne({ register });
+      expect(String(change.editor)).toBe(users[role]);
+      expect(change.changes[0].after).toBe(status);
+      const audit = {
+        actor: users[role],
+        target: course,
+        resource: "attendance",
+        action: "save",
+        count: 1,
+      };
+      expect(await Audit.countDocuments(audit)).toBe(1);
+      await Audit.deleteOne(audit);
+      await RegisterChange.deleteOne({ register });
+      await RegisterClock.deleteOne(key);
+      await Attendance.deleteMany(key);
+    }
+  },
+);
 afterAll(async () => {
   await mongoose.disconnect();
   await db?.stop();

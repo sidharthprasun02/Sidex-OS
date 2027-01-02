@@ -86,6 +86,7 @@ if (
 )
   throw Error("Use --sustained with isolated uneven traffic and no other duration flag");
 const misses = [];
+const windowMisses = [];
 const start = performance.now();
 const db = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
 // Default retains the historical Supertest baseline. A single loopback listener
@@ -461,6 +462,9 @@ try {
             rssMiB: Math.round(process.memoryUsage().rss / 2 ** 20),
             poolWaitP95: percentile(waits, 0.95),
             dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
+            indexMiB: +(stats.indexSize / 2 ** 20).toFixed(1),
+            logicalBytes: stats.dataSize + stats.indexSize,
+            collections: stats.collections,
             written,
           }),
         );
@@ -630,6 +634,12 @@ try {
           if (samples[i].some((window) => !window.length))
             throw Error("Missing operation in a measured minute");
           if (p95 >= targetMs) misses.push({ college: tenant?.name, path, p95, targetMs });
+          const perMinute = samples[i].map((window, index) => {
+            const p95 = percentile(window, 0.95);
+            if (p95 >= targetMs)
+              windowMisses.push({ college: tenant?.name, path, minute: index + 1, p95, targetMs });
+            return { n: window.length, p95 };
+          });
           console.log(
             JSON.stringify({
               size,
@@ -639,10 +649,7 @@ try {
               rotations,
               thinkMs: endurance ? 1500 : 0,
               samples: times.length,
-              perMinute: samples[i].map((window) => ({
-                n: window.length,
-                p95: percentile(window, 0.95),
-              })),
+              perMinute,
               elapsedMs: Math.round(elapsed),
               throughput: +((times.length * 1000) / elapsed).toFixed(1),
               p50: percentile(times, 0.5),
@@ -654,6 +661,9 @@ try {
                 ? { ...api, bounded, driverPeakMiB: Math.ceil(peak / 2 ** 20) }
                 : { peakMiB: Math.ceil(peak / 2 ** 20) }),
               dataMiB: +(stats.dataSize / 2 ** 20).toFixed(1),
+              indexMiB: +(stats.indexSize / 2 ** 20).toFixed(1),
+              logicalBytes: stats.dataSize + stats.indexSize,
+              collections: stats.collections,
               busy: counts.busyResponses,
               written: ticket * 60,
             }),
@@ -668,8 +678,13 @@ try {
   }
   if (multi) await Promise.all(colleges.map((t, index) => within(t, () => campus(t, index))));
   else await campus(null, 0);
-  console.log(JSON.stringify({ latencyMisses: misses }));
-  if (misses.length && process.argv.includes("--strict")) process.exitCode = 2;
+  console.log(JSON.stringify({ latencyMisses: misses, windowMisses }));
+  const strictWindows = process.argv.includes("--strict-windows");
+  if (
+    (misses.length && (strictWindows || process.argv.includes("--strict"))) ||
+    (strictWindows && windowMisses.length)
+  )
+    process.exitCode = 2;
 } finally {
   for (const client of clients) client?.destroy();
   if (child?.connected) {

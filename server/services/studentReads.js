@@ -1,4 +1,4 @@
-import { batch } from "../utils/coalesce.js";
+import { batch, batchLimit } from "../utils/coalesce.js";
 import { User } from "../models/User.js";
 import { Types } from "mongoose";
 import { Course, Enrollment, Program } from "../models/Academic.js";
@@ -52,6 +52,7 @@ const byOwner = (rows) => {
 async function loadEnrollments(ids) {
   const rows = byOwner(
     await Enrollment.find({ student: { $in: ids } })
+      .batchSize(batchLimit)
       .select("student department program batch semester section elective term rollNumber")
       .lean(),
   );
@@ -60,7 +61,8 @@ async function loadEnrollments(ids) {
 export const enrollments = batch(loadEnrollments);
 async function courseSet(entries, extra = [], withProgram = false) {
   const filters = entries.map(studentScope);
-  const unique = new Map(filters.map((f) => [JSON.stringify(f), f]));
+  const keys = filters.map((filter) => JSON.stringify(filter));
+  const unique = new Map(filters.map((f, i) => [keys[i], f]));
   const scopes = [...unique.values()];
   if (extra.length) scopes.push({ _id: { $in: extra.map((id) => new Types.ObjectId(id)) } });
   const courses = scopes.length
@@ -101,12 +103,22 @@ async function courseSet(entries, extra = [], withProgram = false) {
           .sort({ code: 1, _id: 1 })
           .lean()
     : [];
+  // Narrow candidates before the full ownership and elective checks. Preserve
+  // query order within a class, including courses loaded for historical marks.
+  const classKey = (row) =>
+    JSON.stringify([row.department, row.program, row.batch, row.semester, row.section].map(String));
+  const classes = new Map();
+  for (const course of courses) {
+    const key = classKey(course);
+    if (!classes.has(key)) classes.set(key, []);
+    classes.get(key).push(course);
+  }
   const matchesByFilter = new Map();
   for (const [key, filter] of unique) {
     const { $or: choices, ...fields } = filter;
     matchesByFilter.set(
       key,
-      courses.filter((c) => {
+      (classes.get(classKey(fields)) ?? []).filter((c) => {
         const matches = (where) =>
           Object.entries(where).every(([key, val]) =>
             val === null ? c[key] == null : String(c[key]) === String(val),
@@ -116,7 +128,7 @@ async function courseSet(entries, extra = [], withProgram = false) {
     );
   }
 
-  return { courses, personal: filters.map((f) => matchesByFilter.get(JSON.stringify(f))) };
+  return { courses, personal: keys.map((key) => matchesByFilter.get(key)) };
 }
 export const currentCourses = batch(async (ids) => {
   // Reuse the scoped enrollment for the day view and notice targeting.
@@ -153,6 +165,7 @@ export const marksFor = batch(async (jobs) => {
   const [entries, records] = await Promise.all([
     needsScope.length ? loadEnrollments(needsScope.map((job) => job.student)) : [],
     Mark.find({ student: { $in: jobs.map((job) => job.student) } })
+      .batchSize(batchLimit)
       .select("student course internal external scale withheld")
       .lean(),
   ]);

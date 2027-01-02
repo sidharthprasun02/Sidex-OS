@@ -319,7 +319,9 @@ node benchmark.mjs 15000 --mixed --two-colleges --isolated --bounded --service-p
 node benchmark.mjs 10000 --mixed --two-colleges --isolated --bounded --service-pool --uneven --endurance --strict
 ```
 
-For the higher concurrency profile, set `MONGO_POOL_SIZE=16` in the benchmark shell and repeat the same commands. The local 12-minute run with 16 connections met every aggregate goal. The 10-connection run missed North attendance. The API and each worker have their own pool, so verify host connection limits before changing any deployment. The default remains 10. See [measured results](docs/implementation-status.md#extended-uneven-traffic-and-attendance-after-70f17d8).
+For mixed runs, replace `--strict` with `--strict-windows` to fail on any measured minute at or above its p95 target as well as aggregate failures. The final JSON lists windowMisses with college, path and one-based minute. For storage planning, take logicalBytes (data plus indexes) once per college, not once per path. Add control and other database usage separately. These local fixtures can exceed free cluster limits. Never direct the benchmark at a hosted database.
+
+For the higher concurrency profile, set `MONGO_POOL_SIZE=16` in the benchmark shell and repeat the same commands. An earlier 12-minute run with 16 connections met every aggregate goal. Later runs missed attendance and marks targets. See the [capacity retest](docs/implementation-status.md#capacity-retest-after-7bcca02). The 10-connection run missed North attendance. The API and each worker have their own pool, so verify host connection limits before changing any deployment. The default remains 10. See [measured results](docs/implementation-status.md#extended-uneven-traffic-and-attendance-after-70f17d8).
 
 The first command runs 350 North and 150 South clients for 12 minutes without pauses. It stays within the lifetime of the initial access tokens. The second runs 140 North and 60 South clients for two hours with real refreshes and 1.5 seconds between operations. Review each college separately. A passing aggregate p95 can hide a slow minute on the larger campus.
 
